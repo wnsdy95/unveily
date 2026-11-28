@@ -239,27 +239,122 @@ async function labeledWait(promise, label) {
   }
 }
 
-async function extensionWorker(browser, extensionId, excludedTarget = null) {
+const WORKER_URL_PATH = "/src/background.js";
+const WORKER_GENERATION_KEY = "__unveilyE2eWorkerGeneration";
+const FORCED_STOP_AFTER_MS = 3_000;
+
+function settleWithin(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("no answer")), ms);
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+
+// A handle to the extension service worker over its own CDP session.
+// Chrome can restart an MV3 worker under the same target id; Puppeteer's
+// cached Target.worker() session then points at the stopped instance, while a
+// new session reaches the new one. Only evaluate() and close() are needed.
+async function attachServiceWorker(target) {
+  const session = await target.createCDPSession();
+  const { targetInfo } = await session.send("Target.getTargetInfo");
+  // A worker that Chrome starts while a debugger is attached waits for it;
+  // this is a no-op for a running worker.
+  await session.send("Runtime.runIfWaitingForDebugger").catch(() => {});
+  return {
+    target,
+    async evaluate(fn, ...args) {
+      const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+        expression: `(${fn.toString()})(...${JSON.stringify(args)})`,
+        awaitPromise: true,
+        returnByValue: true
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+      return result.value;
+    },
+    // Same as Puppeteer's WebWorker.close() for service workers: close the
+    // target, then detach so the worker is allowed to stop.
+    async close() {
+      await session.connection()?.send("Target.closeTarget", { targetId: targetInfo.targetId });
+      await session.detach().catch(() => {});
+    },
+    detach: () => session.detach().catch(() => {})
+  };
+}
+
+const isExtensionWorker = (target, extensionId) =>
+  target.type() === "service_worker" && target.url() === `chrome-extension://${extensionId}${WORKER_URL_PATH}`;
+
+async function extensionWorker(browser, extensionId) {
   const target = await labeledWait(
-    browser.waitForTarget(
-      (candidate) =>
-        candidate !== excludedTarget &&
-        candidate.type() === "service_worker" &&
-        candidate.url() === `chrome-extension://${extensionId}/src/background.js`,
-      { timeout: DEFAULT_TIMEOUT_MS }
-    ),
-    excludedTarget ? "the restarted extension service worker" : "the extension service worker"
-  ).catch((error) => {
-    // Say whether the old worker is still there or no worker came back.
-    const workers = browser
-      .targets()
-      .filter((candidate) => candidate.type() === "service_worker")
-      .map((candidate) => `${candidate.url()}${candidate === excludedTarget ? " (the previous target)" : ""}`);
-    throw new Error(`${error.message}; service worker targets now: ${workers.join(", ") || "none"}`, { cause: error });
-  });
-  const worker = await target.worker();
-  assert.ok(worker, "extension service worker target must expose a worker");
-  return { target, worker };
+    browser.waitForTarget((candidate) => isExtensionWorker(candidate, extensionId), { timeout: DEFAULT_TIMEOUT_MS }),
+    "the extension service worker"
+  );
+  return { target, worker: await attachServiceWorker(target) };
+}
+
+// Stops the extension service worker and returns a promise for its next
+// instance. The next instance is recognized by a fresh global scope (the
+// marker set here is gone), not by target identity, because Chrome may bring
+// the worker back under the same target. If the old instance still answers
+// after a few seconds, it is stopped through the DevTools ServiceWorker domain
+// and woken again with a read-only message from the extension's options page.
+async function stopExtensionWorker({ browser, extensionId, worker, extensionPage }) {
+  const token = `restart-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await worker.evaluate(
+    (key, value) => {
+      globalThis[key] = value;
+    },
+    WORKER_GENERATION_KEY,
+    token
+  );
+  await worker.close().catch(() => {});
+  return { restarted: nextExtensionWorker({ browser, extensionId, token, extensionPage }) };
+}
+
+async function nextExtensionWorker({ browser, extensionId, token, extensionPage }) {
+  const started = Date.now();
+  let forced = false;
+  let seen = "none";
+  while (Date.now() - started < DEFAULT_TIMEOUT_MS) {
+    const states = [];
+    let previousStillRunning = false;
+    for (const target of browser.targets().filter((candidate) => isExtensionWorker(candidate, extensionId))) {
+      let candidate = null;
+      try {
+        candidate = await settleWithin(attachServiceWorker(target), 2_000);
+        const isPrevious = await settleWithin(
+          candidate.evaluate((key, value) => globalThis[key] === value, WORKER_GENERATION_KEY, token),
+          2_000
+        );
+        if (!isPrevious) return { target, worker: candidate };
+        previousStillRunning = true;
+        states.push("previous instance still running");
+      } catch {
+        states.push("not answering");
+      }
+      await candidate?.detach();
+    }
+    seen = states.join(", ") || "none";
+    if (previousStillRunning && !forced && Date.now() - started > FORCED_STOP_AFTER_MS) {
+      forced = true;
+      const session = await extensionPage.createCDPSession();
+      try {
+        await session.send("ServiceWorker.enable");
+        await session.send("ServiceWorker.stopAllWorkers");
+      } finally {
+        await session.detach().catch(() => {});
+      }
+      await settleWithin(
+        extensionPage.evaluate(() => chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" })),
+        5_000
+      ).catch(() => {});
+    }
+    await delay(100);
+  }
+  throw new Error(`Timed out waiting for the restarted extension service worker; service workers: ${seen}${forced ? " (after a forced stop)" : ""}`);
 }
 
 async function tabForUrl(worker, url) {
@@ -1194,9 +1289,7 @@ async function run() {
     const beforeRestartStrict = await overlayState(worker, strictCspTab.id);
     const beforeRestartStamp = overlayStamp(beforeRestart.snapshot);
     const beforeRestartStrictStamp = overlayStamp(beforeRestartStrict.snapshot);
-    const previousWorkerTarget = workerTarget;
-    await worker.close();
-    const restartedWorkerPromise = extensionWorker(browser, extensionId, previousWorkerTarget);
+    const { restarted: restartedWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
     const restoredPagePopupPromise = openPopup({
       browser,
       extension,
@@ -1284,9 +1377,7 @@ async function run() {
     await worker.evaluate(async (storageKey) => {
       await chrome.storage.session.set({ [storageKey]: Number.MAX_SAFE_INTEGER });
     }, COMPANION_OVERLAY_GENERATION_KEY);
-    const normalWorkerTarget = workerTarget;
-    await worker.close();
-    const failedGenerationWorkerPromise = extensionWorker(browser, extensionId, normalWorkerTarget);
+    const { restarted: failedGenerationWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
     const failClosedWakePromise = failClosedPopup.evaluate(async () =>
       chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
     );
