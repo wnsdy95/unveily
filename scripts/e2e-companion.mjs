@@ -249,7 +249,14 @@ async function extensionWorker(browser, extensionId, excludedTarget = null) {
       { timeout: DEFAULT_TIMEOUT_MS }
     ),
     excludedTarget ? "the restarted extension service worker" : "the extension service worker"
-  );
+  ).catch((error) => {
+    // Say whether the old worker is still there or no worker came back.
+    const workers = browser
+      .targets()
+      .filter((candidate) => candidate.type() === "service_worker")
+      .map((candidate) => `${candidate.url()}${candidate === excludedTarget ? " (the previous target)" : ""}`);
+    throw new Error(`${error.message}; service worker targets now: ${workers.join(", ") || "none"}`, { cause: error });
+  });
   const worker = await target.worker();
   assert.ok(worker, "extension service worker target must expose a worker");
   return { target, worker };
