@@ -66,9 +66,30 @@ class MockElement {
     return current;
   }
 
+  contains(node) {
+    for (let current = node; current; current = current.parentNode) {
+      if (current === this) return true;
+    }
+    return false;
+  }
+
+  getBoundingClientRect() {
+    return this._rect || { x: 0, y: 0, width: 0, height: 0 };
+  }
+
+  scrollIntoView(options) {
+    this.scrolledIntoView = options;
+  }
+
   matches(selector) {
     if (selector === "main, article, section, [role='main'], body") {
       return ["BODY", "MAIN", "ARTICLE", "SECTION"].includes(this.tagName);
+    }
+    if (selector === "button, [role='button'], a") {
+      return ["BUTTON", "A"].includes(this.tagName) || this.getAttribute("role") === "button";
+    }
+    if (selector.includes("[role='dialog']")) {
+      return this.getAttribute("role") === "dialog" || this.tagName === "DIALOG";
     }
     if (selector === "input, textarea, select") {
       return ["INPUT", "TEXTAREA", "SELECT"].includes(this.tagName);
@@ -524,4 +545,67 @@ test("ignores an old settings response after a newer settings push", () => {
   runtime.resolveObservationSettings(true);
   assert.equal(runtime.mutationObservers.some((observer) => observer.active), false);
   assert.equal(runtime.timers.size, 0);
+});
+
+function plain(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+function createConsentDialogDocument() {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  dialog.appendChild(new MockText("쿠키 사용에 동의하시겠어요?"));
+  const reject = dialog.appendChild(new MockElement("button"));
+  reject.appendChild(new MockText("모두 거부"));
+  reject._rect = { x: 100, y: 600, width: 120, height: 40 };
+  const accept = dialog.appendChild(new MockElement("button"));
+  accept.appendChild(new MockText("모두 허용"));
+  accept._rect = { x: 240, y: 600, width: 120, height: 40 };
+  const document = new MockDocument(html, body);
+  document.elementFromPoint = (x, y) =>
+    [reject, accept].find(
+      (element) =>
+        x >= element._rect.x &&
+        x <= element._rect.x + element._rect.width &&
+        y >= element._rect.y &&
+        y <= element._rect.y + element._rect.height
+    ) || null;
+  return { document, reject, accept };
+}
+
+test("consent control locator reports choice controls with viewport boxes for audit runners", () => {
+  const { document, reject, accept } = createConsentDialogDocument();
+  const runtime = loadContentRuntime(document);
+
+  const { asynchronous, response } = runtime.dispatchMessage({
+    type: "LOCATE_CONSENT_CONTROLS",
+    focusKind: "reject_all"
+  });
+
+  assert.equal(asynchronous, false);
+  assert.equal(response.ok, true);
+  assert.deepEqual(
+    plain(response.controls.map((control) => control.kind)),
+    ["reject_all", "accept_all"]
+  );
+  assert.equal(response.controls[0].text, "모두 거부");
+  assert.deepEqual(plain(response.controls[0].rect), { x: 100, y: 600, width: 120, height: 40 });
+  assert.equal(response.controls[0].hit, true);
+  assert.deepEqual(plain(reject.scrolledIntoView), { block: "center", inline: "center" });
+  assert.equal(accept.scrolledIntoView, undefined);
+});
+
+test("consent control locator ignores choice-like buttons outside a consent dialog", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const button = body.appendChild(new MockElement("button"));
+  button.appendChild(new MockText("모두 거부"));
+  button._rect = { x: 10, y: 10, width: 80, height: 30 };
+  const runtime = loadContentRuntime(new MockDocument(html, body));
+
+  const { response } = runtime.dispatchMessage({ type: "LOCATE_CONSENT_CONTROLS", focusKind: "reject_all" });
+
+  assert.deepEqual(plain(response), { ok: true, controls: [] });
+  assert.equal(button.scrolledIntoView, undefined);
 });

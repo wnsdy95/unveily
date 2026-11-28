@@ -876,6 +876,86 @@
       .slice(0, 20);
   }
 
+  // Audit runners drive consent banners with real pointer input, so they need
+  // to know where each choice control is. Classification stays here so the
+  // runner and the extension agree on what counts as accept or reject.
+  function locateConsentControls(focusKind) {
+    const context = consentScanContext();
+    const candidates = boundedElements(
+      document,
+      CONSENT_CANDIDATE_SELECTOR,
+      MAX_CONSENT_CANDIDATES,
+      MAX_DOM_NODES_VISITED,
+      context
+    );
+    if (detectedConsentContainer?.isConnected && !candidates.includes(detectedConsentContainer)) {
+      candidates.unshift(detectedConsentContainer);
+    }
+    const seen = new Set();
+    const controls = [];
+    let containerCount = 0;
+    for (const container of candidates) {
+      if (containerCount >= 8 || controls.length >= 16) break;
+      if (!isVisible(container, context) || !looksLikeConsentElement(container, context)) continue;
+      containerCount += 1;
+      for (const control of boundedElements(
+        container,
+        "button, [role='button'], a",
+        100,
+        MAX_CONTAINER_NODES_VISITED,
+        context
+      )) {
+        if (controls.length >= 16) break;
+        if (seen.has(control) || !isVisible(control, context)) continue;
+        seen.add(control);
+        const kind = consentChoiceKind(control, context);
+        if (kind) controls.push({ element: control, kind });
+      }
+    }
+    const focused = controls.find((control) => control.kind === focusKind);
+    try {
+      focused?.element.scrollIntoView({ block: "center", inline: "center" });
+    } catch {
+      // Measuring without scrolling still gives the runner a usable answer.
+    }
+    return controls.map(({ element, kind }) => {
+      const rect = consentControlRect(element);
+      return {
+        kind,
+        text: normalizeText(boundedText(element, 240, 200, context)).slice(0, 240),
+        rect,
+        hit: consentControlHit(element, rect)
+      };
+    });
+  }
+
+  function consentControlRect(element) {
+    const finite = (value) => (Number.isFinite(value) ? value : 0);
+    try {
+      const rect = element.getBoundingClientRect();
+      return {
+        x: finite(rect.x ?? rect.left),
+        y: finite(rect.y ?? rect.top),
+        width: finite(rect.width),
+        height: finite(rect.height)
+      };
+    } catch {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+  }
+
+  function consentControlHit(element, rect) {
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    try {
+      const root = element.getRootNode?.();
+      const scope = typeof root?.elementFromPoint === "function" ? root : document;
+      const target = scope.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return Boolean(target && (target === element || element.contains(target)));
+    } catch {
+      return false;
+    }
+  }
+
   function riskScanFingerprint(text) {
     let hash = 0x811c9dc5;
     for (let index = 0; index < text.length; index += 1) {
@@ -1170,6 +1250,11 @@
         queueRiskScan(300);
       }
       sendResponse({ ok: automaticObservationActive });
+      return false;
+    }
+
+    if (message?.type === "LOCATE_CONSENT_CONTROLS") {
+      sendResponse({ ok: true, controls: locateConsentControls(message.focusKind) });
       return false;
     }
 
