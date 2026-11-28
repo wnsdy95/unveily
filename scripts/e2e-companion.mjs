@@ -229,13 +229,26 @@ async function startFixtureServer() {
   };
 }
 
+// Names the wait in the error, so a CI timeout says which step stalled.
+async function labeledWait(promise, label) {
+  try {
+    return await promise;
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw new Error(`Timed out waiting for ${label}`, { cause: error });
+    throw error;
+  }
+}
+
 async function extensionWorker(browser, extensionId, excludedTarget = null) {
-  const target = await browser.waitForTarget(
-    (candidate) =>
-      candidate !== excludedTarget &&
-      candidate.type() === "service_worker" &&
-      candidate.url() === `chrome-extension://${extensionId}/src/background.js`,
-    { timeout: DEFAULT_TIMEOUT_MS }
+  const target = await labeledWait(
+    browser.waitForTarget(
+      (candidate) =>
+        candidate !== excludedTarget &&
+        candidate.type() === "service_worker" &&
+        candidate.url() === `chrome-extension://${extensionId}/src/background.js`,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    ),
+    excludedTarget ? "the restarted extension service worker" : "the extension service worker"
   );
   const worker = await target.worker();
   assert.ok(worker, "extension service worker target must expose a worker");
@@ -385,16 +398,22 @@ async function contentMessageTrace(worker) {
 
 async function openPopup({ browser, extension, extensionId, page }) {
   const existingTargets = new Set(browser.targets());
-  const popupTargetPromise = browser.waitForTarget(
-    (target) =>
-      !existingTargets.has(target) &&
-      target.url() === `chrome-extension://${extensionId}/src/popup.html`,
-    { timeout: DEFAULT_TIMEOUT_MS }
+  const popupTargetPromise = labeledWait(
+    browser.waitForTarget(
+      (target) =>
+        !existingTargets.has(target) &&
+        target.url() === `chrome-extension://${extensionId}/src/popup.html`,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    ),
+    "the extension popup target"
   );
   await withTimeout(page.triggerExtensionAction(extension), "extension action trigger", 5_000);
   const target = await popupTargetPromise;
   const popup = await target.asPage();
-  await popup.waitForSelector("#companionOverlayToggleButton", { timeout: DEFAULT_TIMEOUT_MS });
+  await labeledWait(
+    popup.waitForSelector("#companionOverlayToggleButton", { timeout: DEFAULT_TIMEOUT_MS }),
+    "the popup's overlay toggle button"
+  );
   return popup;
 }
 
