@@ -42,6 +42,118 @@ export const VENDOR_RULES = [
     expectedPolicySections: ["cookies_tracking", "processors"]
   },
   {
+    vendor: "Kakao Pixel",
+    patterns: ["bc.ds.kakao.com", "acid-api.ds.kakao.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Kakao AdFit",
+    patterns: ["serv.ds.kakao.com", "ad.daum.net"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Kakao Tiara",
+    patterns: ["tiara.kakao.com", "tiara.daum.net", "tiara.gl.kakao.com"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party", "processors"]
+  },
+  {
+    vendor: "Naver Analytics",
+    patterns: ["wcs.naver.net", "wcs.naver.com"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party", "processors"]
+  },
+  {
+    vendor: "Naver Ads",
+    patterns: ["veta.naver.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "AceCounter",
+    patterns: ["acecounter.com"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Mobon / Enliple",
+    patterns: ["mobon.net", "mediacategory.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Dable",
+    patterns: ["dable.io"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Criteo",
+    patterns: ["criteo.com", "criteo.net"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "TikTok Pixel",
+    patterns: ["analytics.tiktok.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "LinkedIn Insight Tag",
+    patterns: ["snap.licdn.com", "ads.linkedin.com", "p.adsymptotic.com", "linkedin.oribi.io", "sjs.bizographics.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "X Pixel / Twitter Pixel",
+    patterns: ["ads-twitter.com", "analytics.twitter.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Microsoft Clarity",
+    patterns: ["clarity.ms"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Beusable",
+    patterns: ["beusable.net"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Airbridge",
+    patterns: ["airbridge.io", "abr.ge"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Braze",
+    patterns: ["braze.com", "braze.eu", "appboycdn.com"],
+    category: "analytics",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
     vendor: "Stripe",
     patterns: ["stripe.com", "stripe.network"],
     category: "payment",
@@ -70,6 +182,13 @@ export const VENDOR_RULES = [
     expectedPolicySections: ["processors", "purpose"]
   },
   {
+    vendor: "Channel Talk / Channel.io",
+    patterns: ["channel.io"],
+    category: "support",
+    risk: "processor",
+    expectedPolicySections: ["processors", "purpose", "cookies_tracking"]
+  },
+  {
     vendor: "Sentry",
     patterns: ["sentry.io", "ingest.sentry.io"],
     category: "error_monitoring",
@@ -96,6 +215,13 @@ export const VENDOR_RULES = [
     category: "authentication",
     risk: "processor",
     expectedPolicySections: ["processors", "security", "purpose"]
+  },
+  {
+    vendor: "Kakao Login / Kakao SDK",
+    patterns: ["kauth.kakao.com", "kapi.kakao.com", "sharer.kakao.com"],
+    category: "authentication",
+    risk: "processor",
+    expectedPolicySections: ["third_party", "purpose"]
   },
   {
     vendor: "reCAPTCHA",
