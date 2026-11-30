@@ -8,7 +8,7 @@ Steps that only the publisher can do are marked ☐.
 
 - ☐ Register a Chrome Web Store developer account at https://chrome.google.com/webstore/devconsole (one-time registration fee, paid by the publisher) and turn on 2-step verification for the Google account.
 - ☐ Decide the publisher display name and contact email shown on the listing.
-- Privacy policy URL: `https://github.com/wnsdy95/unveily/blob/main/PRIVACY.md`
+- Privacy policy URL: `https://wnsdy95.github.io/unveily/privacy.html`. The store rejected the github.com file view (`/blob/main/PRIVACY.md`) as "not reachable", so the same text is published as a plain page from the `gh-pages` branch. When `PRIVACY.md` changes, update `privacy.html` on `gh-pages` too (render it with `gh api markdown -f mode=gfm -f text="$(cat PRIVACY.md)"`).
 
 ## 2. Store listing
 
