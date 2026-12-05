@@ -610,8 +610,18 @@ test("background isolates same-route navigations and rejects stale-document requ
   });
   assert.equal(explicitExcludedIndicator.ok, true);
   await flushBackgroundWork();
-  assert.equal((await readCompanionState(mock, onMessage, 8)).state.status, "ready");
-  assert.equal((await readCompanionState(mock, onMessage, 8)).state.score, 75);
+  // Ruling R41: a site the user left out gets no page badge, even after the
+  // popup's verdict; its page is only ever told "off".
+  const excludedState = await readCompanionState(mock, onMessage, 8);
+  assert.equal(excludedState.enabled, false, JSON.stringify(excludedState));
+  assert.equal(excludedState.state.status, "excluded");
+  assert.equal(excludedState.state.score, null);
+  assert.deepEqual(
+    mock.tabMessages
+      .filter((entry) => entry.tabId === 8 && entry.message.type.startsWith("COMPANION_OVERLAY"))
+      .map((entry) => [entry.message.type, entry.message.enabled, entry.message.state.score]),
+    [["COMPANION_OVERLAY_VISIBILITY", false, null]]
+  );
   mock.tabMessages.length = 0;
 
   assert.equal((await readCompanionState(mock, onMessage, 7)).state.status, "unknown");
@@ -2343,8 +2353,9 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
     });
     assert.equal(stale.ok, false, "a verdict for another document is not shown");
 
-    // A site left out of watching still shows the popup's verdict on its badge,
-    // but nothing is kept for it.
+    // A site left out of watching still shows the popup's verdict on its
+    // toolbar badge, but nothing is kept for it.
+    const overlayMessagesBefore = mock.tabMessages.length;
     await changeSettings({ enabled: true, excludedOrigins: ["https://forum.example.net"] });
     mock.badges.length = 0;
     const excluded = await sendRuntimeMessage(onMessage, {
@@ -2354,10 +2365,24 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
     });
     assert.equal(excluded.ok, true, JSON.stringify(excluded));
     assert.deepEqual(mock.badges.filter((badge) => badge.tabId === tabId && "text" in badge).at(-1), { tabId, text: "!!" });
-    // The page's own badge shows that verdict too, for this document only.
+    // Ruling R41: the user left this site out, so its page gets no badge at
+    // all, not even the popup's verdict. The page asks and is told "off"; the
+    // only word it is sent is "off", never a state or a verdict.
+    await flushBackgroundWork();
     const excludedBadge = await readCompanionState(mock, onMessage, tabId);
     assert.equal(excludedBadge.ok, true, JSON.stringify(excludedBadge));
-    assert.equal(excludedBadge.state.level, "high", JSON.stringify(excludedBadge.state));
+    assert.equal(excludedBadge.enabled, false, JSON.stringify(excludedBadge));
+    assert.equal(excludedBadge.state.score, null, JSON.stringify(excludedBadge.state));
+    assert.equal(excludedBadge.state.level, "unknown", JSON.stringify(excludedBadge.state));
+    const excludedOverlayMessages = mock.tabMessages
+      .slice(overlayMessagesBefore)
+      .filter((entry) => entry.tabId === tabId && entry.message.type.startsWith("COMPANION_OVERLAY"));
+    for (const { message } of excludedOverlayMessages) {
+      assert.equal(message.type, "COMPANION_OVERLAY_VISIBILITY", JSON.stringify(message));
+      assert.equal(message.enabled, false, JSON.stringify(message));
+      assert.equal(message.state.score, null, JSON.stringify(message));
+      assert.equal(message.state.level, "unknown", JSON.stringify(message));
+    }
     const leftOut = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
     assert.equal(leftOut.observationEnabled, false);
     assert.equal((await scan({ policyLike: false })).skipped, true);
@@ -2383,6 +2408,28 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
     const paused = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
     assert.equal(paused.observationEnabled, false);
     assert.deepEqual(paused.requests, []);
+    // Ruling R41: paused everywhere (no site left out), the page's badge may
+    // show the popup's verdict, held in memory only.
+    const pausedMessagesBefore = mock.tabMessages.length;
+    const pausedVerdict = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId,
+      indicator: { level: "medium", score: 50, source: "popup-page", url: nextUrl, documentFingerprint: documentUrlFingerprint(nextUrl), documentId: "document-forum-2" }
+    });
+    assert.equal(pausedVerdict.ok, true, JSON.stringify(pausedVerdict));
+    await flushBackgroundWork();
+    const pausedBadge = await readCompanionState(mock, onMessage, tabId);
+    assert.equal(pausedBadge.ok, true, JSON.stringify(pausedBadge));
+    assert.equal(pausedBadge.enabled, true, JSON.stringify(pausedBadge));
+    assert.equal(pausedBadge.state.level, "medium", JSON.stringify(pausedBadge.state));
+    assert.equal(pausedBadge.state.source, "page-analysis", JSON.stringify(pausedBadge.state));
+    assert.ok(
+      mock.tabMessages
+        .slice(pausedMessagesBefore)
+        .some((entry) => entry.tabId === tabId && entry.message.type === "COMPANION_OVERLAY_STATE" && entry.message.state.level === "medium"),
+      "the page is sent the popup's verdict"
+    );
+    assert.equal(mock.sessionData[`observationSessionTabV4:${tabId}`], undefined, "nothing is kept while paused");
     await changeSettings({ enabled: true, excludedOrigins: [] });
     const resumed = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
     assert.equal(resumed.observationEnabled, true);

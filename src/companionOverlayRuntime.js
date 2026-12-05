@@ -66,6 +66,9 @@ export function createCompanionOverlayRuntime({
   // to each state so the badge never falls back to Chrome's language.
   getLabels = null,
   isEnabled,
+  // tab -> false for a tab that must get no badge at all (a site the user left
+  // out, ruling R41): it is only ever told "off", never sent a state.
+  isShownOnTab = () => true,
   generationReady,
   maxBroadcastConcurrency = DEFAULT_BROADCAST_CONCURRENCY
 }) {
@@ -154,13 +157,24 @@ export function createCompanionOverlayRuntime({
     ) {
       return;
     }
+    const shown = isShownOnTab(context.tab) !== false;
     const enabled = isVisibility ? isEnabled() : true;
-    const state = enabled ? await getState(tabId) : createUnknownState();
+    const state = enabled && shown ? await getState(tabId) : createUnknownState();
     if (
       stamp.revision !== currentRevision(tabId) ||
       !visibilityIsCurrent() ||
       (isVisibility ? enabled !== isEnabled() : !isEnabled())
     ) {
+      return;
+    }
+    if (!shown) {
+      send(tabId, context.documentId, {
+        type: "COMPANION_OVERLAY_VISIBILITY",
+        enabled: false,
+        ...stamp,
+        state,
+        ...withLabels(state)
+      });
       return;
     }
     send(

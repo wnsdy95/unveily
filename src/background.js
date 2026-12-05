@@ -169,6 +169,17 @@ function applyObservationSettings(value) {
   return observationSettings;
 }
 
+// Ruling R41: a site the user left out in settings gets no page badge at all,
+// not even the popup's verdict. Pausing watching everywhere is not leaving a
+// site out: the badge may then still show the popup's in-memory verdict.
+function companionExcludedUrl(url) {
+  try {
+    return observationSettings.excludedOrigins.includes(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
+
 function observationRuntimeIsStarting() {
   return observationRuntimeState === "initializing" || observationRuntimeState === "flushing";
 }
@@ -2356,6 +2367,7 @@ const companionOverlayRuntime = createCompanionOverlayRuntime({
   // chosen in unveily; the content script would only know Chrome's.
   getLabels: (state) => companionOverlayLabels(state, t),
   isEnabled: () => companionOverlayEnabled,
+  isShownOnTab: (tab) => !companionExcludedUrl(tab?.url),
   generationReady: companionOverlayGenerationReady
 });
 
@@ -2469,6 +2481,10 @@ async function getCompanionState(tabId) {
   const normalized = sanitizeNetworkUrl(tab?.url);
   if (!normalized) return createCompanionState({}, "unsupported");
 
+  if (companionExcludedUrl(tab.url)) {
+    tabTransientCompanionStates.delete(tabId);
+    return createCompanionState({}, "excluded");
+  }
   const fingerprint = documentUrlFingerprint(tab.url);
   const transient = tabTransientCompanionStates.get(tabId);
   if (transient?.documentFingerprint === fingerprint) return transient.state;
@@ -2577,7 +2593,7 @@ function publishTransientRiskIndicator(tabId, indicator) {
   // The tab's own address names its document: getCompanionState compares this
   // with the fingerprint of tab.url, never of the reduced address.
   const documentFingerprint = documentUrlFingerprint(indicator?.url);
-  if (documentFingerprint) {
+  if (documentFingerprint && !companionExcludedUrl(indicator?.url)) {
     tabTransientCompanionStates.set(tabId, {
       documentFingerprint,
       state: createCompanionState(normalized)
@@ -2788,7 +2804,10 @@ async function handleRuntimeMessage(message, sender, validation) {
     const snapshot = await companionOverlayRuntime.snapshot(validation.tabId);
     return {
       ok: true,
-      enabled: localStorageTrustedContextsOnly && companionOverlayEnabled,
+      enabled:
+        localStorageTrustedContextsOnly &&
+        companionOverlayEnabled &&
+        !companionExcludedUrl(context.tab?.url),
       generation: snapshot.generation,
       revision: snapshot.revision,
       state: snapshot.state,
