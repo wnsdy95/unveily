@@ -100,7 +100,7 @@ Each saved-policy request uses `cache: "no-store"`, omits browser credentials, r
 
 ## Reports
 
-Markdown and JSON reports (the popup's ⋯ menu) are generated locally and downloaded by the browser. They contain the verdict, its three areas and their findings, in the language chosen in unveily. Source URLs are reduced to a host and redacted route shape; credentials, query strings, fragments, and the raw page title are omitted. Form fields, storage keys, consent labels, and request-field identifiers are exported only as categories and counts. Reports can still include policy excerpts, observed hostnames, minimized cookie categories, and analysis findings, so users should review them before sharing.
+Markdown and JSON reports (the popup's ⋯ menu) are generated locally and downloaded by the browser. They contain the verdict, its three areas and their findings, in the language chosen in unveily. The page address and the addresses of its privacy policy and terms are reduced to a host and redacted route shape; credentials, query strings, fragments, and the raw page title are omitted. Form fields, storage keys, consent labels, and request-field identifiers are exported only as categories and counts. Reports can still include policy excerpts, observed hostnames, minimized cookie categories, and analysis findings, so users should review them before sharing.
 
 ## User controls
 

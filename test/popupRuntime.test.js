@@ -663,3 +663,38 @@ test("a document on another site is not requested: its area offers to open it", 
   assert.match(areas, /data-action="open-document"/);
   await setLocalePreference("auto");
 });
+
+// Important 1 (final review): the page's own document address is the tab's
+// address with its query and fragment; a fetched link can carry them too
+// (a token parameter is never fetched, other parameters are). Neither reaches
+// a saved result.
+test("saved results keep document addresses without their query or fragment", async () => {
+  const OWN = "https://www.example.com/privacy?email=me%40example.com&token=abc123#frag";
+  const LINKED = "https://www.example.com/terms?email=me%40example.com&ref=abc123&sid=xyz789#frag";
+  const popup = await startPopup({
+    locale: "en",
+    page: {
+      url: OWN,
+      title: "Privacy Policy",
+      text: PRIVACY_TEXT,
+      documentLinkCandidates: [{ href: LINKED, text: "Terms of Service", inFooter: true }]
+    },
+    fetchSiteDocument: async (message) => fetched(message.url, "terms", TERMS_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready" && areaState(popup, "terms") === "ready", "both documents");
+  assert.deepEqual(popup.state.fetches, [LINKED.replace("#frag", "")], "the link is fetched without its fragment");
+
+  await popup.element("moreMenu").dispatch("click", { target: control({ action: "export-json" }) });
+  const json = popup.state.downloads.at(-1).content;
+  await popup.element("moreMenu").dispatch("click", { target: control({ action: "export-markdown" }) });
+  const markdown = popup.state.downloads.at(-1).content;
+  for (const content of [json, markdown]) {
+    assert.doesNotMatch(content, /token=|abc123|xyz789|email=|me%40|me@example|frag|ref=|sid=/i, content);
+  }
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.source.url, "https://www.example.com/privacy");
+  assert.equal(parsed.verdict.areas.find((area) => area.id === "policy").url, "https://www.example.com/privacy");
+  assert.equal(parsed.verdict.areas.find((area) => area.id === "terms").url, "https://www.example.com/terms");
+  assert.equal(parsed.analysis.policy.url, "https://www.example.com/privacy");
+  await setLocalePreference("auto");
+});

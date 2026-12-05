@@ -13,7 +13,7 @@ export function buildReportPayload(input, { t = translate, tA = analyzerText, lo
     source: normalizeReportSource(input.source),
     verdict: input.verdict ? sanitizeVerdictReport(describeVerdict(input.verdict, { t, tA })) : null,
     analysis: {
-      policy: input.policyAnalysis || null,
+      policy: sanitizePolicyReport(input.policyAnalysis),
       network: sanitizeNetworkReport(input.networkAnalysis),
       form: sanitizeFormReport(input.formAnalysis),
       storage: sanitizeStorageReport(input.storageAnalysis),
@@ -91,17 +91,24 @@ function markdownVerdict(verdict, t) {
       if (area.facts?.length) {
         lines.push(`**${t("factsTitle")}**`, "", ...area.facts.map((fact) => `- ${markdownInline(fact.text)}`), "");
       }
-      if (area.url) lines.push(`${t("reportAddress")}: ${markdownInline(area.url)}`, "");
+      lines.push(...markdownAddress(area.url, t));
     } else {
       lines.push(`## ${area.title}`, "", markdownInline(area.stateLabel), "");
       if (area.reason) lines.push(markdownInline(area.reason), "");
-      if (area.url) lines.push(`${t("reportAddress")}: ${markdownInline(area.url)}`, "");
+      lines.push(...markdownAddress(area.url, t));
     }
   }
   if (verdict.actions?.length) {
     lines.push(`## ${t("actionsTitle")}`, "", ...verdict.actions.map((action) => `- ${markdownInline(action.text)}`), "");
   }
   return lines;
+}
+
+// A document's address, reduced like the page address (no query, fragment
+// or credentials) even when the payload was not built by buildReportPayload.
+function markdownAddress(url, t) {
+  const address = sanitizeReportUrl(url);
+  return address ? [`${t("reportAddress")}: ${markdownInline(address)}`, ""] : [];
 }
 
 // A document analysed on its own (no verdict): its level, findings and good points.
@@ -164,7 +171,7 @@ function sanitizeVerdictReport(described) {
       level: text(area.level, 40),
       levelLabel: text(area.levelLabel, 120),
       summary: text(area.summary),
-      ...(area.url ? { url: text(area.url, 2_048) } : {}),
+      ...withReportUrl(area),
       ...(area.code ? { code: text(area.code, 40) } : {}),
       findings: (area.findings || []).slice(0, 50).map((finding) => ({
         id: text(finding.id, 160),
@@ -232,6 +239,20 @@ function normalizeReportSource(source = {}) {
     title: url ? hostFromUrl(url) : String(source?.title || "").slice(0, 300),
     url
   };
+}
+
+// The analysed document as the analyzer returned it, with its address
+// reduced the same way as the page address.
+function sanitizePolicyReport(policy) {
+  if (!policy || typeof policy !== "object") return null;
+  const { url, ...rest } = policy;
+  const address = sanitizeReportUrl(url);
+  return address ? { ...rest, url: address } : rest;
+}
+
+function withReportUrl(area) {
+  const url = sanitizeReportUrl(area.url);
+  return url ? { url } : {};
 }
 
 function sanitizeReportUrl(url) {

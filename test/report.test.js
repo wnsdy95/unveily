@@ -136,6 +136,46 @@ test("removes credentials and query secrets from report sources", () => {
   assert.doesNotMatch(buildJsonReport(payload), /password|access_token|secret/);
 });
 
+// The page's own document (the tab's address) and a fetched one both reach
+// the export as document addresses; neither may carry its query or fragment.
+test("document addresses in saved results keep only the host and route shape", async () => {
+  const pageDocumentUrl = "https://shop.example/privacy?email=me%40example.com&token=abc123#frag";
+  const fetchedDocumentUrl = "https://shop.example/terms/alice?token=abc123&sid=xyz789#frag";
+  const verdict = buildVerdict({
+    behavior: { level: "low", facts: {}, findings: [] },
+    policy: { ok: true, kind: "privacy", level: "low", url: pageDocumentUrl, risks: [], positives: [], dataCategories: [] },
+    terms: { state: "unreadable", url: fetchedDocumentUrl, code: "REDIRECTED" }
+  });
+  for (const locale of ["ko", "en"]) {
+    const t = await translatorFor(locale);
+    const payload = buildReportPayload(
+      {
+        source: { title: "Privacy", url: pageDocumentUrl },
+        policyAnalysis: { ok: true, kind: "privacy", level: "low", url: pageDocumentUrl, risks: [], positives: [] },
+        verdict
+      },
+      { t, locale }
+    );
+    const json = buildJsonReport(payload);
+    const markdown = buildMarkdownReport(payload, { t, locale });
+    for (const [name, text] of [["JSON", json], ["Markdown", markdown]]) {
+      assert.doesNotMatch(text, /token=|abc123|xyz789|email=|me%40|me@example|frag|alice|sid=/i, `${name} (${locale}): ${text}`);
+    }
+    const parsed = JSON.parse(json);
+    assert.equal(parsed.verdict.areas[1].url, "https://shop.example/privacy");
+    assert.equal(parsed.verdict.areas[2].url, "https://shop.example/terms/:segment");
+    assert.equal(parsed.analysis.policy.url, "https://shop.example/privacy");
+    assert.match(markdown, /shop\\\.example\/privacy/);
+  }
+  // A payload built elsewhere still has its addresses reduced when written as Markdown.
+  const t = await translatorFor("en");
+  const markdown = buildMarkdownReport(
+    { generatedAt: new Date().toISOString(), source: {}, verdict: { overall: {}, areas: [{ id: "terms", state: "unreadable", title: "Terms", stateLabel: "x", url: fetchedDocumentUrl }] } },
+    { t, locale: "en" }
+  );
+  assert.doesNotMatch(markdown, /token|abc123|frag|alice/);
+});
+
 test("aggregates page identifiers out of exported report metadata", () => {
   const payload = buildReportPayload({
     source: {
