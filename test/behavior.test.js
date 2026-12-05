@@ -51,6 +51,7 @@ function cookie(spec, pageUrl) {
     cause: spec.cause ?? "inventory",
     timingConfidence: "unknown"
   };
+  if (spec.changedThisSession === true) record.changedThisSession = true;
   if (Number.isFinite(spec.setAt)) {
     record.partitionKey = { topLevelSite: new URL(pageUrl).origin, hasCrossSiteAncestor: false };
     record.timingConfidence = "observed";
@@ -126,20 +127,21 @@ test("consent framework hosts name their CMP; lookalikes do not", () => {
   assert.ok(Object.isFrozen(CONSENT_FRAMEWORK_HOSTS));
 });
 
-test("jurisdiction: Korean host or language, then opt-in TLDs, then a consent framework shown on this load", () => {
+test("jurisdiction: Korean host or language, then opt-in TLDs, then an opt-in consent choice shown on this load", () => {
   assert.equal(siteJurisdiction({ pageUrl: "https://shop.example.co.kr/" }), "kr");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "ko" }), "kr");
   assert.equal(
-    siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "ko-KR", consentFrameworkPresent: true, consentUiShown: true }),
+    siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "ko-KR", optInConsentShown: true }),
     "kr"
   );
   for (const host of ["example.de", "example.fr", "example.co.uk", "example.ch", "example.eu", "example.ie", "example.no", "example.se"]) {
     assert.equal(siteJurisdiction({ pageUrl: `https://www.${host}/` }), "optin", host);
   }
-  // Ruling R20: a consent framework makes a non-EU/UK site opt-in only when its UI was shown.
-  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentFrameworkPresent: true, consentUiShown: true }), "optin");
+  // Ruling R20c: a non-EU/UK site is opt-in when an opt-in consent choice was
+  // shown on this load (a banner with a refusal next to accept, or a CMP frame).
+  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", optInConsentShown: true }), "optin");
+  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/" }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentFrameworkPresent: true }), "other");
-  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentUiShown: true }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "en" }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.jp/" }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "not a url" }), "other");
@@ -318,7 +320,7 @@ const CASE_KEYS = new Set([
   "level", "findings", "jurisdiction", "consent_expect", "facts", "vendors", "hygiene"
 ]);
 const REQUEST_KEYS = new Set(["host", "url", "at", "type", "method"]);
-const COOKIE_KEYS = new Set(["name", "domain", "secure", "sameSite", "removed", "cause", "setAt"]);
+const COOKIE_KEYS = new Set(["name", "domain", "secure", "sameSite", "removed", "cause", "changedThisSession", "setAt"]);
 const CONSENT_KEYS = new Set(["banner", "choice", "at", "toggles", "cmpFrames"]);
 const CONSENT_RESULT_KEYS = new Set(["present", "cmp", "rejectAvailable", "choice"]);
 
@@ -372,7 +374,7 @@ test("case corpus: every behavior case gets its expected level and findings", ()
     if (typeof item.hygiene === "boolean" && (result.hygiene.length > 0) !== item.hygiene) problems.push(`hygiene ${JSON.stringify(result.hygiene)}`);
     if (problems.length) mismatches.push(`${item.name}: ${problems.join("; ")}`);
   }
-  assert.ok(corpus.cases.length >= 95, String(corpus.cases.length));
+  assert.ok(corpus.cases.length >= 110, String(corpus.cases.length));
   assert.deepEqual(mismatches, []);
 });
 
@@ -389,6 +391,16 @@ test("consent-record cookies recorded by the background are recognised as an ear
     });
     assert.equal(result.consent.choice, "earlier", name);
     assert.deepEqual(ids(result), ["ad_vendors"], name);
+  }
+  // Ruling R21d: the same cookie written during this visit is not an earlier choice.
+  for (const name of ["euconsent-v2", "OptanonAlertBoxClosed", "CookieConsent"]) {
+    const recorded = sanitizeCookieRecord(
+      { name, domain: ".example.de", path: "/", secure: true, sameSite: "lax" },
+      { cause: "inventory", timingConfidence: "unknown", changedThisSession: true }
+    );
+    assert.equal(recorded.changedThisSession, true, name);
+    const result = analyzeBehavior({ pageUrl: "https://www.example.de/", requests: [request("connect.facebook.net")], cookies: [recorded], consent: consent() });
+    assert.equal(result.consent.choice, "none", name);
   }
   for (const name of ["consentUUID", "OptanonConsent", "_sp_v1_consent", "session_id"]) {
     const recorded = sanitizeCookieRecord({ name, domain: ".example.de", path: "/" }, { cause: "inventory", timingConfidence: "unknown" });

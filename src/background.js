@@ -1363,7 +1363,11 @@ function rememberCookieChange(tabId, changeInfo, options = {}) {
       maxRecords: MAX_COOKIES_PER_TAB,
       firstSetObservedAt: causalFirstSetObservedAt,
       lastSetObservedAt: causalLastSetObservedAt,
-      deletedAt: causalDeletedAt
+      deletedAt: causalDeletedAt,
+      // A cookies.onChanged event in this session: the site set or changed it
+      // now. rotateTabObservation clears tabCookies, so the flag never
+      // outlives the session.
+      changedThisSession: true
     })
   );
   scheduleObservationStatePersist(tabId);

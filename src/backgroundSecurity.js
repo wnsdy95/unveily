@@ -588,6 +588,12 @@ export function sanitizeCookieRecord(cookie = {}, metadata = {}) {
   const removed = Boolean(
     Object.hasOwn(metadata, "removed") ? metadata.removed : cookie.removed
   );
+  // Value-free: true only when cookies.onChanged showed the site setting or
+  // changing this cookie during the current observation session.
+  const changedThisSession =
+    (Object.hasOwn(metadata, "changedThisSession")
+      ? metadata.changedThisSession
+      : cookie.changedThisSession) === true;
   const deletedAt = [metadata.deletedAt, cookie.deletedAt]
     .find((value) => Number.isFinite(value) && value > 0);
   const explicitFirstSetObservedAt = [
@@ -688,6 +694,7 @@ export function sanitizeCookieRecord(cookie = {}, metadata = {}) {
     record.timeStamp = record.firstSetObservedAt;
   }
   if (Boolean(partitionKey) && Number.isFinite(deletedAt)) record.deletedAt = deletedAt;
+  if (changedThisSession) record.changedThisSession = true;
   return record;
 }
 
@@ -758,6 +765,12 @@ export function reconcileCookieRecords(records, changeInfo, options = {}) {
   const hasObservedEvidence =
     Boolean(normalizedPartitionKey(cookie.partitionKey)) && Number.isFinite(firstSetObservedAt);
 
+  // The inventory refresh rewrites cause to "inventory"; the flag from an
+  // earlier onChanged set in this session must survive it.
+  const changedThisSession =
+    previous?.changedThisSession === true ||
+    (options.changedThisSession === true && !changeInfo.removed);
+
   // A deletion alone is not evidence that the site set or updated a cookie in
   // this observation session. A tombstone survives only when it already has
   // safely attributed non-removal evidence.
@@ -779,7 +792,8 @@ export function reconcileCookieRecords(records, changeInfo, options = {}) {
         timingConfidence: hasObservedEvidence ? "observed" : "unknown",
         firstSetObservedAt: hasObservedEvidence ? firstSetObservedAt : undefined,
         lastSetObservedAt: hasObservedEvidence ? lastSetObservedAt : undefined,
-        deletedAt: Number.isFinite(deletedAt) ? deletedAt : undefined
+        deletedAt: Number.isFinite(deletedAt) ? deletedAt : undefined,
+        changedThisSession
       })
     );
   }

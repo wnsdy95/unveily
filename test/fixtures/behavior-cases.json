@@ -1,5 +1,5 @@
 {
-  "_about": "Hand-built behavior cases for analyzeBehavior. test/behavior.test.js expands the shorthand into the shapes GET_NETWORK_ACTIVITY and GET_PAGE_TEXT produce: a request is a host string (sent 1000 ms after the page started) or { host | url, at, type, method }; a cookie is { name, domain, secure = true, sameSite = 'lax', removed = false, cause = 'inventory', setAt? } where setAt adds observed set timing; consent is { banner: button labels, choice: content.js choice kind, at: ms after start, toggles, cmpFrames }. Expected: level, the exact finding ids, and optionally jurisdiction, consent_expect (output consent fields), facts (arrays compared without order), vendors per finding id, and whether hygiene is non-empty. The runner rejects any other key.",
+  "_about": "Hand-built behavior cases for analyzeBehavior. test/behavior.test.js expands the shorthand into the shapes GET_NETWORK_ACTIVITY and GET_PAGE_TEXT produce: a request is a host string (sent 1000 ms after the page started) or { host | url, at, type, method }; a cookie is { name, domain, secure = true, sameSite = 'lax', removed = false, cause = 'inventory', changedThisSession?, setAt? } where setAt adds observed set timing and changedThisSession marks a cookie the site set during this visit (as the background records it); consent is { banner: button labels, choice: content.js choice kind, at: ms after start, toggles, cmpFrames }. Expected: level, the exact finding ids, and optionally jurisdiction, consent_expect (output consent fields), facts (arrays compared without order), vendors per finding id, and whether hygiene is non-empty. The runner rejects any other key.",
   "cases": [
     {
       "name": "brief: naver.com with its own CDN and logger only is low",
@@ -71,7 +71,7 @@
       },
       "level": "high",
       "findings": ["tracking_after_reject", "ad_vendors"],
-      "jurisdiction": "other",
+      "jurisdiction": "optin",
       "consent_expect": { "present": true, "rejectAvailable": true, "choice": "rejected" },
       "vendors": {
         "tracking_after_reject": ["Meta Pixel"]
@@ -392,7 +392,7 @@
         "at": 5000
       },
       "level": "high",
-      "findings": ["many_ad_vendors"]
+      "findings": ["ads_before_choice_optin", "many_ad_vendors"]
     },
     {
       "name": "a cookie-sync burst to four unknown ad networks is high",
@@ -1133,12 +1133,12 @@
       "consent_expect": { "choice": "none" }
     },
     {
-      "name": "not earlier: a consent cookie whose change was seen in this visit does not count",
+      "name": "not earlier: a consent cookie the site set during this visit (flag kept through the inventory refresh) does not count",
       "pageUrl": "https://www.example.de/",
       "pageLanguage": "de",
       "requests": ["cdn.privacy-mgmt.com", "connect.facebook.net"],
       "cookies": [
-        { "name": "euconsent-v2", "domain": ".example.de", "cause": "explicit" }
+        { "name": "euconsent-v2", "domain": ".example.de", "changedThisSession": true}
       ],
       "level": "high",
       "findings": ["ads_before_choice_optin", "ad_vendors"],
@@ -1237,28 +1237,166 @@
       "consent_expect": { "present": true, "cmp": "OneTrust", "rejectAvailable": null, "choice": "none" }
     },
     {
-      "name": ".com with a self-built banner and no consent framework is not opt-in",
+      "name": ".com with a self-built Accept/Reject banner and Meta Pixel before any choice is opt-in and high",
       "pageUrl": "https://www.example.com/",
       "pageLanguage": "en",
       "requests": ["connect.facebook.net"],
       "consent": {
         "banner": ["Accept", "Reject"]
       },
-      "level": "medium",
-      "findings": ["ad_vendors"],
-      "jurisdiction": "other"
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
     },
     {
-      "name": ".com with a OneTrust banner shown and accept-only buttons is opt-in",
+      "name": ".com with a OneTrust banner offering accept and settings but no refusal is not opt-in",
       "pageUrl": "https://www.example.com/",
       "pageLanguage": "en",
       "requests": ["cdn.cookielaw.org"],
       "consent": {
         "banner": ["Accept All Cookies", "Cookie Settings"]
       },
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "R20c: CookieYes-style Accept All / Reject All / Customize on .com with Meta before any choice is opt-in and high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn-cookieyes.com", "connect.facebook.net"],
+      "consent": {
+        "banner": ["Accept All", "Reject All", "Customize"]
+      },
       "level": "high",
-      "findings": ["no_reject_option_optin"],
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "cmp": null, "rejectAvailable": true}
+    },
+    {
+      "name": "R20c: .com with 'Use necessary cookies only' next to accept is opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "consent": {
+        "banner": ["Allow all", "Use necessary cookies only"]
+      },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
       "jurisdiction": "optin"
+    },
+    {
+      "name": "R20c: OneTrust with only 'Got it' on .com is a notice, not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn.cookielaw.org"],
+      "consent": {
+        "banner": ["Got it"]
+      },
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "other",
+      "consent_expect": { "present": true, "cmp": "OneTrust", "rejectAvailable": false}
+    },
+    {
+      "name": "R20c: OneTrust with only 'OK' plus Meta on .com is medium, not high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn.cookielaw.org", "connect.facebook.net"],
+      "consent": {
+        "banner": ["OK"]
+      },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "R20c: Cookiebot with only 'I understand' on .com is a notice, not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["consent.cookiebot.com"],
+      "consent": {
+        "banner": ["I understand"]
+      },
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "R20c: OneTrust with only 'Accept Cookies' on .com is not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn.cookielaw.org"],
+      "consent": {
+        "banner": ["Accept Cookies"]
+      },
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "R20c: OneTrust Accept + Cookie Settings + Do Not Sell on .com with Meta is not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn.cookielaw.org", "connect.facebook.net"],
+      "consent": {
+        "banner": ["Accept All Cookies", "Cookie Settings", "Do Not Sell or Share My Personal Information"]
+      },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other",
+      "consent_expect": { "rejectAvailable": true}
+    },
+    {
+      "name": "R20c: an 'Opt out' button next to accept on .com is a US opt-out, not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "consent": {
+        "banner": ["Accept", "Opt out"]
+      },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other",
+      "consent_expect": { "rejectAvailable": true}
+    },
+    {
+      "name": "R20c: a consent-framework iframe alone on .com makes it opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["www.example.com"],
+      "consent": {
+        "cmpFrames": ["Didomi"]
+      },
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "cmp": "Didomi" }
+    },
+    {
+      "name": "R21d: US .com with Cookiebot writing CookieConsent on this visit, no banner and five ad vendors stays high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["consent.cookiebot.com", "connect.facebook.net", "googleads.g.doubleclick.net", "dynamic.criteo.com", "analytics.tiktok.com", "static.ads-twitter.com"],
+      "cookies": [
+        { "name": "CookieConsent", "domain": "www.example.com", "changedThisSession": true}
+      ],
+      "level": "high",
+      "findings": ["many_ad_vendors"],
+      "jurisdiction": "other",
+      "consent_expect": { "choice": "none", "cmp": "Cookiebot" }
+    },
+    {
+      "name": "R21d: a Korean site whose CookieConsent was written on this visit, with four vendors, stays high",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["connect.facebook.net", "bc.ds.kakao.com", "dynamic.criteo.com", "static.hotjar.com"],
+      "cookies": [
+        { "name": "CookieConsent", "domain": "shop.example.co.kr", "changedThisSession": true}
+      ],
+      "level": "high",
+      "findings": ["many_ad_vendors", "session_replay"],
+      "consent_expect": { "choice": "none" }
     }
   ]
 }

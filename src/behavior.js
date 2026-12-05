@@ -106,7 +106,6 @@ const REJECT_PHRASES = [
   "without accepting", "do not consent", "don't consent", "not consent", "do not agree", "don't agree",
   "do not allow", "don't allow", "necessary only", "only necessary", "necessary cookies only",
   "essential only", "only essential", "essential cookies only", "required only", "only required",
-  "opt out", "opt-out",
   "ablehnen", "lehne ab", "lehne alle ab", "nicht zustimmen", "stimme nicht zu", "nicht einverstanden",
   "nicht akzeptieren", "nicht erlauben", "nur notwendige", "nur erforderliche", "nur essenzielle", "verweigern",
   "refuser", "sans accepter", "je refuse",
@@ -115,9 +114,10 @@ const REJECT_PHRASES = [
   "odrzuć", "odrzuc", "avvisa", "afvis", "avvis", "hylkää",
   "거부", "거절", "동의하지 않", "동의 없이", "미동의", "비동의", "허용하지 않", "수락하지 않", "필수만", "필수 쿠키만", "필수 항목만"
 ];
-// US opt-out links ("Do Not Sell or Share My Personal Information"): a way to
-// say no, but the sign of an opt-out notice rather than an opt-in banner.
-const OPT_OUT_PHRASES = ["do not sell", "don't sell", "do not share"];
+// US opt-out links ("Do Not Sell or Share My Personal Information", "Opt
+// out"): a way to say no, but the sign of an opt-out notice rather than an
+// opt-in banner.
+const OPT_OUT_PHRASES = ["do not sell", "don't sell", "do not share", "opt out", "opt-out"];
 const PREFERENCE_PHRASES = [
   "setting", "preference", "manage", "custom", "option", "select", "choose", "details",
   "einstellung", "anpassen", "verwalten", "auswahl",
@@ -164,9 +164,6 @@ const CONSENT_RECORD_COOKIES = new Set([
   "notice_gdpr_prefs",
   "notice_preferences"
 ]);
-// Cookie change causes that mean the cookie was written during this visit.
-const SET_THIS_VISIT_CAUSES = new Set(["explicit", "overwrite", "expired_overwrite"]);
-
 // Toggles that cover tracking purposes in a saved-preferences choice.
 const TRACKING_TOGGLE_WORDS = [
   "analytic", "advertis", "marketing", "tracking", "targeting", "statistic", "personali", "performance",
@@ -231,17 +228,18 @@ export function isConsentFrameworkHost(host) {
   return null;
 }
 
-// Ruling R20: outside EU/EEA/UK/CH hosts, a consent framework makes the site
-// opt-in only when its consent UI was shown on this load. A framework's
-// network host alone (loaded everywhere, shown only where required) is not
-// enough.
-export function siteJurisdiction({ pageUrl, pageLanguage, consentFrameworkPresent, consentUiShown = false } = {}) {
+// Ruling R20c: outside KR and EU/EEA/UK/CH hosts, a site is opt-in when an
+// opt-in consent choice was shown on this load: a banner offering an explicit
+// refusal next to accept (any banner, framework or self-built), or a consent
+// framework's iframe. A framework's network host alone (loaded everywhere,
+// shown only where required) is not enough.
+export function siteJurisdiction({ pageUrl, pageLanguage, optInConsentShown = false } = {}) {
   const { host } = pageParts(pageUrl);
   const tld = host.slice(host.lastIndexOf(".") + 1);
   const language = text(pageLanguage, 35).trim().toLowerCase();
   if (tld === "kr" || language === "ko" || language.startsWith("ko-") || language.startsWith("ko_")) return "kr";
   if (host.includes(".") && OPT_IN_TLDS.has(tld)) return "optin";
-  if (consentFrameworkPresent && consentUiShown) return "optin";
+  if (optInConsentShown === true) return "optin";
   return "other";
 }
 
@@ -320,9 +318,11 @@ function readBanner(consent) {
     choiceButtonsVisible: buttons > 0,
     acceptAvailable: accept,
     rejectAvailable: reject || optOut,
-    // A banner whose only way to say no is a US "do not sell" link is an
-    // opt-out notice; it does not show that the site asks for opt-in consent.
-    optInBannerShown: buttons > 0 && !(optOut && !reject)
+    // Ruling R20c: an explicit refusal (reject all, necessary only, continue
+    // without accepting) next to accept is an opt-in consent choice. Accept +
+    // settings, "Do not sell" links and notice-only banners ("OK", "Got it")
+    // are not.
+    optInBannerShown: accept && reject
   };
 }
 
@@ -425,14 +425,15 @@ function cookieSetTimes(cookie) {
   return [toTimestamp(cookie.firstSetObservedAt), toTimestamp(cookie.lastSetObservedAt)].filter(Boolean);
 }
 
-// Ruling R21: the site's own consent-record cookie, not written during this
-// visit, means the visitor chose on an earlier visit.
+// Rulings R21/R21d: the site's own consent-record cookie, not set or changed
+// during this observation session (the background's changedThisSession flag,
+// or observed set times), means the visitor chose on an earlier visit.
 function isEarlierConsentRecord(cookie, bucket) {
   return (
     bucket.kind === "first_party" &&
     CONSENT_RECORD_COOKIES.has(text(cookie.name, 64).toLowerCase()) &&
-    cookieSetTimes(cookie).length === 0 &&
-    !SET_THIS_VISIT_CAUSES.has(cookie.cause)
+    cookie.changedThisSession !== true &&
+    cookieSetTimes(cookie).length === 0
   );
 }
 
@@ -505,8 +506,7 @@ export function analyzeBehavior({
   const jurisdiction = siteJurisdiction({
     pageUrl,
     pageLanguage,
-    consentFrameworkPresent: Boolean(cmp),
-    consentUiShown: Boolean(frameCmp) || banner.optInBannerShown
+    optInConsentShown: Boolean(frameCmp) || banner.optInBannerShown
   });
 
   let trackingCookieCount = 0;
