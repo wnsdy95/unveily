@@ -12,11 +12,21 @@ test("uses the toolbar action popup instead of tab navigation", () => {
   assert.equal(manifest.description, "__MSG_appDescription__");
   assert.equal(manifest.action.default_popup, "src/popup.html");
   assert.equal(manifest.action.default_title, "__MSG_actionTitle__");
-  assert.deepEqual(manifest.action.default_icon, {
-    "16": "icons/icon.png",
-    "48": "icons/icon.png",
-    "128": "icons/icon.png"
-  });
+  const icons = { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon.png" };
+  assert.deepEqual(manifest.action.default_icon, icons);
+  assert.deepEqual(manifest.icons, icons);
+});
+
+test("ships real-size icons with a transparent background", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const [size, file] of Object.entries(manifest.icons)) {
+    const png = readFileSync(new URL(`../${file}`, import.meta.url));
+    assert.equal(png.toString("latin1", 1, 4), "PNG", file);
+    // IHDR: width and height at bytes 16-23, colour type at byte 25.
+    assert.equal(png.readUInt32BE(16), Number(size), `${file} width`);
+    assert.equal(png.readUInt32BE(20), Number(size), `${file} height`);
+    assert.equal(png[25], 6, `${file} must be RGBA so the corners are transparent`);
+  }
 });
 
 test("keeps always-on observation explicit while disabling incognito access", () => {

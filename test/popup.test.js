@@ -573,3 +573,12 @@ test("restores the worker-committed mode on each fresh popup startup", async () 
     messages: [{ type: "GET_ANALYSIS_MODE_PREFERENCE" }]
   });
 });
+
+test("the risk bar takes the risk level's colour instead of Chrome's default green", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const css = await readFile(new URL("../src/popup.css", import.meta.url), "utf8");
+  const colourOf = (level) => new RegExp(`\\.score-card\\.level-${level} meter::-webkit-meter-optimum-value \\{\\s*background: (#[0-9a-f]{6})`).exec(css)?.[1];
+  assert.equal(colourOf("high"), "#c0362c");
+  assert.equal(colourOf("medium"), "#b26a00");
+  assert.equal(colourOf("low"), "#2f7a4f");
+});

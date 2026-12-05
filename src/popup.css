@@ -250,6 +250,39 @@ meter {
   margin-top: 10px;
 }
 
+/* The bar takes the risk level's colour. Without this Chrome draws every
+   meter green, which reads as "safe" even for a high risk. The level, not the
+   score, decides: two high-severity clauses make a policy high risk at any
+   score. */
+.score-card meter {
+  appearance: none;
+  border-radius: 5px;
+  background: #eef2f6;
+}
+
+.score-card meter::-webkit-meter-bar {
+  border: 0;
+  border-radius: 5px;
+  background: #eef2f6;
+}
+
+.score-card meter::-webkit-meter-optimum-value {
+  border-radius: 5px;
+  background: #8a94a6;
+}
+
+.score-card.level-low meter::-webkit-meter-optimum-value {
+  background: #2f7a4f;
+}
+
+.score-card.level-medium meter::-webkit-meter-optimum-value {
+  background: #b26a00;
+}
+
+.score-card.level-high meter::-webkit-meter-optimum-value {
+  background: #c0362c;
+}
+
 ul {
   margin: 0;
   padding-left: 18px;
