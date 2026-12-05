@@ -38,6 +38,9 @@ unveily는 웹사이트의 약관·개인정보처리방침에 적힌 내용과,
 알아 두실 점
 unveily는 규칙과 키워드로 판단하는 기술적 점검 도구이며 법률 자문이 아닙니다. 분석 결과는 확인할 점을 짚어 주는 참고 자료로 써 주세요.
 
+사이트를 운영하신다면
+내 사이트의 처리방침과 실제로 보내는 데이터를 비교한 점검 리포트(PDF)를 받아 볼 수 있습니다: https://unveily-audit-trial.onrender.com/
+
 소스 코드: https://github.com/wnsdy95/unveily
 ```
 
@@ -60,8 +63,13 @@ How it handles your data
 Please note
 unveily is a rule- and keyword-based technical check, not legal advice. Use the results as pointers for what to review.
 
+Run a website?
+Get a PDF audit report that compares your privacy policy with the data your site actually sends: https://unveily-audit-trial.onrender.com/?hl=en
+
 Source code: https://github.com/wnsdy95/unveily
 ```
+
+The last paragraph points site operators to the paid self-serve audit. It is the only promotion in the listing; the extension itself shows no ads. The address is the free Render trial, so update it here and in the dashboard if the site moves to its own domain.
 
 **Graphics** (in this folder; the shop in the screenshots is a fictional demo site, served locally):
 
