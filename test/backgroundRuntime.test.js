@@ -1496,3 +1496,132 @@ test("background language: the badge labels, notifications and old saved documen
     await flushBackgroundWork();
   }
 });
+
+// Important 2 (final review): terms named only by their title are terms in
+// the background too, for the automatic page scan and for watched documents.
+const TERMS_BASE_LINES = [
+  "Conditions of Use",
+  "Welcome to Example Store. Please read these conditions carefully before using our services.",
+  "By using Example Store services, you agree to be bound by the following conditions.",
+  "Our privacy notice explains how we collect and use your personal information when you use our services.",
+  "You are responsible for maintaining the confidentiality of your account and password.",
+  "You may close your account at any time from your account settings.",
+  "We will give you 30 days notice before changes to these conditions take effect."
+];
+const TERMS_ARBITRATION_LINES = [
+  "Any dispute or claim relating in any way to your use of our services will be resolved by binding arbitration, rather than in court.",
+  "You agree that any dispute resolution proceedings will be conducted only on an individual basis and not in a class, consolidated or representative action."
+];
+
+function addTab(mock, tabId, url, documentId, title) {
+  mock.tabs.set(tabId, { id: tabId, status: "complete", url, title });
+  mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId, url }]);
+}
+
+test("the automatic page scan reads a terms page named only by its title as terms", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const url = "https://shop.example.com/conditions-of-use";
+  addTab(mock, 8, url, "document-terms-scan", "Conditions of Use");
+  const text = [...TERMS_BASE_LINES.slice(1), ...TERMS_ARBITRATION_LINES].join("\n");
+  assert.equal(analyzePolicy(text).kind, "privacy", "the text alone does not say it is terms");
+
+  mock.badges.length = 0;
+  const scan = await sendRuntimeMessageFromSender(
+    onMessage,
+    { type: "PAGE_RISK_SCAN", policyLike: true, policyConfidence: 0.8, textLength: text.length, text },
+    {
+      id: "runtime-test-extension",
+      frameId: 0,
+      documentId: "document-terms-scan",
+      documentLifecycle: "active",
+      url,
+      tab: { id: 8, url, title: "Conditions of Use" }
+    }
+  );
+  assert.equal(scan.ok, true, JSON.stringify(scan));
+  assert.equal(scan.indicator.level, "high", "binding arbitration with a class waiver is high in terms");
+  assert.deepEqual(mock.badges.filter((badge) => badge.tabId === 8 && "text" in badge).at(-1), { tabId: 8, text: "!!" });
+
+  // A very long title is cut like other page strings and still names the kind.
+  const longTitle = `Conditions of Use ${"x".repeat(5_000)}`;
+  const longScan = await sendRuntimeMessageFromSender(
+    onMessage,
+    { type: "PAGE_RISK_SCAN", policyLike: true, policyConfidence: 0.8, textLength: text.length + 1, text: `${text} ` },
+    {
+      id: "runtime-test-extension",
+      frameId: 0,
+      documentId: "document-terms-scan",
+      documentLifecycle: "active",
+      url,
+      tab: { id: 8, url, title: longTitle }
+    }
+  );
+  assert.equal(longScan.indicator.level, "high");
+});
+
+test("a watched terms document is saved as terms and a new hostile clause notifies as a new terms risk", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const notifications = mock.notifications;
+  const url = "https://shop.example.com/conditions";
+  addTab(mock, 9, url, "document-terms-watch", "Conditions of Use");
+  const plain = (lines) => new Response(lines.join("\n"), { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+  const originalFetch = globalThis.fetch;
+  changeLanguage(mock, "en");
+  await flushBackgroundWork();
+  try {
+    // Saved from the popup: plain text has no <title>, so the popup's title names it.
+    globalThis.fetch = async () => plain(TERMS_BASE_LINES.slice(1));
+    const saved = await sendRuntimeMessage(onMessage, {
+      type: "SAVE_MONITORED_POLICY_SNAPSHOT",
+      tabId: 9,
+      documentId: "document-terms-watch",
+      policyUrl: url,
+      title: "Conditions of Use"
+    });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.snapshot.kind, "terms");
+    assert.deepEqual(saved.snapshot.riskSummary.riskIds, []);
+    // Only this document is checked.
+    mock.localData[POLICY_SNAPSHOTS_KEY] = { [url]: mock.localData[POLICY_SNAPSHOTS_KEY][url] };
+
+    notifications.length = 0;
+    globalThis.fetch = async () => plain([...TERMS_BASE_LINES.slice(1), ...TERMS_ARBITRATION_LINES]);
+    const result = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.notified, 1, JSON.stringify(result));
+    assert.equal(notifications.length, 1, JSON.stringify(notifications));
+    assert.equal(notifications[0].title, "Terms you saved have changed");
+    assert.match(notifications[0].message, /Newly added: .*Arbitration instead of court/);
+    assert.doesNotMatch(notifications[0].message, /privacy/i);
+
+    // A fetched page's own <title> names it when it has one.
+    const htmlUrl = "https://shop.example.com/conditions-html";
+    addTab(mock, 10, htmlUrl, "document-terms-html", "Example Store");
+    const html = (lines) =>
+      new Response(`<html><head><title>Conditions of Use</title></head><body><main>${lines.map((line) => `<p>${line}</p>`).join("")}</main></body></html>`, {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" }
+      });
+    globalThis.fetch = async () => html(TERMS_BASE_LINES.slice(1));
+    const savedHtml = await sendRuntimeMessage(onMessage, {
+      type: "SAVE_MONITORED_POLICY_SNAPSHOT",
+      tabId: 10,
+      documentId: "document-terms-html",
+      policyUrl: htmlUrl,
+      title: "Example Store"
+    });
+    assert.equal(savedHtml.ok, true, JSON.stringify(savedHtml));
+    assert.equal(savedHtml.snapshot.kind, "terms");
+    mock.localData[POLICY_SNAPSHOTS_KEY] = { [htmlUrl]: mock.localData[POLICY_SNAPSHOTS_KEY][htmlUrl] };
+    notifications.length = 0;
+    globalThis.fetch = async () => html([...TERMS_BASE_LINES.slice(1), ...TERMS_ARBITRATION_LINES]);
+    const htmlResult = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    assert.equal(htmlResult.notified, 1, JSON.stringify(htmlResult));
+    assert.equal(notifications[0].title, "Terms you saved have changed");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete mock.localData[POLICY_SNAPSHOTS_KEY];
+    changeLanguage(mock, "auto");
+    await flushBackgroundWork();
+  }
+});

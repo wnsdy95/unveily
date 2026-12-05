@@ -17,7 +17,7 @@ import {
 import {
   buildPolicyChangeDedupeKey,
   buildPolicyChangeNotification,
-  extractPolicyTextFromHtml,
+  extractPolicyDocumentFromHtml,
   shouldNotifyPolicyChange
 } from "./policyMonitor.js";
 import {
@@ -109,6 +109,8 @@ const NOTIFIED_POLICY_CHANGES_KEY = "notifiedPolicyChanges";
 const POLICY_CHECK_INTERVAL_MINUTES = 360;
 const POLICY_CHECK_INTERVAL_MS = POLICY_CHECK_INTERVAL_MINUTES * 60 * 1000;
 const EXPLICIT_INDICATOR_PRIORITY_MS = 5 * 60 * 1000;
+// Page and document titles handed to the analyzer, as the site-document fetch bounds them.
+const MAX_DOCUMENT_TITLE_CHARS = 512;
 const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page"]);
 // The site's own privacy policy and terms, fetched for the popup (design §5).
 const siteDocuments = createSiteDocumentFetcher({
@@ -2585,19 +2587,30 @@ async function getCurrentTabDocument(tabId) {
   return companionOverlayRuntime.currentTopDocument(tabId);
 }
 
-function extractFetchedPolicyText(document) {
+// A fetched document's text and its own name (the <title>, or a leading
+// heading that names the document); plain text has no name.
+function extractFetchedPolicyDocument(document) {
   const mimeType = String(document.contentType || "").split(";", 1)[0].trim().toLowerCase();
   return mimeType === "text/plain"
-    ? normalizePolicyText(document.text)
-    : extractPolicyTextFromHtml(document.text);
+    ? { text: normalizePolicyText(document.text), title: "" }
+    : extractPolicyDocumentFromHtml(document.text);
 }
 
 function boundedFetchedPolicyAnalysisText(text) {
   return String(text || "").slice(0, MAX_POLICY_ANALYSIS_CHARS);
 }
 
-function analyzeFetchedPolicyText(text) {
+// A page or document title as the analyzer sees it: a bounded string.
+function boundedDocumentTitle(...titles) {
+  const title = titles.find((candidate) => typeof candidate === "string" && candidate.trim());
+  return title ? title.slice(0, MAX_DOCUMENT_TITLE_CHARS) : "";
+}
+
+// Ruling R14: the title tells terms from a privacy policy, so a document
+// named only by its title is judged by the right rules.
+function analyzeFetchedPolicyText(text, title = "") {
   return analyzePolicy(boundedFetchedPolicyAnalysisText(text), {
+    title: boundedDocumentTitle(title),
     truncated: String(text || "").length > MAX_POLICY_ANALYSIS_CHARS
   });
 }
@@ -2903,14 +2916,18 @@ async function handleRuntimeMessage(message, sender, validation) {
       return { ok: false, code: "FETCH_FAILED", error: "Policy could not be fetched safely" };
     }
 
-    const text = extractFetchedPolicyText(document);
-    const policyAnalysis = analyzeFetchedPolicyText(text);
+    const extracted = extractFetchedPolicyDocument(document);
+    const text = extracted.text;
+    const savedTitle = boundedDocumentTitle(message.title, initialContext.tab?.title);
+    // The fetched page's own name first, then the name the popup sent: the
+    // periodic check reads the same name (or this saved one) again.
+    const policyAnalysis = analyzeFetchedPolicyText(text, boundedDocumentTitle(extracted.title, savedTitle));
     if (!policyAnalysis?.ok) {
       return { ok: false, code: "NOT_POLICY", error: "Fetched document was not recognized as a policy" };
     }
 
     const snapshot = await createPolicySnapshot({
-      title: String(message.title || initialContext.tab?.title || "").slice(0, 512),
+      title: savedTitle,
       url: requestedPolicyUrl,
       text,
       policyAnalysis
@@ -2957,7 +2974,9 @@ async function handleRuntimeMessage(message, sender, validation) {
       });
       return { ok: true, skipped: true, indicator };
     }
-    const policyAnalysis = analyzePolicy(message.text || "");
+    const policyAnalysis = analyzePolicy(message.text || "", {
+      title: boundedDocumentTitle(sender.tab?.title)
+    });
     const indicator = publishRiskIndicator(
       tabId,
       createRiskIndicatorFromPolicy(policyAnalysis, {
@@ -3139,8 +3158,9 @@ function runSavedPolicyChecks({ force = false } = {}) {
 
 async function checkSinglePolicy(snapshotKey, previousSnapshot) {
   const document = await fetchPolicyDocument(previousSnapshot.url);
-  const text = extractFetchedPolicyText(document);
-  const policyAnalysis = analyzeFetchedPolicyText(text);
+  const extracted = extractFetchedPolicyDocument(document);
+  const text = extracted.text;
+  const policyAnalysis = analyzeFetchedPolicyText(text, boundedDocumentTitle(extracted.title, previousSnapshot.title));
   if (!policyAnalysis?.ok) {
     return {
       snapshotKey,

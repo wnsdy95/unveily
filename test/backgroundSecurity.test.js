@@ -1290,16 +1290,18 @@ test("background policy checks preserve plain-text angle brackets and enforce sa
 
   assert.match(plainText, /<privacy@example\.com>/);
   assert.match(backgroundSource, /mimeType === "text\/plain"[\s\S]*normalizePolicyText\(document\.text\)/);
-  assert.match(backgroundSource, /extractFetchedPolicyText\(document\)/);
+  // One definition and two callers (saving and the periodic check).
+  assert.equal((backgroundSource.match(/extractFetchedPolicyDocument\(document\)/g) || []).length, 3);
   assert.match(
     backgroundSource,
     /function boundedFetchedPolicyAnalysisText\(text\)[\s\S]*slice\(0, MAX_POLICY_ANALYSIS_CHARS\)/
   );
   assert.match(
     backgroundSource,
-    /function analyzeFetchedPolicyText\(text\) \{\s*return analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\), \{\s*truncated: String\(text \|\| ""\)\.length > MAX_POLICY_ANALYSIS_CHARS\s*\}\);\s*\}/
+    /function analyzeFetchedPolicyText\(text, title = ""\) \{\s*return analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\), \{\s*title: boundedDocumentTitle\(title\),\s*truncated: String\(text \|\| ""\)\.length > MAX_POLICY_ANALYSIS_CHARS\s*\}\);\s*\}/
   );
-  assert.equal((backgroundSource.match(/analyzeFetchedPolicyText\(text\)/g) || []).length, 3);
+  // Saving and the periodic check both pass the document's name (ruling R14).
+  assert.equal((backgroundSource.match(/analyzeFetchedPolicyText\(text, boundedDocumentTitle\(extracted\.title, /g) || []).length, 2);
   assert.equal((backgroundSource.match(/analyzePolicy\(boundedFetchedPolicyAnalysisText/g) || []).length, 1);
   assert.match(backgroundSource, /if \(!policyAnalysis\?\.ok\)/);
   assert.match(
