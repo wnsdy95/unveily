@@ -1278,6 +1278,336 @@
    "level": "low",
    "risk": "none",
    "source": "review-3"
+  },
+  {
+   "text": "회사는 서비스 개선 및 AI 모델 학습 등을 위하여 이용자의 대화 내용을 이용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용을 AI 학습을 목적으로 이용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "이용자가 입력한 프롬프트는 AI 모델 학습 및 성능 향상에 활용될 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 학습 등에 활용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 대화 기록을 AI 모델의 학습과 개선에 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 음성 데이터를 AI 학습·개선에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 입력 정보를 AI 학습 용도로 사용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 인공지능 학습 및 서비스 개선에 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 수집한 이용자 데이터를 AI 모델 학습, 서비스 개선 등에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자 데이터를 활용하여 AI 모델을 학습합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용을 AI 모델 훈련에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "이용자의 콘텐츠는 AI 학습에 사용될 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 AI 모델 학습을 위해 이용자의 대화를 수집합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용을 가명처리하여 AI 학습에 이용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 AI 학습 진단 서비스를 위해 문제 풀이 기록을 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "AI 학습 추천을 위해 학습 이력을 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "회사는 AI 모델 학습 및 성능 개선을 위하여 이용자의 대화 내용을 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 학습 및 서비스 개선에 활용하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 및 진도 관리 서비스를 제공하기 위해 회원 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 등 맞춤형 교육 서비스를 제공하기 위해 회원 정보를 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 등급 산정을 위해 회원의 풀이 기록을 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 과정 관리를 위해 회원 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회원은 인공지능을 학습하는 강좌를 수강할 수 있습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "If you enable fingerprint login on your device, we do not have access to your fingerprint.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "Your fingerprint is verified on your device and is not shared with us.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "You can use the fingerprint sensor on your phone to log in.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "If you use fingerprint or facial recognition to sign in on your device, we never receive your biometric information.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "Fingerprint login uses the fingerprints registered on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "Your face data is matched locally on your phone.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "We do not collect your fingerprint; fingerprint authentication happens on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "Fingerprint verification is handled by your device's operating system; we only receive a yes or no result.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-4"
+  },
+  {
+   "text": "We store your fingerprint template on our servers.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-4"
+  },
+  {
+   "text": "We collect your fingerprints to verify your identity.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-4"
+  },
+  {
+   "text": "Your fingerprint template is created on your device and sent to us.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-4"
+  },
+  {
+   "text": "We collect the fingerprints registered on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "We collect your fingerprint when you log in on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "To verify your identity on your phone, we collect your face geometry and keep it for three years.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "When you log in on your device, your fingerprint is sent to us.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "Your fingerprint, registered on your device, is collected by us.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "We only receive a confirmation token when your fingerprint is verified on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 모델 학습 등 서비스 개선을 위해 이용자의 대화를 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 이용자 데이터를 AI 모델 학습 및 추천 서비스에 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 이용자 데이터를 AI 모델을 학습하는 데 사용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 이용자의 데이터로 AI 모델을 학습하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 및 평가 서비스 제공을 위하여 회원의 풀이 기록을 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 및 성적 향상을 위한 맞춤형 콘텐츠를 제공하기 위해 회원 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 알고리즘 학습 및 코딩 테스트 대비 서비스를 제공하기 위해 회원 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회사는 AI 학습 등록 및 수강 관리를 위해 회원 정보를 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "Your face data is matched on our servers rather than locally on your phone.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "We collect your face geometry when you unlock the app on your phone.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "To unlock the app on your phone, we may collect and store your fingerprint.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "We collect data from the fingerprint sensor on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "Facial recognition data is used to verify your identity by your phone number.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-4"
+  },
+  {
+   "text": "You can unlock the app with the fingerprint registered on your phone; we never see it.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
+  },
+  {
+   "text": "회원은 알고리즘을 학습하는 강좌를 수강할 수 있습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-4"
   }
  ]
 }

@@ -811,12 +811,26 @@ const WITHOUT_NOTICE = /\bwithout\s+(?:any\s+)?(?:prior\s+|advance\s+|further\s+
 const POLICY_OBJECT = /\b(?:policy|policies|statement|terms|agreement)\b|\b(?:privacy|this)\s+notice\b|방침|약관|정책/iu;
 // Signing in with the phone's own fingerprint or face check keeps the
 // biometric on the device, unless the sentence says it reaches the company.
-const ON_DEVICE_BIOMETRIC = /\bTouch\s+ID\b|\bFace\s+ID\b|\bon-device\b|\b(?:stays?|remains?|stored|kept|processed|saved)\s+(?:only\s+)?(?:locally|on\s+(?:your|the)\s+(?:device|phone))\b|\bnever\s+leaves\s+your\s+(?:device|phone)\b|FIDO|생체\s*(?:정보\s*)?인증|인증\s*수단|간편\s*(?:인증|로그인)|잠금\s*해제|(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|에|의)/iu;
-const REACHES_COMPANY = /\b(?:our|its)\s+(?:servers?|systems?)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|서버|전송|공유|제\s*3\s*자/giu;
+// "on your device/phone" alone is not enough ("collected on your device"); it
+// counts after a sign-in or matching word ("fingerprint login on your device",
+// "verified on your device", "the fingerprint sensor on your phone"), but not
+// as "… on our servers, not on your device" or "by your phone number".
+const ON_DEVICE_BIOMETRIC = /\bTouch\s+ID\b|\bFace\s+ID\b|\bon-device\b|\b(?:log\s*in|login|sign\s*in|unlock\w*|authenticat\w*|verif\w*|sensor|registered|matched)\b[^.;:]{0,40}(?<!\b(?:not|than)\s+)\b(?:on|by)\s+your\s+(?:device|phone)\b(?!\s+(?:number|carrier|provider|bill|plan))|\b(?:stays?|remains?|stored|kept|processed|saved)\s+(?:only\s+)?(?:locally|on\s+(?:your|the)\s+(?:device|phone))\b|\bnever\s+leaves\s+your\s+(?:device|phone)\b|FIDO|생체\s*(?:정보\s*)?인증|인증\s*수단|간편\s*(?:인증|로그인)|잠금\s*해제|(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|에|의)/iu;
+const REACHES_COMPANY = /\b(?:our|its)\s+(?:servers?|systems?)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|\b(?:collected|obtained|received|gathered|acquired|accessed|captured)\s+by\s+us\b|서버|전송|공유|제\s*3\s*자/giu;
 // "we do not transmit it to our servers" / "서버로 전송되지 않습니다" deny the upload.
 function reachesCompany(sentence) {
   return Array.from(sentence.matchAll(REACHES_COMPANY)).slice(0, MAX_RULE_MATCHES_PER_PATTERN)
     .some((reach) => !isNegatedMatch(sentence, reach.index));
+}
+// "We collect the fingerprints registered on your device": the company takes
+// the biometric itself (the verb's object, with no "when/if" clause between),
+// whatever the device does. "We only receive a token when your fingerprint is
+// verified" does not count.
+const COMPANY_TAKES_BEFORE = /\bwe\b(?:\s+[\w'’-]+){0,3}?\s+(?:collect|collects|obtain|obtains|receive|receives|gather|gathers|acquire|acquires|access|capture|captures|have\s+access\s+to)\b(?:\s+(?!(?:when|whenever|if|after|once|while|because|unless|until|so)\b)[\w'’-]+){0,5}?\s*$/iu;
+function companyTakesBiometric(sentence, match) {
+  const before = sentence.slice(Math.max(0, match.index - 120), match.index);
+  const taken = COMPANY_TAKES_BEFORE.exec(before);
+  return Boolean(taken) && !isNegatedMatch(sentence, match.index - before.length + taken.index);
 }
 // "device fingerprint", "fingerprint of your browser": the device word must
 // modify the fingerprint itself, not just appear nearby ("a fingerprint
@@ -828,6 +842,22 @@ const RULE_BREAKERS_ONLY = /\bif\s+(?:you|your\s+account)\b[^.;:]{0,100}\b(?:bre
 const HUMAN_TRAINING_BEFORE = /\b(?:staff|employees?|personnel|people|team|workers?|agents?)\b(?:\s+[\w'’-]+){0,2}\s*$/iu;
 const TRAINING_INPUT = /\b(?:your|user|users['’]?|customer|personal|data|information|content|posts?|messages?|conversations?|chats?|recordings?|activity|interactions?|uploads?|photos?|images?|voice|inputs?|prompts?)\b|개인\s*정보|이용자|회원|콘텐츠|게시물|대화|데이터|정보|기록|음성|이미지|사진|프롬프트|입력/iu;
 const AD_PURPOSE = /\badvertis\w*|\bads?\b|\bmarketing\b|광고|마케팅/giu;
+// What follows AI … 학습/훈련 when it means training a model, not studying
+// ("AI 학습 진단", "AI 학습 코칭" are study services): a use or purpose form
+// (학습에 활용, 학습을 위해, 학습을 목적으로, 학습 용도로, 학습 데이터),
+// "학습 등을/등에", or an enumeration that goes on to model work (학습 및 성능
+// 향상, 학습과 개선, 학습·개선, 학습, 서비스 개선). The enumerator must follow
+// 학습 itself: in "AI 학습 분석 및 맞춤형 학습 추천" it follows 분석.
+const KO_MODEL_WORK = String.raw`(?:(?:서비스|성능|품질|모델|기능|기술|정확도|알고리즘|시스템|제품)(?:의)?\s*)?(?:개선|향상|고도화|개발|최적화)`;
+const KO_TRAINING_TAIL = [
+  String.raw`에\s*(?:이용|활용|사용)`,
+  String.raw`용\s*(?:데이터|자료로)`,
+  String.raw`(?:을|를)\s*(?:위(?:해|하여|한)|목적)`,
+  String.raw`\s*(?:목적|용도|데이터)`,
+  String.raw`\s*등(?:을|를|에|의|으로|\s+${KO_MODEL_WORK})`,
+  String.raw`(?:\s*(?:및|·|,|/)\s*|(?:과|와)\s+)${KO_MODEL_WORK}`,
+  "시키|시켜"
+].join("|");
 
 function nearbyText(sentence, match, radius) {
   return sentence.slice(Math.max(0, match.index - radius), match.index + match[0].length + radius);
@@ -864,7 +894,7 @@ const PRIVACY_RISK_RULES = [
       /(?:생체\s*(?:인식\s*)?(?:정보|데이터|특징\s*정보)|얼굴\s*(?:인식|특징)\s*(?:정보|데이터)|안면\s*(?:인식\s*)?(?:정보|데이터)|지문\s*(?:인식\s*)?정보|홍채\s*(?:인식\s*)?정보|정맥\s*(?:인식\s*)?정보|성문\s*정보|키\s*입력\s*(?:패턴|정보|기록)|키스트로크)/gu
     ],
     accept: (sentence, match) => {
-      if (ON_DEVICE_BIOMETRIC.test(sentence) && !reachesCompany(sentence)) return false;
+      if (ON_DEVICE_BIOMETRIC.test(sentence) && !reachesCompany(sentence) && !companyTakesBiometric(sentence, match)) return false;
       // A browser or device "fingerprint" is tracking, not biometrics.
       if (!/fingerprint/iu.test(match[0])) return true;
       const end = match.index + match[0].length;
@@ -969,7 +999,14 @@ const PRIVACY_RISK_RULES = [
     patterns: [
       /\b(?:train|trains|trained|training)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:models?|AI|artificial\s+intelligence|machine[- ]learning|algorithms?|LLMs?|neural\s+networks?)\b/giu,
       /\b(?:AI|artificial\s+intelligence|machine[- ]learning|generative)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:train|trains|trained|training)\b/giu,
-      /(?:AI|인공\s*지능|머신\s*러닝|기계\s*학습|딥\s*러닝|언어\s*모델|LLM|모델|알고리즘)\)?(?:\s*(?:모델|서비스|기술|시스템|알고리즘))?(?:\s*(?:개발|개선|고도화)\s*(?:및|과|와|·|,))?\s*(?:의|을|를)?\s*(?:학습|훈련)(?=에\s*(?:이용|활용|사용)|용\s*(?:데이터|자료로)|(?:을|를)\s*위(?:해|하여|한)|\s*목적|\s*데이터|\s*및\s*(?:개선|고도화|개발)|시키)/gu
+      new RegExp(String.raw`(?:AI|인공\s*지능|머신\s*러닝|기계\s*학습|딥\s*러닝|언어\s*모델|LLM|모델|알고리즘)\)?(?:\s*(?:모델|서비스|기술|시스템|알고리즘))?(?:\s*(?:개발|개선|고도화)\s*(?:및|과|와|·|,))?\s*(?:의|을|를)?\s*(?:학습|훈련)(?=${KO_TRAINING_TAIL})`, "gu"),
+      // "모델 학습" is always model training, so any enumeration counts after it
+      // ("AI 모델 학습 및 추천 서비스에"); "알고리즘 학습" can be coding study.
+      /(?:모델|LLM)\s*의?\s*(?:학습|훈련)(?=\s*(?:및|·|,|\/|등(?:을|를|에|의|으로|\s))|(?:과|와)\s)/gu,
+      // "AI 모델을 학습합니다": a model as the object of the verb ("인공지능을
+      // 학습하는 강좌" and "알고리즘을 학습하는 강좌" are studying, so AI or
+      // 알고리즘 alone does not count here).
+      /(?:모델|LLM)\s*(?:을|를)\s*(?:학습|훈련)(?=하|합|할|한|해|했)/gu
     ],
     // The training input must be the user's data or content.
     requires: [TRAINING_INPUT],
