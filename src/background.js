@@ -54,7 +54,6 @@ import {
   normalizeObservationSettings
 } from "./observationSettings.js";
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
-import { riskColorForScore } from "./riskColor.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
 import {
@@ -2516,14 +2515,24 @@ function rememberRiskIndicator(tabId, indicator) {
   return normalized;
 }
 
+// Toolbar badge (design §7): one fixed word and colour per verdict level.
+// "?" means a verdict found too little to judge; a page nobody has judged
+// yet (a fresh navigation, an automatic scan of an ordinary page) shows none.
+const BADGE_BY_LEVEL = Object.freeze({
+  analyzing: Object.freeze({ text: "…", color: "#667085" }),
+  low: Object.freeze({ text: "OK", color: "#039855" }),
+  medium: Object.freeze({ text: "!", color: "#dc6803" }),
+  high: Object.freeze({ text: "!!", color: "#d92d20" }),
+  unknown: Object.freeze({ text: "?", color: "#667085" })
+});
+const UNJUDGED_INDICATOR_SOURCES = new Set(["navigation", "page-scan", "unknown"]);
+
 function badgePresentation(indicator = {}) {
   const level = normalizeRiskLevel(indicator.level);
-  const scoreColor = riskColorForScore(indicator.score);
-  if (level === "analyzing") return { text: "…", color: "#667085" };
-  if (level === "low") return { text: "L", color: scoreColor || "#039855" };
-  if (level === "medium") return { text: "!", color: scoreColor || "#dc6803" };
-  if (level === "high") return { text: "H", color: scoreColor || "#d92d20" };
-  return { text: "", color: "#667085" };
+  if (level === "unknown" && UNJUDGED_INDICATOR_SOURCES.has(indicator.source)) {
+    return { text: "", color: BADGE_BY_LEVEL.unknown.color };
+  }
+  return BADGE_BY_LEVEL[level] || { text: "", color: BADGE_BY_LEVEL.unknown.color };
 }
 
 function updateActionBadge(tabId, indicator) {

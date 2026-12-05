@@ -51,6 +51,7 @@ function createChromeMock(options = {}) {
   const sessionSetCalls = [];
   const sessionRemoveCalls = [];
   const tabMessages = [];
+  const badges = [];
   let tabsGetHook = null;
   let tabsGetCallCount = 0;
   let localSetHook = null;
@@ -185,8 +186,12 @@ function createChromeMock(options = {}) {
       async create() {}
     },
     action: {
-      async setBadgeText() {},
-      async setBadgeBackgroundColor() {}
+      async setBadgeText(details) {
+        badges.push({ tabId: details.tabId, text: details.text });
+      },
+      async setBadgeBackgroundColor(details) {
+        badges.push({ tabId: details.tabId, color: details.color });
+      }
     },
     i18n: {
       getUILanguage: () => "en",
@@ -204,6 +209,7 @@ function createChromeMock(options = {}) {
     sessionSetCalls,
     sessionRemoveCalls,
     tabMessages,
+    badges,
     waitForLocalData(predicate, timeoutMs = 10_000) {
       if (typeof predicate !== "function") throw new TypeError("A local-data predicate is required");
 
@@ -1404,3 +1410,42 @@ async function verifySiteDocumentFetching(mock, onMessage) {
     globalThis.fetch = originalFetch;
   }
 }
+
+test("the toolbar badge shows one word and colour per verdict level, and nothing before one", async () => {
+  const mock = createChromeMock();
+  globalThis.chrome = mock.chrome;
+  await import(`../src/background.js?badge-test=${Date.now()}`);
+  await flushBackgroundWork();
+  const onMessage = mock.channels.message.listeners[0];
+  const url = mock.tabs.get(7).url;
+  const scores = { low: 15, medium: 50, high: 85, unknown: null };
+  for (const [level, text, color] of [
+    ["low", "OK", "#039855"],
+    ["medium", "!", "#dc6803"],
+    ["high", "!!", "#d92d20"],
+    ["unknown", "?", "#667085"]
+  ]) {
+    mock.badges.length = 0;
+    const response = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId: 7,
+      indicator: {
+        level,
+        score: scores[level],
+        source: "popup-page",
+        url,
+        documentFingerprint: documentUrlFingerprint(url),
+        documentId: "document-one"
+      }
+    });
+    assert.equal(response.ok, true, JSON.stringify(response));
+    // The first indicator starts this tab's observation: the fresh
+    // navigation has no verdict yet, so its badge is empty, not "?". The
+    // last two calls are the verdict's.
+    assert.deepEqual(mock.badges.slice(-2), [
+      { tabId: 7, text },
+      { tabId: 7, color }
+    ], level);
+    for (const earlier of mock.badges.slice(0, -2)) assert.equal(earlier.text, "", level);
+  }
+});
