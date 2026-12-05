@@ -24,30 +24,73 @@ export function isHeadingLike(line) {
   // A Korean line ending in a verb ending (…습니다 / …다) is a sentence even without a period.
   if (/(?:습니다|합니다|입니다|니다|한다|된다|있다|없다)$/u.test(text)) return false;
   if (SENTENCE_ENDING.test(text) && /[가-힣]/u.test(text) && /(?:다|요)$/u.test(text)) return false;
+  if (/^(?:we|our|you|your|us)\b/iu.test(text) || /^(?:회사는|당사는|회사가)/u.test(text)) return false;
+  if (/\b(?:sell|share|collect|use|disclose|transfer|keep|retain|store|process|provide)(?:s|es)?\b|\b(?:is|are|will|may|can)\b/iu.test(text)) return false;
+  if (/(?:됩니다|합니다|한다)$/u.test(text)) return false;
   return text.length <= 40;
 }
 
 const NEGATION_PATTERNS = [
-  /않습니다|않으며|않는다|않음|않고|않아/u,
+  /않습니다|않으며|않는다|않음|않고|않아|않지만|않으나/u,
   /하지\s*(?:아니|않)/u,
   /없습니다|없으며|없음|없으므로|없다/u,
   /일은\s*(?:결코\s*)?없/u,
   /금지/u,
   /결코/u,
-  /\b(?:not|never|no|cannot|can't|don't|doesn't|won't|isn't|aren't|neither|nor)\b/iu,
-  /\b(?:do|does|will|would|shall|may)\s+not\b/iu
+  /\b(?:not|never|cannot|neither|nor)\b/iu,
+  /\b(?:don|doesn|won|isn|aren|can|didn|wouldn)['\u2019]t\b/iu,
+  // "no" only as a determiner of the subject ("no personal information is sold")
+  // or of the object ("we sell no data"), never as in "no questions asked".
+  /\bno\s+(?:[\w-]+\s+){0,3}?(?:is|are|will be|was|were|shall be|may be)\b/iu,
+  /^\s*(?:we|you|they|it)\s+\w+\s+no\s+\w+/iu
 ];
 
-// Negation is judged per clause, not per document. A sentence is cut at
-// contrast words (but / however / 다만 / 그러나 / 하지만); the part before the
-// contrast is the clause the verb belongs to, so "We do not sell X, but we
-// share Y" is negated for the sell clause only when that clause is asked about
-// first. Commas inside one clause (…없으므로, 안심하셔도…) do not split it.
+// Clause boundaries: ; and :, a comma before a new subject or conjunction,
+// and/but/however/while/whereas before a new subject or negation, Korean
+// 다만/그러나/하지만/반면, and Korean connective endings that close a negated
+// clause (않고, 않으며, 않지만, 않으나). "없이" is not a negator: "동의 없이
+// 제공합니다" states that data is provided.
+const CLAUSE_BOUNDARY = new RegExp([
+  "\\s*[;:]\\s*",
+  ",\\s*(?=(?:we|you|our|they|it|the|this|these|those|and|but|however|while|whereas)\\b)",
+  "\\s+(?:and|or)\\s+(?=(?:we|you|they|it|do|does|will|may|can)\\b)",
+  "\\s*\\b(?:but|however|while|whereas)\\b\\s*",
+  "\\s*(?:다만|그러나|하지만|반면)\\s*",
+  "(?<=않고|않으며|않지만|않으나)\\s+"
+].join("|"), "giu");
+
+function splitClauses(text) {
+  const clauses = [];
+  let start = 0;
+  for (const match of text.matchAll(CLAUSE_BOUNDARY)) {
+    if (match[0].length === 0) continue;
+    clauses.push({ start, end: match.index });
+    start = match.index + match[0].length;
+  }
+  clauses.push({ start, end: text.length });
+  return clauses.filter((c) => c.end > c.start);
+}
+
+function clauseNegated(text, clause) {
+  const part = text.slice(clause.start, clause.end);
+  return NEGATION_PATTERNS.some((pattern) => pattern.test(part));
+}
+
+// True when the clause containing matchIndex negates its own predicate.
+// Negations in other clauses do not count.
+export function isNegatedMatch(sentence, matchIndex) {
+  const text = String(sentence ?? "");
+  const clauses = splitClauses(text);
+  const clause = clauses.find((c) => matchIndex >= c.start && matchIndex < c.end) ??
+    clauses.find((c) => matchIndex < c.start) ?? clauses.at(-1);
+  return clause ? clauseNegated(text, clause) : false;
+}
+
+// True when the first clause of the sentence is negated.
 export function isNegated(sentence) {
-  const text = String(sentence ?? "").trim();
-  if (!text) return false;
-  const [clause] = text.split(/\s*(?:\bbut\b|\bhowever\b|다만|그러나|하지만)\s*/iu);
-  return NEGATION_PATTERNS.some((pattern) => pattern.test(clause));
+  const text = String(sentence ?? "");
+  const [first] = splitClauses(text);
+  return first ? clauseNegated(text, first) : false;
 }
 
 export function detectDocumentKind({ title = "", text = "" } = {}) {

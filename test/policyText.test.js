@@ -6,6 +6,7 @@ import {
   hasConcreteRetentionPeriod,
   isHeadingLike,
   isNegated,
+  isNegatedMatch,
   splitSentences
 } from "../src/policyText.js";
 
@@ -57,4 +58,33 @@ test("containsTerm is Korean-compound safe", () => {
   assert.equal(containsTerm("접속로그를 저장", "로그"), true);
   assert.equal(containsTerm("We use cookies.", "cookie"), false);
   assert.equal(containsTerm("We use cookie data.", "cookie"), true);
+});
+
+const at = (sentence, word) => isNegatedMatch(sentence, sentence.indexOf(word));
+
+test("isNegatedMatch does not hide real statements", () => {
+  assert.equal(at("We sell data to brokers, no questions asked.", "sell"), false);
+  assert.equal(at("We sell data to brokers and do not offer opt-out.", "sell"), false);
+  assert.equal(at("회사는 개인정보를 수집하지 않고 제3자에게 제공합니다.", "제공합니다"), false);
+  assert.equal(at("We share information with our partners; there is no charge.", "share"), false);
+  assert.equal(at("Opt-out is not required; we sell data to brokers.", "sell"), false);
+  assert.equal(at("회사는 이용자의 동의 없이 제3자에게 제공합니다.", "제공"), false);
+});
+
+test("isNegatedMatch keeps true negations and splits on contrast", () => {
+  assert.equal(at("We do not sell your personal information.", "sell"), true);
+  assert.equal(at("회사는 이용자의 개인정보를 제3자에게 제공하지 않습니다.", "제공"), true);
+  assert.equal(at("No personal information is sold.", "sold"), true);
+  assert.equal(at("We sell no data.", "sell"), true);
+  const s = "We do not sell your data, but we share it with partners.";
+  assert.equal(at(s, "sell"), true);
+  assert.equal(at(s, "share"), false);
+  assert.equal(isNegated(s), true);
+});
+
+test("isHeadingLike rejects short sentences", () => {
+  assert.equal(isHeadingLike("We sell your data to third parties"), false);
+  assert.equal(isHeadingLike("We collect your email address"), false);
+  assert.equal(isHeadingLike("Children's Privacy"), true);
+  assert.equal(isHeadingLike("Contact us"), true);
 });
