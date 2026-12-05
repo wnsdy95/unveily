@@ -15,7 +15,14 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const HIDDEN_SCAN_WAIT_MS = 16_000;
 const COMPANION_OVERLAY_GENERATION_KEY = "companionOverlayWorkerGenerationV1";
 const COMPANION_OVERLAY_ENABLED_KEY = "companionOverlayEnabled";
-const ANALYSIS_MODE_PREFERENCE_KEY = "analysisModePreferenceV1";
+// The popup's verdict levels, their canonical scores (verdict.js levelScore)
+// and the toolbar badge each one shows (background.js BADGE_BY_LEVEL).
+const LEVEL_SCORES = Object.freeze({ low: 15, medium: 50, high: 85, unknown: null });
+const BADGES = Object.freeze({
+  low: { text: "OK", rgba: [3, 152, 85, 255] },
+  medium: { text: "!", rgba: [220, 104, 3, 255] },
+  high: { text: "!!", rgba: [217, 45, 32, 255] }
+});
 const EXPECTED_COLORS = new Map([
   [0, { hex: "#039855", rgba: [3, 152, 85, 255] }],
   [25, { hex: "#70802C", rgba: [112, 128, 44, 255] }],
@@ -348,7 +355,7 @@ async function nextExtensionWorker({ browser, extensionId, token, extensionPage 
         await session.detach().catch(() => {});
       }
       await settleWithin(
-        extensionPage.evaluate(() => chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" })),
+        extensionPage.evaluate(() => chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })),
         5_000
       ).catch(() => {});
     }
@@ -513,10 +520,24 @@ async function openPopup({ browser, extension, extensionId, page }) {
   const target = await popupTargetPromise;
   const popup = await target.asPage();
   await labeledWait(
+    popup.waitForSelector("#verdict .verdict-card", { timeout: DEFAULT_TIMEOUT_MS }),
+    "the popup's verdict card"
+  );
+  await labeledWait(
     popup.waitForSelector("#companionOverlayToggleButton", { timeout: DEFAULT_TIMEOUT_MS }),
-    "the popup's overlay toggle button"
+    "the popup's overlay toggle in the ⋯ menu"
   );
   return popup;
+}
+
+// The page-badge toggle lives in the ⋯ menu (ruling R2).
+async function openMoreMenu(popup) {
+  if (await popup.$eval("#moreMenu", (menu) => menu.hidden)) await popup.click("#moreMenuButton");
+  await popup.waitForFunction(
+    () => !document.querySelector("#moreMenu").hidden &&
+      document.querySelector("#moreMenuButton").getAttribute("aria-expanded") === "true",
+    { timeout: DEFAULT_TIMEOUT_MS }
+  );
 }
 
 async function waitForPopupToggle(popup, enabled) {
@@ -531,6 +552,7 @@ async function waitForPopupToggle(popup, enabled) {
 }
 
 async function toggleOverlayFromPopup(popup, enabled) {
+  await openMoreMenu(popup);
   await waitForPopupToggle(popup, !enabled);
   await popup.click("#companionOverlayToggleButton");
   await waitForPopupToggle(popup, enabled);
@@ -538,87 +560,51 @@ async function toggleOverlayFromPopup(popup, enabled) {
 
 async function popupAnalysisState(popup) {
   return popup.evaluate(() => {
-    const result = document.querySelector("#result");
-    const meter = result?.querySelector(".score-card meter") || null;
-    const score = meter && Number.isFinite(Number(meter.value)) ? Number(meter.value) : null;
-    const activeModes = Array.from(document.querySelectorAll(".mode-button"))
-      .filter((button) => button.getAttribute("aria-pressed") === "true")
-      .map((button) => button.dataset.mode || "");
+    const card = document.querySelector("#verdict .verdict-card");
     return {
+      level: card?.dataset.level || "",
+      sentence: card?.querySelector(".verdict-sentence")?.textContent?.trim() || "",
+      host: document.querySelector("#siteHost")?.textContent?.trim() || "",
       status: document.querySelector("#status")?.textContent?.trim() || "",
-      source: document.querySelector("#sourceLabel")?.textContent?.trim() || "",
-      resultText: result?.textContent?.replace(/\s+/g, " ").trim() || "",
-      resultChildCount: result?.childElementCount || 0,
-      score,
-      meterMin: meter?.getAttribute("min") || "",
-      meterMax: meter?.getAttribute("max") || "",
-      activeModes
+      areas: Array.from(document.querySelectorAll("#areas > li[data-area]"), (area) => ({
+        id: area.dataset.area,
+        state: area.dataset.state
+      })),
+      shownText: ["#verdict", "#areas", "#actions"]
+        .map((selector) => document.querySelector(selector)?.textContent || "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
+      oldControls: document.querySelectorAll(
+        "#analyzePageButton, #analyzeCookiesButton, #analyzePasteButton, .mode-button, #menuToggleButton"
+      ).length
     };
   });
 }
 
+// The popup analyses the page as soon as it opens; done means a verdict
+// level, a sentence, and three areas none of which is still loading.
 async function waitForCompletedPopupAnalysis(popup) {
-  return waitFor(async () => {
-    const state = await popupAnalysisState(popup);
-    return state.activeModes.length === 1 &&
-      state.activeModes[0] === "page" &&
-      /분석 완료|Analysis complete/i.test(state.status) &&
-      state.resultChildCount > 0 &&
-      state.resultText.length > 100 &&
-      state.score !== null
-      ? state
-      : null;
-  }, { label: "completed current-page analysis in the real popup" });
+  let latest = null;
+  try {
+    const state = await waitFor(async () => {
+      latest = await popupAnalysisState(popup);
+      return Object.hasOwn(LEVEL_SCORES, latest.level) &&
+        latest.sentence.length > 0 &&
+        latest.areas.length === 3 &&
+        latest.areas.every((area) => area.state !== "loading")
+        ? latest
+        : null;
+    }, { label: "a completed verdict in the real popup" });
+    return { ...state, score: LEVEL_SCORES[state.level] };
+  } catch (error) {
+    throw new Error(`${error.message} Last popup state: ${JSON.stringify(latest)}`);
+  }
 }
 
-async function waitForCompletedCookieAnalysis(popup) {
-  return waitFor(async () => {
-    const state = await popupAnalysisState(popup);
-    return state.activeModes.length === 1 &&
-      state.activeModes[0] === "cookies" &&
-      /쿠키 분석 완료|Cookie analysis complete/i.test(state.status) &&
-      /쿠키 위험도|Cookie risk/i.test(state.resultText) &&
-      state.resultChildCount > 0 &&
-      state.score !== null
-      ? state
-      : null;
-  }, { label: "completed cookie analysis restored in the real popup" });
-}
-
-async function dispatchPopupAnalysisModes(popup, modes) {
-  return popup.evaluate((requestedModes) => {
-    for (const mode of requestedModes) {
-      const button = document.querySelector(`.mode-button[data-mode="${mode}"]`);
-      if (!(button instanceof HTMLButtonElement)) {
-        throw new Error(`Analysis mode button is unavailable: ${mode}`);
-      }
-      button.click();
-    }
-    return Array.from(document.querySelectorAll(".mode-button"))
-      .filter((button) => button.getAttribute("aria-pressed") === "true")
-      .map((button) => button.dataset.mode || "");
-  }, modes);
-}
-
-async function waitForStoredAnalysisMode(worker, mode) {
-  return waitFor(
-    () =>
-      worker.evaluate(async ({ storageKey, expectedMode }) => {
-        const stored = await chrome.storage.local.get(storageKey);
-        return stored?.[storageKey] === expectedMode ? expectedMode : false;
-      }, { storageKey: ANALYSIS_MODE_PREFERENCE_KEY, expectedMode: mode }),
-    { label: `persisted analysis mode ${mode}` }
-  );
-}
-
-async function triggerPopupPageAnalysis(popup) {
-  const status = await popup.evaluate(() => {
-    const button = document.querySelector("#analyzePageButton");
-    if (!(button instanceof HTMLButtonElement)) throw new Error("Analyze-page button is unavailable");
-    button.click();
-    return document.querySelector("#status")?.textContent?.trim() || "";
-  });
-  assert.match(status, /읽는 중|Reading page text/i, `unexpected analysis start status: ${status}`);
+async function setPopupLanguage(popup, value) {
+  await openMoreMenu(popup);
+  await popup.select("#uiLanguageSelect", value);
 }
 
 async function verifyPopupScrolling(popup) {
@@ -787,7 +773,9 @@ async function waitForOverlayScore(worker, tabId, score) {
   );
 }
 
-async function waitForUnknownOverlayAfterStamp(worker, tabId, previousStamp) {
+// The overlay shows the popup's final verdict (not its "analyzing" state)
+// published after `previousStamp`.
+async function waitForVerdictOverlayAfterStamp(worker, tabId, previousStamp, score) {
   return waitForOverlay(
     worker,
     tabId,
@@ -795,7 +783,8 @@ async function waitForUnknownOverlayAfterStamp(worker, tabId, previousStamp) {
       const snapshot = state.snapshot;
       if (
         state.ownedHostCount !== 1 ||
-        snapshot?.status !== "unknown" ||
+        snapshot?.status !== (score === null ? "unknown" : "ready") ||
+        snapshot?.score !== score ||
         !Number.isSafeInteger(snapshot.generation) ||
         !Number.isSafeInteger(snapshot.revision)
       ) {
@@ -806,7 +795,7 @@ async function waitForUnknownOverlayAfterStamp(worker, tabId, previousStamp) {
         previousStamp
       ) > 0;
     },
-    `terminal unknown popup result on tab ${tabId}`
+    `terminal popup verdict on tab ${tabId}`
   );
 }
 
@@ -903,7 +892,7 @@ async function run() {
     assert.equal(defaultOverlay.host, null);
     step("verified a clean profile does not inject an overlay host by default");
 
-    await waitForBadge(worker, policyTab.id, "L");
+    await waitForBadge(worker, policyTab.id, BADGES.low.text);
     const hiddenPageUrl = `${fixture.baseUrl}/ordinary-hidden`;
     const hiddenTab = await createTab(worker, {
       windowId: policyTab.windowId,
@@ -941,24 +930,51 @@ async function run() {
       return (activity?.requests || []).some((request) => request?.url === hiddenProbeUrl);
     }, { label: "the exact value-free network probe in a hidden tab" });
     await delay(HIDDEN_SCAN_WAIT_MS);
-    assert.equal((await badgeState(worker, policyTab.id)).text, "L", "hidden policy scan must remain idle");
+    assert.equal((await badgeState(worker, policyTab.id)).text, BADGES.low.text, "hidden policy scan must remain idle");
     await closeTransientPage(hiddenPopup, "hidden-tab popup close");
     await activateTab(worker, policyTab.id);
     await waitFor(
       () => policyPage.evaluate(() => document.visibilityState === "visible"),
       { label: "policy tab to become visible" }
     );
-    await waitForBadge(worker, policyTab.id, "H", 8_000);
+    await waitForBadge(worker, policyTab.id, BADGES.high.text, 8_000);
     step("verified hidden-tab DOM scans idle/resume while value-free network observation continues");
 
     const popup = await openPopup({ browser, extension, extensionId, page: policyPage });
     await waitForPopupToggle(popup, false);
-    await triggerPopupPageAnalysis(popup);
     const completedAnalysis = await waitForCompletedPopupAnalysis(popup);
-    assert.ok(completedAnalysis.score >= 0 && completedAnalysis.score <= 100);
-    assert.equal(completedAnalysis.meterMin, "0");
-    assert.equal(completedAnalysis.meterMax, "100");
-    assert.ok(completedAnalysis.source.length > 0);
+    assert.equal(completedAnalysis.oldControls, 0, "the mode buttons and menu toggle are gone");
+    assert.equal(completedAnalysis.host, "127.0.0.1");
+    assert.deepEqual(completedAnalysis.areas.map((area) => area.id), ["behavior", "policy", "terms"]);
+    assert.equal(
+      completedAnalysis.areas.find((area) => area.id === "policy")?.state,
+      "ready",
+      "the open policy page is used as the privacy policy"
+    );
+    assert.ok(completedAnalysis.score !== null, JSON.stringify(completedAnalysis));
+    const verdictBadge = await waitForBadge(worker, policyTab.id, BADGES[completedAnalysis.level].text);
+    assert.deepEqual(verdictBadge.color, BADGES[completedAnalysis.level].rgba);
+    step(`rendered the verdict on open (${completedAnalysis.level}: ${completedAnalysis.sentence}) and set the ${BADGES[completedAnalysis.level].text} badge`);
+
+    // Review Focus 1 in real Chrome: the results already on screen follow a
+    // language switch made in the ⋯ menu.
+    await setPopupLanguage(popup, "ko");
+    await waitFor(async () => /[가-힣]/.test((await popupAnalysisState(popup)).shownText), { label: "Korean results" });
+    await setPopupLanguage(popup, "en");
+    await waitFor(async () => {
+      const shown = (await popupAnalysisState(popup)).shownText;
+      return shown.length > 0 && !/[가-힣]/.test(shown);
+    }, { label: "the same results re-rendered in English" });
+    await setPopupLanguage(popup, "auto");
+    await popup.click("#moreMenuButton");
+    step("switched the popup language and re-rendered the results already on screen");
+
+    await popup.click('[data-action="toggle-area"][data-area="policy"]');
+    await popup.waitForFunction(
+      () => document.querySelector('[data-action="toggle-area"][data-area="policy"]')?.getAttribute("aria-expanded") === "true" &&
+        !document.querySelector("#area-policy-details").hidden,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    );
     const scroll = await verifyPopupScrolling(popup);
     assert.ok(
       scroll.documentScrollHeight > scroll.documentClientHeight,
@@ -966,7 +982,7 @@ async function run() {
     );
     assert.ok(scroll.scrollHeight > scroll.clientHeight, `popup must expose a scroll range: ${JSON.stringify(scroll)}`);
     assert.ok(scroll.after > scroll.before, `popup scrollTop must change: ${JSON.stringify(scroll)}`);
-    step("completed a real current-page analysis, rendered result content, and scrolled the popup");
+    step("expanded the policy area in place and scrolled the popup");
 
     await toggleOverlayFromPopup(popup, true);
     const mountedOverlay = await waitForOverlayScore(worker, policyTab.id, completedAnalysis.score);
@@ -994,9 +1010,11 @@ async function run() {
       assert.match(state.snapshot?.ariaValueText || "", new RegExp(`${score}/100`));
       assertMountedOverlayLayout(state);
       const badge = await badgeState(worker, policyTab.id);
-      assert.deepEqual(badge.color, expected.rgba);
+      const expectedBadge = BADGES[score >= 67 ? "high" : score >= 34 ? "medium" : "low"];
+      assert.equal(badge.text, expectedBadge.text);
+      assert.deepEqual(badge.color, expectedBadge.rgba);
     }
-    step("verified actual overlay colors and ARIA for 0/25/50/75/100 in the isolated extension world");
+    step("verified overlay colors and ARIA for 0/25/50/75/100 and the OK/!/!! toolbar badge");
 
     await toggleOverlayFromPopup(popup, false);
     const removedOverlay = await waitForOverlay(
@@ -1015,38 +1033,33 @@ async function run() {
     assertMountedOverlayLayout(restoredOverlay);
     step("verified OFF removes the host and ON restores the latest tab score");
 
-    assert.deepEqual(await dispatchPopupAnalysisModes(popup, ["cookies"]), ["cookies"]);
-    await closeTransientPage(popup, "cookie selection immediate popup close");
-    const modeDestinationUrl = `${fixture.baseUrl}/ordinary-mode-persistence`;
+    await closeTransientPage(popup, "policy popup close");
+    const reopenUrl = `${fixture.baseUrl}/ordinary-reopen`;
     await activateTab(worker, hiddenTab.id);
     await hiddenPage.bringToFront();
-    await hiddenPage.goto(modeDestinationUrl, { waitUntil: "domcontentloaded" });
-    const restoredCookiePopup = await openPopup({
+    await hiddenPage.goto(reopenUrl, { waitUntil: "domcontentloaded" });
+    const reopenedPopup = await openPopup({
       browser,
       extension,
       extensionId,
       page: hiddenPage
     });
-    const restoredCookieAnalysis = await waitForCompletedCookieAnalysis(restoredCookiePopup);
-    assert.equal(restoredCookieAnalysis.source, "E2E Ordinary Page");
-    assert.deepEqual(
-      await restoredCookiePopup.evaluate(async () =>
-        chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" })
-      ),
-      { ok: true, mode: "cookies" }
-    );
-    const restoredCookieOverlay = await waitForOverlay(
+    const reopenedAnalysis = await waitForCompletedPopupAnalysis(reopenedPopup);
+    assert.equal(reopenedAnalysis.host, "127.0.0.1");
+    assert.equal(reopenedAnalysis.areas.find((area) => area.id === "policy")?.state, "not_found");
+    assert.equal(reopenedAnalysis.oldControls, 0);
+    const reopenedOverlay = await waitForOverlay(
       worker,
       hiddenTab.id,
       (state) =>
         state.ownedHostCount === 1 &&
-        state.snapshot?.source === "cookie-analysis" &&
-        state.snapshot?.score === restoredCookieAnalysis.score,
-      "cookie-source overlay after navigation and popup reopen"
+        state.snapshot?.source === "page-analysis" &&
+        state.snapshot?.score === reopenedAnalysis.score,
+      "page-analysis overlay after navigation and popup reopen"
     );
-    assertMountedOverlayLayout(restoredCookieOverlay);
-    await closeTransientPage(restoredCookiePopup, "restored cookie popup close");
-    step("restored cookie analysis and its allowlisted cookie-analysis source after a popup close, tab switch, and navigation");
+    assertMountedOverlayLayout(reopenedOverlay);
+    await closeTransientPage(reopenedPopup, "reopened popup close");
+    step("analysed a newly opened page as soon as the popup opened, with no remembered mode, and reflected it in the overlay");
 
     await activateTab(worker, policyTab.id);
     await policyPage.bringToFront();
@@ -1166,8 +1179,8 @@ async function run() {
     assertMountedOverlayLayout(ordinaryInitial);
     const ordinaryInitialStamp = overlayStamp(ordinaryInitial.snapshot);
     const ordinaryPopup = await openPopup({ browser, extension, extensionId, page: ordinaryPage });
-    await triggerPopupPageAnalysis(ordinaryPopup);
-    await waitForUnknownOverlayAfterStamp(worker, ordinaryTab.id, ordinaryInitialStamp);
+    const ordinaryAnalysis = await waitForCompletedPopupAnalysis(ordinaryPopup);
+    await waitForVerdictOverlayAfterStamp(worker, ordinaryTab.id, ordinaryInitialStamp, ordinaryAnalysis.score);
     const restoredPolicyResponse = await publishSyntheticRisk(ordinaryPopup, policyUrl, 75);
     assert.equal(restoredPolicyResponse?.ok, true, JSON.stringify(restoredPolicyResponse));
     await waitForOverlayScore(worker, policyTab.id, 75);
@@ -1214,8 +1227,8 @@ async function run() {
     }
     const staleInitialStamp = overlayStamp(staleInitial.snapshot);
     const staleSourcePopup = await openPopup({ browser, extension, extensionId, page: stalePage });
-    await triggerPopupPageAnalysis(staleSourcePopup);
-    await waitForUnknownOverlayAfterStamp(worker, staleTab.id, staleInitialStamp);
+    const staleSourceAnalysis = await waitForCompletedPopupAnalysis(staleSourcePopup);
+    await waitForVerdictOverlayAfterStamp(worker, staleTab.id, staleInitialStamp, staleSourceAnalysis.score);
     const staleContext = await riskContextForUrl(staleSourcePopup, staleSourceUrl);
     const currentResponse = await publishSyntheticRiskForContext(staleSourcePopup, staleContext, 50);
     assert.equal(currentResponse?.ok, true, JSON.stringify(currentResponse));
@@ -1230,13 +1243,18 @@ async function run() {
     );
     const staleDestinationInitialStamp = overlayStamp(staleDestinationInitial.snapshot);
     const staleDestinationPopup = await openPopup({ browser, extension, extensionId, page: stalePage });
-    await triggerPopupPageAnalysis(staleDestinationPopup);
-    await waitForUnknownOverlayAfterStamp(worker, staleTab.id, staleDestinationInitialStamp);
+    const staleDestinationAnalysis = await waitForCompletedPopupAnalysis(staleDestinationPopup);
+    await waitForVerdictOverlayAfterStamp(
+      worker,
+      staleTab.id,
+      staleDestinationInitialStamp,
+      staleDestinationAnalysis.score
+    );
     const rejectedStaleResponse = await publishSyntheticRiskForContext(staleDestinationPopup, staleContext, 100);
     assert.equal(rejectedStaleResponse?.ok, false);
     assert.equal(rejectedStaleResponse?.error, "Stale page context");
     await delay(300);
-    assert.equal((await overlayState(worker, staleTab.id)).snapshot?.score, null);
+    assert.equal((await overlayState(worker, staleTab.id)).snapshot?.score, staleDestinationAnalysis.score);
     assert.equal((await overlayState(worker, policyTab.id)).snapshot?.score, 100);
     step("verified stale-document results are rejected without contaminating another tab");
 
@@ -1273,13 +1291,7 @@ async function run() {
       score: 50,
       source: "popup-page"
     });
-    assert.deepEqual(
-      await dispatchPopupAnalysisModes(staleDestinationPopup, ["cookies", "page"]),
-      ["page"]
-    );
-    await closeTransientPage(staleDestinationPopup, "rapid cookie-to-page selection immediate popup close");
-    assert.equal(await waitForStoredAnalysisMode(worker, "page"), "page");
-    step("committed the last rapid cookies-to-page intent after the selecting popup closed");
+    await closeTransientPage(staleDestinationPopup, "stale-destination popup close");
 
     const restartModeUrl = `${fixture.baseUrl}/idle-policy?mode-restart=1`;
     await hiddenPage.goto(restartModeUrl, { waitUntil: "domcontentloaded" });
@@ -1301,10 +1313,8 @@ async function run() {
     worker = restarted.worker;
     const restoredPagePopup = await restoredPagePopupPromise;
     const wakeResponse = await restoredPagePopup.evaluate(async () => ({
-      analysisMode: await chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" }),
       companion: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
     }));
-    assert.deepEqual(wakeResponse?.analysisMode, { ok: true, mode: "page" });
     assert.deepEqual(wakeResponse?.companion, { ok: true, enabled: true });
     const startupPolicyState = await waitForOverlay(
       worker,
@@ -1332,8 +1342,8 @@ async function run() {
     assert.equal(startupStrictState.snapshot.score, 50);
 
     const restoredPageAnalysis = await waitForCompletedPopupAnalysis(restoredPagePopup);
-    assert.deepEqual(restoredPageAnalysis.activeModes, ["page"]);
-    assert.equal(restoredPageAnalysis.source, "E2E Privacy Policy");
+    assert.equal(restoredPageAnalysis.host, "127.0.0.1");
+    assert.equal(restoredPageAnalysis.areas.find((area) => area.id === "policy")?.state, "ready");
     const restoredPageOverlay = await waitForOverlay(
       worker,
       hiddenTab.id,
@@ -1344,7 +1354,7 @@ async function run() {
       "page-source overlay after worker restart and popup reopen"
     );
     assertMountedOverlayLayout(restoredPageOverlay);
-    step("restored current-page analysis and its allowlisted page-analysis source after an MV3 worker restart");
+    step("rendered the verdict and its allowlisted page-analysis source on a popup opened across an MV3 worker restart");
 
     const postRestartResponse = await publishSyntheticRisk(restoredPagePopup, policyUrl, 0);
     assert.equal(postRestartResponse?.ok, true, JSON.stringify(postRestartResponse));
@@ -1372,7 +1382,6 @@ async function run() {
     );
 
     const failClosedPopup = await openPopup({ browser, extension, extensionId, page: policyPage });
-    await triggerPopupPageAnalysis(failClosedPopup);
     await waitForCompletedPopupAnalysis(failClosedPopup);
     await worker.evaluate(async (storageKey) => {
       await chrome.storage.session.set({ [storageKey]: Number.MAX_SAFE_INTEGER });
