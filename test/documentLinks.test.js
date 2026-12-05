@@ -214,3 +214,29 @@ test("ranking stays fast and bounded on large adversarial link lists", () => {
   assert.ok(elapsed < 1_000, `ranking took ${elapsed.toFixed(1)} ms`);
   assert.ok(ranked.privacy.length <= 2 && ranked.terms.length <= 2);
 });
+
+// Ruling R26: Korean sites write the document's name in several ways.
+test("Korean privacy policy label variants are recognised as the plain document name", () => {
+  for (const label of [
+    "개인(신용)정보처리방침",
+    "개인 정보 처리방침",
+    "개인정보 처리 방침",
+    "개인정보취급방침",
+    "개인정보 취급방침",
+    "신용정보처리방침"
+  ]) {
+    const ranked = rankDocumentLinks(
+      [
+        footer("https://www.example.co.kr/privacy/summary-of-changes", "개인정보 처리방침 안내 페이지"),
+        footer("https://www.example.co.kr/cms/view.do?seq=1", label)
+      ],
+      "https://www.example.co.kr/"
+    );
+    assert.equal(ranked.privacy[0], "https://www.example.co.kr/cms/view.do?seq=1", label);
+  }
+  // A credit-information disclosure is not the privacy policy.
+  assert.deepEqual(
+    rankDocumentLinks([footer("https://www.example.co.kr/cms/view.do?seq=2", "신용정보활용체제")], "https://www.example.co.kr/"),
+    { privacy: [], terms: [] }
+  );
+});

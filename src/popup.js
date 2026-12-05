@@ -1015,11 +1015,12 @@ function extractTextFallbackFromPage() {
   // test/contentTextPrivacyRuntime.test.js keeps both collections equal.
   const MAX_DOCUMENT_LINK_NODES = 20000;
   const MAX_DOCUMENT_LINK_ANCHORS = 200;
-  const MAX_DOCUMENT_LINK_TAIL_ANCHORS = 40;
-  const MAX_DOCUMENT_LINK_TEXT_NODES = 32;
+  const MAX_DOCUMENT_LINK_TAIL_ANCHORS = 120;
+  const MAX_DOCUMENT_LINK_TEXT_NODES = 48;
   const MAX_DOCUMENT_LINK_TEXT_LENGTH = 200;
   const MAX_DOCUMENT_LINK_HREF_LENGTH = 2048;
   const MAX_DOCUMENT_LINK_FOOTER_ANCESTORS = 32;
+  const MAX_DOCUMENT_LINK_FOOTER_NAME_LENGTH = 300;
   const MAX_PAGE_LANGUAGE_LENGTH = 35;
   const MAX_CONTAINER_NODES_VISITED = 2000;
   const MAX_TEXT_NODES_VISITED = 50000;
@@ -1560,7 +1561,7 @@ function extractTextFallbackFromPage() {
   function documentLinkText(anchor) {
     let text = "";
     try {
-      const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+      const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_ALL);
       let node = walker.nextNode();
       for (
         let visited = 0;
@@ -1569,6 +1570,9 @@ function extractTextFallbackFromPage() {
       ) {
         if (node.nodeType === 3 && !BLOCKED_TAGS.has(node.parentElement?.tagName)) {
           text += ` ${String(node.nodeValue || "").slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH)}`;
+        } else if (node.nodeType === 1 && node.tagName === "IMG") {
+          // Image links name the document in their alt text.
+          text += ` ${String(node.getAttribute("alt") || "").slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH)}`;
         }
         node = walker.nextNode();
       }
@@ -1584,13 +1588,47 @@ function extractTextFallbackFromPage() {
     return text.replace(/\s+/g, " ").trim().slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH);
   }
 
-  function insideDocumentFooter(element) {
+  // <footer>, [role=contentinfo], or a div footer named like #footer,
+  // .footer-wrap, #ft or .foot_area.
+  function isDocumentFooter(element) {
+    if (element.tagName === "FOOTER" || element.getAttribute("role") === "contentinfo") return true;
+    const names = `${element.getAttribute("id") || ""} ${element.getAttribute("class") || ""}`
+      .slice(0, MAX_DOCUMENT_LINK_FOOTER_NAME_LENGTH)
+      .toLowerCase()
+      .split(/\s+/);
+    return names.some(
+      (name) =>
+        name.includes("footer") ||
+        name === "foot" ||
+        name === "ft" ||
+        name.startsWith("foot-") ||
+        name.startsWith("foot_") ||
+        name.startsWith("ft-") ||
+        name.startsWith("ft_")
+    );
+  }
+
+  // Ancestor answers are remembered per walk, so the check costs about one
+  // step per element however many links share a footer.
+  function insideDocumentFooter(element, footerCache) {
+    const path = [];
     let current = element?.parentElement;
+    let inside = null;
     for (let depth = 0; current && depth < MAX_DOCUMENT_LINK_FOOTER_ANCESTORS; depth += 1) {
-      if (current.tagName === "FOOTER" || current.getAttribute?.("role") === "contentinfo") return true;
+      if (footerCache.has(current)) {
+        inside = footerCache.get(current);
+        break;
+      }
+      path.push(current);
+      if (isDocumentFooter(current)) {
+        inside = true;
+        break;
+      }
       current = current.parentElement;
     }
-    return false;
+    if (inside === null && !current) inside = false;
+    if (inside !== null) for (const ancestor of path) footerCache.set(ancestor, inside);
+    return inside === true;
   }
 
   function getDocumentLinkCandidates() {
@@ -1599,28 +1637,28 @@ function extractTextFallbackFromPage() {
       const root = document.body || document.documentElement;
       if (!root) return candidates;
       // Walk backwards from the end of the page, where footers sit, with a
-      // fixed node and anchor budget instead of matching the whole document.
+      // fixed node budget instead of matching the whole document. Only kept
+      // links count toward MAX_DOCUMENT_LINK_ANCHORS, so a long menu after the
+      // footer cannot use up the budget before the footer is reached.
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      const footerCache = new Map();
       let visited = 0;
       while (visited < MAX_DOCUMENT_LINK_NODES && walker.lastChild()) visited += 1;
-      let anchors = 0;
       let tailAnchors = 0;
       for (
         let node = walker.currentNode;
-        node && node !== root && visited < MAX_DOCUMENT_LINK_NODES && anchors < MAX_DOCUMENT_LINK_ANCHORS;
+        node && node !== root && visited < MAX_DOCUMENT_LINK_NODES && candidates.length < MAX_DOCUMENT_LINK_ANCHORS;
         node = walker.previousNode()
       ) {
         visited += 1;
         if (node.nodeType !== 1 || node.tagName !== "A") continue;
         const href = typeof node.href === "string" ? node.href : "";
-        if (!href) continue;
-        anchors += 1;
-        const inFooter = insideDocumentFooter(node);
+        if (!href || href.length > MAX_DOCUMENT_LINK_HREF_LENGTH) continue;
+        const inFooter = insideDocumentFooter(node, footerCache);
         if (!inFooter) {
           if (tailAnchors >= MAX_DOCUMENT_LINK_TAIL_ANCHORS) continue;
           tailAnchors += 1;
         }
-        if (href.length > MAX_DOCUMENT_LINK_HREF_LENGTH) continue;
         candidates.push({ href, text: documentLinkText(node), inFooter });
       }
     } catch {

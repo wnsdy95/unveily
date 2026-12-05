@@ -74,6 +74,15 @@ export function createSiteDocumentFetcher({
     } catch (error) {
       return { ok: false, code: error?.code === "REDIRECTED" ? "REDIRECTED" : "FETCH_FAILED" };
     }
+    try {
+      return judgeFetched(url, fetched);
+    } catch {
+      // Nothing thrown while reading the document escapes the code contract.
+      return { ok: false, code: "FETCH_FAILED" };
+    }
+  }
+
+  function judgeFetched(url, fetched) {
     const extracted = extractSiteDocument(fetched);
     const fullText = String(extracted.text || "");
     const text = fullText.slice(0, MAX_POLICY_ANALYSIS_CHARS);
@@ -108,8 +117,12 @@ export function createSiteDocumentFetcher({
   }
 
   async function contextMatches(tabId, documentId) {
-    const context = await currentTopDocument(tabId);
-    return Boolean(context && context.documentId === documentId && isWebPageUrl(context.tab?.url || ""));
+    try {
+      const context = await currentTopDocument(tabId);
+      return Boolean(context && context.documentId === documentId && isWebPageUrl(context.tab?.url || ""));
+    } catch {
+      return false;
+    }
   }
 
   // -> { ok: true, url, finalUrl, title, text, truncated, kind }

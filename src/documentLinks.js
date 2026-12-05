@@ -19,13 +19,26 @@ const MAX_HREF_TOKENS = 64;
 // A link names a document kind through words (English) or compact
 // substrings (Korean, and English names written without spaces).
 const PRIVACY_WORDS = new Set(["privacy"]);
-const PRIVACY_PARTS = ["개인정보", "프라이버시", "datapolicy", "dataprotection", "personalinformation", "personaldata"];
+// "개인(신용)정보처리방침" (banks, card companies) splits into 개인 + 신용 +
+// 정보처리방침, so its compact form is matched as a whole.
+const PRIVACY_PARTS = [
+  "개인정보",
+  "개인신용정보",
+  "신용정보처리방침",
+  "프라이버시",
+  "datapolicy",
+  "dataprotection",
+  "personalinformation",
+  "personaldata"
+];
 const TERMS_WORDS = new Set(["terms", "tos", "eula"]);
 const TERMS_PARTS = ["약관", "이용조건", "conditionsofuse", "useragreement"];
 
 // The document's plain name, compacted (lower case, no spaces or punctuation).
 const PRIVACY_NAMES = new Set([
   "개인정보처리방침",
+  "개인신용정보처리방침",
+  "신용정보처리방침",
   "개인정보취급방침",
   "개인정보보호정책",
   "개인정보보호방침",

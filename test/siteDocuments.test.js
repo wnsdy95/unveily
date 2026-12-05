@@ -208,3 +208,30 @@ test("a navigation during the fetch makes the answer stale but keeps the documen
   assert.equal((await request("https://www.example.com/privacy", "document-two")).ok, true);
   assert.equal(state.fetches.length, 1);
 });
+
+// Ruling R26: nothing thrown inside the fetcher escapes the code contract.
+test("a throw while reading the document or the tab still answers with a code", async () => {
+  const { state, request } = harness();
+  state.respond = (url) => ({
+    url,
+    contentType: "text/html",
+    get text() {
+      throw new Error("unreadable body");
+    }
+  });
+  assert.deepEqual(await request("https://www.example.com/privacy"), { ok: false, code: "FETCH_FAILED" });
+  state.respond = (url) => htmlDocument(url, PRIVACY_TEXT);
+  assert.equal((await request("https://www.example.com/privacy")).ok, true, "a failure is not cached");
+  assert.equal(state.fetches.length, 2);
+
+  const throwing = createSiteDocumentFetcher({
+    currentTopDocument: async () => {
+      throw new Error("tab gone");
+    },
+    fetchDocument: async () => assert.fail("must not fetch")
+  });
+  assert.deepEqual(await throwing.fetch(7, "document-one", "https://www.example.com/privacy"), {
+    ok: false,
+    code: "STALE_PAGE"
+  });
+});
