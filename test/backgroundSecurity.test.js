@@ -1359,6 +1359,16 @@ test("consent-record cookie names are fixed vendor names and are kept as they ar
   assert.equal(minimizeDynamicIdentifier("euconsent-v2_alice"), "consent__identifier__");
 });
 
+// Letter case could carry bits of an identifier, so a fixed name is stored in
+// its one canonical spelling.
+test("a fixed cookie name in another letter case is stored in its canonical spelling", () => {
+  assert.equal(minimizeDynamicIdentifier("COOKIECONSENT"), "CookieConsent");
+  assert.equal(minimizeDynamicIdentifier("optanonAlertBoxClosed"), "OptanonAlertBoxClosed");
+  assert.equal(minimizeDynamicIdentifier("_GA"), "_ga");
+  assert.equal(minimizeDynamicIdentifier("jsessionid"), "JSESSIONID");
+  assert.equal(minimizeDynamicIdentifier("__Host-PhpSessId"), "__Host-PHPSESSID");
+});
+
 test("a saved observation state names its label by key, never by stored text", () => {
   const runtimeId = "extension-id";
   const sender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };

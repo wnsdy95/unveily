@@ -1437,6 +1437,56 @@
       "level": "high",
       "findings": ["many_ad_vendors", "session_replay"],
       "consent_expect": { "choice": "none" }
+    },
+    {
+      "name": "task 12: a 'Strictly Necessary Cookies' category heading next to accept is not a refusal, so .com stays not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "consent": { "banner": ["Accept all", "Strictly Necessary Cookies"] },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "task 12: a 'Learn more about essential cookies' link is not a refusal",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "consent": { "banner": ["Accept", "Learn more about essential cookies"] },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "task 12: on a .de site a 'Notwendige Cookies' heading is not a reject option",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [],
+      "consent": { "banner": ["Alle akzeptieren", "Notwendige Cookies"] },
+      "level": "high",
+      "findings": ["no_reject_option_optin"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": "task 12 guard: 'Just the essentials' next to accept is a refusal",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "consent": { "banner": ["Accept all", "Just the essentials"] },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": "task 12 guard: 'Continue with necessary cookies' next to accept is a refusal",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "consent": { "banner": ["Accept all", "Continue with necessary cookies"] },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
     }
   ]
 }

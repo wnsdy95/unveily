@@ -465,3 +465,20 @@ test("the built-in Korean and English messages have the same keys", async () => 
   assert.deepEqual([...ko].filter((key) => !en.has(key)), [], "missing in English");
   assert.deepEqual([...en].filter((key) => !ko.has(key)), [], "missing in Korean");
 });
+
+// Task 12 wording: an opt-in rule belongs to the site, not the reader's
+// location, and the many-vendors title covers recording tools like its detail.
+test("behavior wording names the site's rules and the recording tools it counts", async () => {
+  const { t, setLocalePreference } = await import("../src/i18n.js");
+  try {
+    for (const locale of ["ko", "en"]) {
+      await setLocalePreference(locale);
+      for (const key of ["behaviorFinding_ads_before_choice_optin_detail", "behaviorFinding_no_reject_option_optin_detail"]) {
+        assert.doesNotMatch(t(key, ["1", "x"]), /이 지역|\bHere\b/u, `${locale}:${key}`);
+      }
+      assert.match(t("behaviorFinding_many_ad_vendors_title"), /기록|recording/u, locale);
+    }
+  } finally {
+    await setLocalePreference("auto");
+  }
+});

@@ -475,3 +475,11 @@ test("the main screen speaks plainly: no jargon, no 합니다체, no removed con
   }
   await setLocalePreference("auto");
 });
+
+test("a first-party-only visit shows that fact in the behavior details", () => {
+  const html = renderArea(
+    behaviorArea({ level: "low", findings: [], facts: [{ key: "behaviorFact_firstPartyOnly", params: {} }] }),
+    { t, tA, expanded: true }
+  );
+  assert.match(html, /behaviorFact_firstPartyOnly\|/);
+});

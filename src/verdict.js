@@ -44,7 +44,10 @@ const VENDOR_ALIASES = Object.freeze({
   "Karrot Pixel": ["karrot", "당근", "당근마켓"],
   WiderPlanet: ["와이더플래닛"],
   Taboola: ["타불라"],
-  Outbrain: ["아웃브레인"]
+  Outbrain: ["아웃브레인"],
+  "Pinterest Tag": ["pinterest", "핀터레스트"],
+  Moloco: ["몰로코"],
+  "RTB House": ["rtbhouse", "rtb하우스", "알티비하우스"]
 });
 
 
@@ -80,7 +83,11 @@ function isWordChar(ch) {
   return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
 }
 
-const PARTICLES = ["에서", "으로", "에게", "에는", "에도", "은", "는", "이", "가", "을", "를", "와", "과", "의", "로", "도", "에", "및"];
+// Particles and endings a name can carry glued on (카카오에, 메타등, 데이블입니다).
+const PARTICLES = [
+  "에서", "으로", "에게", "에는", "에도", "은", "는", "이", "가", "을", "를", "와", "과", "의", "로", "도", "에", "및",
+  "등", "만", "이며", "이다", "입니다", "으로부터", "로부터", "에서는", "과의", "와의"
+];
 
 function isHangul(ch) {
   return ch !== undefined && /[가-힣]/u.test(ch);
@@ -130,6 +137,9 @@ function behaviorArea(behavior) {
   for (const key of ["adVendors", "analyticsVendors", "replayVendors"]) {
     if (f[key]?.length) facts.push({ key, params: { vendors: f[key] } });
   }
+  // Design §2: first party only is a low fact of its own.
+  const thirdParty = ["adVendors", "analyticsVendors", "replayVendors", "otherHosts"].some((key) => f[key]?.length);
+  if (f.firstPartyHosts?.length && !thirdParty) facts.push({ key: "behaviorFact_firstPartyOnly" });
   if (behavior.consent?.choice === "earlier") facts.push({ key: "behaviorConsent_choice_earlier" });
   return {
     id: "behavior",

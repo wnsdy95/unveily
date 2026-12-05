@@ -323,6 +323,9 @@ const REQUEST_KEYS = new Set(["host", "url", "at", "type", "method"]);
 const COOKIE_KEYS = new Set(["name", "domain", "secure", "sameSite", "removed", "cause", "changedThisSession", "setAt"]);
 const CONSENT_KEYS = new Set(["banner", "choice", "at", "toggles", "cmpFrames", "hidden"]);
 const CONSENT_RESULT_KEYS = new Set(["present", "cmp", "rejectAvailable", "choice"]);
+// The fact keys the judgment really returns, so a misspelt expectation cannot
+// compare against undefined and pass.
+const FACT_KEYS = new Set(Object.keys(analyzeBehavior({}).facts));
 
 // A misplaced expectation (for example under the input key "consent") would
 // silently assert nothing, so every key must be one the runner understands.
@@ -334,6 +337,7 @@ function unknownKeys(item) {
   for (const spec of item.cookies ?? []) unknown.push(...Object.keys(spec).filter((key) => !COOKIE_KEYS.has(key)).map((key) => `cookies.${key}`));
   unknown.push(...Object.keys(item.consent ?? {}).filter((key) => !CONSENT_KEYS.has(key)).map((key) => `consent.${key}`));
   unknown.push(...Object.keys(item.consent_expect ?? {}).filter((key) => !CONSENT_RESULT_KEYS.has(key)).map((key) => `consent_expect.${key}`));
+  unknown.push(...Object.keys(item.facts ?? {}).filter((key) => !FACT_KEYS.has(key)).map((key) => `facts.${key}`));
   return unknown;
 }
 
@@ -341,6 +345,7 @@ test("the case runner rejects keys it does not understand", () => {
   assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], consent: { present: false } }), ["consent.present"]);
   assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], expect: {} }), ["expect"]);
   assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], cookies: [{ name: "a", domain: "b", value: "c" }] }), ["cookies.value"]);
+  assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], facts: { adVendor: [] } }), ["facts.adVendor"]);
 });
 
 // Permanent case corpus: every case the Task 5 brief and reviews name, with

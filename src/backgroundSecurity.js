@@ -169,6 +169,12 @@ const SAFE_SEMANTIC_IDENTIFIER_SUFFIX_WORDS = new Set([
 // Includes the fixed names consent tools give their consent-record cookies
 // (behavior.js reads them to recognise a choice made on an earlier visit).
 const SAFE_STANDALONE_IDENTIFIER_NAME = /^(?:_ga|_gid|_gat|_fbp|_fbc|amp_token|cookieconsent|csrftoken|jsessionid|phpsessid|connect\.sid|optanonalertboxclosed|euconsent-v2|didomi_token|notice_gdpr_prefs|notice_preferences)$/i;
+// Each is stored in one spelling: letter case could otherwise carry bits of an
+// identifier past the minimizer.
+const CANONICAL_STANDALONE_NAMES = new Map(
+  ["_ga", "_gid", "_gat", "_fbp", "_fbc", "amp_token", "CookieConsent", "csrftoken", "JSESSIONID", "PHPSESSID", "connect.sid",
+    "OptanonAlertBoxClosed", "euconsent-v2", "didomi_token", "notice_gdpr_prefs", "notice_preferences"].map((name) => [name.toLowerCase(), name])
+);
 const STATIC_TRACKING_COOKIE_NAME = /^(?:__utm[a-z]+|_?ga|_?gid|_?gat|_?gac|_?gcl|_?fbp|_?fbc|amp_token)$/i;
 const SEMANTIC_IDENTIFIER_HINTS = Object.freeze([
   [/(?:e-?mail|이메일)/i, "email"],
@@ -314,7 +320,7 @@ function minimizeUnknownIdentifierTokens(value) {
   const securityPrefix = /^(__(?:host|secure)-)(.+)$/i.exec(value);
   const prefix = securityPrefix?.[1] || "";
   const candidate = securityPrefix?.[2] || value;
-  if (SAFE_STANDALONE_IDENTIFIER_NAME.test(candidate)) return value;
+  if (SAFE_STANDALONE_IDENTIFIER_NAME.test(candidate)) return `${prefix}${CANONICAL_STANDALONE_NAMES.get(candidate.toLowerCase()) || candidate}`;
   if (/__(?:hex|identifier|number|token|uuid)__/.test(candidate)) return value;
 
   const tokenized = candidate

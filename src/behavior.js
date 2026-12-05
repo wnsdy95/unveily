@@ -147,6 +147,20 @@ const NECESSARY_WORD_STEMS = [
   "nödvändig", "nødvendig", "niezbędn"
 ];
 const NEGATING_WORDS = new Set(["non", "not", "no", "nicht", "niet", "não", "nao", "pas", "keine", "kein"]);
+// A necessary word is a refusal only with "only" or a choosing verb ("Use
+// necessary cookies only", "Allow essential cookies", "Alleen functionele
+// cookies", "Continue with necessary cookies"); a bare category name or link
+// ("Strictly Necessary Cookies", "Learn more about essential cookies",
+// "Notwendige Cookies") is not a button that refuses anything.
+const ONLY_WORDS = new Set([
+  "only", "just", "nur", "seulement", "uniquement", "solo", "solamente", "sólo", "soltanto", "alleen",
+  "apenas", "somente", "só", "tylko", "endast", "bara", "kun", "vain"
+]);
+const CHOOSING_WORD_STEMS = [
+  ...CONSENT_WORD_STEMS, "allow", "use", "continu", "save", "confirm", "proceed", "permit", "enable",
+  "erlaub", "zulass", "verwend", "nutz", "weiter", "autoris", "utilis", "usa", "toesta", "gebruik",
+  "doorgaan", "tillåt", "använd", "tillad", "brug", "tillat", "salli", "käytä"
+];
 const ALL_WORDS = new Set(["all", "alle", "alles", "tous", "toutes", "tout", "todo", "todos", "todas", "tutti", "tutte", "tudo", "wszystkie", "모두", "전체", "전부"]);
 // Notice-style banners whose only button acknowledges tracking.
 const NOTICE_LABELS = new Set(["ok", "okay", "got it", "i understand", "understood", "verstanden", "d'accord", "확인"]);
@@ -278,10 +292,11 @@ function continuesWithoutConsent(words) {
 // everything ("Accept all, including …").
 function choosesNecessaryOnly(words) {
   if (words.some((word) => ALL_WORDS.has(word))) return false;
-  return words.some(
+  const necessary = words.some(
     (word, index) =>
       NECESSARY_WORD_STEMS.some((stem) => word.startsWith(stem)) && !NEGATING_WORDS.has(words[index - 1])
   );
+  return necessary && words.some((word) => ONLY_WORDS.has(word) || CHOOSING_WORD_STEMS.some((stem) => word.startsWith(stem)));
 }
 
 function consentButtonKind(label) {

@@ -212,3 +212,33 @@ test("a judged document area keeps the address of the document it judged (R28)",
   assert.equal(v.areas[1].url, "https://example.com/privacy");
   assert.equal(Object.hasOwn(v.areas[2], "url"), false);
 });
+
+test("Korean policies name vendors glued to 등, 만, 이며, 이다, 입니다 and 로부터", () => {
+  for (const text of ["수탁자: 메타등", "카카오만 이용합니다", "구글이며 광고를 위탁합니다", "수탁자는 크리테오이다", "수탁자는 데이블입니다", "카카오로부터 받은 정보"]) {
+    assert.equal(vendorsNamedInPolicy(["Meta Pixel", "Kakao Pixel", "Google Ads / DoubleClick", "Criteo", "Dable"], text).named.length, 1, text);
+  }
+  assert.deepEqual(vendorsNamedInPolicy(["Meta Pixel"], "메타등급").named, []);
+});
+
+test("ad vendors a policy names by their common or Korean name are named", () => {
+  assert.deepEqual(vendorsNamedInPolicy(["Pinterest Tag"], "We share data with Pinterest for ads.").named, ["Pinterest Tag"]);
+  assert.deepEqual(vendorsNamedInPolicy(["Pinterest Tag"], "수탁자: 핀터레스트").named, ["Pinterest Tag"]);
+  assert.deepEqual(vendorsNamedInPolicy(["Moloco"], "수탁자: 몰로코").named, ["Moloco"]);
+  assert.deepEqual(vendorsNamedInPolicy(["RTB House"], "수탁자: RTB하우스, RTBHouse").named, ["RTB House"]);
+});
+
+test("a visit that reached only the site's own servers reads low and says so", () => {
+  const v = buildVerdict({
+    behavior: behavior({ facts: { ...behavior().facts, firstPartyHosts: ["ssl.pstatic.net", "lcs.naver.com"] } }),
+    policy: { state: "not_found" },
+    terms: { state: "not_found" }
+  });
+  assert.equal(v.areas[0].level, "low");
+  assert.ok(v.areas[0].facts.some((f) => f.key === "behaviorFact_firstPartyOnly"), JSON.stringify(v.areas[0].facts));
+  const mixed = buildVerdict({
+    behavior: behavior({ facts: { ...behavior().facts, firstPartyHosts: ["a.example.com"], otherHosts: ["fonts.gstatic.com"] } }),
+    policy: { state: "not_found" },
+    terms: { state: "not_found" }
+  });
+  assert.equal(mixed.areas[0].facts.some((f) => f.key === "behaviorFact_firstPartyOnly"), false);
+});

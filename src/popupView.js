@@ -221,7 +221,8 @@ function factText(fact, { t, tA }) {
     case "replayVendors":
       return t(`behaviorFact_${fact.key}`, [formatNames(params.vendors, t, FACT_NAMES)]);
     case "behaviorConsent_choice_earlier":
-      return t("behaviorConsent_choice_earlier");
+    case "behaviorFact_firstPartyOnly":
+      return t(fact.key);
     case "baselineDelta":
       return t("verdictFact_baselineDelta", [Number(params.requests) || 0, Number(params.cookies) || 0]);
     case "dataCategories":
