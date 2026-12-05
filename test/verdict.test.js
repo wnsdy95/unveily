@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildVerdict, levelScore, vendorsNamedInPolicy } from "../src/verdict.js";
+import { setLocalePreference, t } from "../src/i18n.js";
+
+function behavior(over = {}) {
+  return {
+    level: "low",
+    jurisdiction: "kr",
+    facts: { adVendors: [], analyticsVendors: [], replayVendors: [], otherHosts: [], firstPartyHosts: [], cookieCount: 0, trackingCookieCount: 0 },
+    findings: [],
+    consent: { present: false, cmp: null, rejectAvailable: null, choice: "none" },
+    hygiene: [],
+    ...over
+  };
+}
+const adFinding = { id: "ad_vendors", severity: "medium", params: {} };
+function adBehavior(vendors, over = {}) {
+  return behavior({
+    level: "medium",
+    facts: { ...behavior().facts, adVendors: vendors },
+    findings: [adFinding],
+    ...over
+  });
+}
+function policyResult(level, risks = [], over = {}) {
+  return { ok: true, kind: "privacy", level, truncated: false, risks, positives: [], dataCategories: [], ...over };
+}
+const risk = (id, severity) => ({ id, severity, title: id, detail: "d", advice: "a", evidence: "e" });
+
+const POLICY_TEXT = "1. 처리위탁\n개인정보 처리를 위탁받는 업체는 다음과 같습니다. Meta 에 광고 목적으로 위탁합니다.\n";
+
+test("policy names Meta only: Kakao Pixel unnamed, finding added with a processors section", () => {
+  const v = buildVerdict({
+    behavior: adBehavior(["Meta Pixel", "Kakao Pixel"]),
+    policy: policyResult("low"),
+    terms: { state: "not_found" },
+    policyText: POLICY_TEXT
+  });
+  const policy = v.areas.find((a) => a.id === "policy");
+  const fact = policy.facts.find((f) => f.key === "policyNamesVendors");
+  assert.deepEqual(fact.params.unnamed, ["Kakao Pixel"]);
+  assert.deepEqual(fact.params.named, ["Meta Pixel"]);
+  const finding = policy.findings.find((f) => f.id === "contacted_ad_vendor_unnamed");
+  assert.equal(finding.severity, "medium");
+  assert.equal(policy.level, "medium");
+});
+
+test("no recipients section: fact but no finding", () => {
+  const v = buildVerdict({
+    behavior: adBehavior(["Meta Pixel", "Kakao Pixel"]),
+    policy: policyResult("low"),
+    terms: { state: "not_found" },
+    policyText: "We use Meta for advertising."
+  });
+  const policy = v.areas[1];
+  assert.deepEqual(policy.facts.find((f) => f.key === "policyNamesVendors").params.unnamed, ["Kakao Pixel"]);
+  assert.equal(policy.findings.some((f) => f.id === "contacted_ad_vendor_unnamed"), false);
+  assert.equal(policy.level, "low");
+});
+
+test("vendorsNamedInPolicy matches whole words case-insensitively", () => {
+  const r = vendorsNamedInPolicy(["Meta Pixel", "Hotjar"], "we share with META and nothing else; metadata is fine");
+  assert.deepEqual(r.named, ["Meta Pixel"]);
+  assert.deepEqual(r.unnamed, ["Hotjar"]);
+  assert.deepEqual(vendorsNamedInPolicy(["Meta Pixel"], "metadata only").named, []);
+});
+
+test("overall: worst ready area, ties prefer behavior", () => {
+  const v = buildVerdict({
+    behavior: adBehavior(["Meta Pixel"]),
+    policy: policyResult("low"),
+    terms: { state: "not_found" }
+  });
+  assert.deepEqual(v.overall, { level: "medium", areaId: "behavior", findingId: "ad_vendors" });
+  assert.deepEqual(v.areas.map((a) => a.id), ["behavior", "policy", "terms"]);
+  assert.equal(v.areas[2].state, "not_found");
+  assert.equal(v.areas[2].level, "unknown");
+});
+
+test("overall unknown when nothing is ready", () => {
+  const v = buildVerdict({
+    behavior: behavior({ level: "unknown" }),
+    policy: { state: "not_found" },
+    terms: { ok: false, level: "unknown", kind: "terms" }
+  });
+  assert.equal(v.overall.level, "unknown");
+  assert.equal(v.overall.areaId, null);
+  assert.equal(v.areas[2].state, "not_policy");
+});
+
+test("policy high beats behavior medium; findingId is first high", () => {
+  const v = buildVerdict({
+    behavior: adBehavior(["Meta Pixel"]),
+    policy: policyResult("high", [risk("sells_data", "high"), risk("x", "medium")]),
+    terms: { state: "loading" }
+  });
+  assert.deepEqual(v.overall, { level: "high", areaId: "policy", findingId: "sells_data" });
+});
+
+test("actions: ad vendors with no banner -> block_third_party_cookies only", () => {
+  const v = buildVerdict({ behavior: adBehavior(["Kakao AdFit"]), policy: policyResult("low"), terms: { state: "not_found" } });
+  assert.deepEqual(v.actions.map((a) => a.id), ["block_third_party_cookies"]);
+});
+
+test("actions: banner with no choice adds reject_in_banner first; behavioral_ads and terms high", () => {
+  const v = buildVerdict({
+    behavior: adBehavior(["Meta Pixel"], { consent: { present: true, cmp: null, rejectAvailable: true, choice: "none" } }),
+    policy: policyResult("medium", [risk("behavioral_ads", "medium")]),
+    terms: policyResult("high", [risk("arbitration", "high")], { kind: "terms" })
+  });
+  assert.deepEqual(v.actions.map((a) => a.id), [
+    "reject_in_banner",
+    "block_third_party_cookies",
+    "turn_off_personalized_ads",
+    "read_terms_clause"
+  ]);
+  assert.equal(v.actions[3].params.findingId, "arbitration");
+});
+
+test("overall low -> nothing_needed", () => {
+  const v = buildVerdict({ behavior: behavior(), policy: policyResult("low"), terms: { state: "not_found" } });
+  assert.equal(v.overall.level, "low");
+  assert.deepEqual(v.actions.map((a) => a.id), ["nothing_needed"]);
+});
+
+test("levelScore", () => {
+  assert.equal(levelScore("low"), 15);
+  assert.equal(levelScore("medium"), 50);
+  assert.equal(levelScore("high"), 85);
+  assert.equal(levelScore("unknown"), null);
+});
+
+test("truncated policy/terms adds analysisTruncated fact (R9)", () => {
+  const v = buildVerdict({
+    behavior: behavior(),
+    policy: policyResult("low", [], { truncated: true }),
+    terms: policyResult("low", [], { kind: "terms" })
+  });
+  assert.ok(v.areas[1].facts.some((f) => f.key === "analysisTruncated"));
+  assert.equal(v.areas[2].facts.some((f) => f.key === "analysisTruncated"), false);
+});
+
+test("earlier consent choice adds behavior fact (R21)", () => {
+  const v = buildVerdict({
+    behavior: behavior({ consent: { present: false, cmp: null, rejectAvailable: null, choice: "earlier" } }),
+    policy: { state: "not_found" },
+    terms: { state: "not_found" }
+  });
+  assert.ok(v.areas[0].facts.some((f) => f.key === "behaviorConsent_choice_earlier"));
+});
+
+test("unreadable area keeps url and code", () => {
+  const v = buildVerdict({
+    behavior: behavior(),
+    policy: { state: "unreadable", url: "https://example.com/privacy", code: "REDIRECTED" },
+    terms: { state: "not_found" }
+  });
+  assert.equal(v.areas[1].state, "unreadable");
+  assert.equal(v.areas[1].url, "https://example.com/privacy");
+  assert.equal(v.areas[1].code, "REDIRECTED");
+  assert.equal(v.areas[1].level, "unknown");
+});
+
+test("new strings exist in both locales", () => {
+  const keys = [
+    "verdictArea_behavior", "verdictArea_policy", "verdictArea_terms",
+    "verdictState_not_found", "verdictState_unreadable", "verdictState_loading", "verdictState_not_policy",
+    "verdictAction_reject_in_banner", "verdictAction_block_third_party_cookies",
+    "verdictAction_turn_off_personalized_ads", "verdictAction_read_terms_clause", "verdictAction_nothing_needed",
+    "verdictFinding_contacted_ad_vendor_unnamed_title", "verdictFinding_contacted_ad_vendor_unnamed_detail",
+    "verdictFact_policyNamesVendors"
+  ];
+  for (const locale of ["ko", "en"]) {
+    setLocalePreference(locale);
+    for (const key of keys) assert.notEqual(t(key), key, `${locale}:${key}`);
+  }
+  setLocalePreference("ko");
+  assert.equal(t("verdictAction_nothing_needed"), "따로 하실 일은 없어요");
+});
