@@ -13,6 +13,19 @@ export function splitSentences(text) {
 const SECTION_NUMBER = /^(?:제\s*\d+\s*(?:조|장|절)|\d+(?:\.\d+)*[.)]?\s|[①-⑳]|[-•·*]\s)/u;
 const SENTENCE_ENDING = /(?:[.!?。]|[다요음함임]\.?)$/u;
 
+const TITLE_FUNCTION_WORDS = new Set(["of", "and", "the", "to", "for", "with", "a", "an", "in", "on", "or"]);
+
+// Latin Title Case line of at most 8 words (function words may be lower case).
+// Such a line is a section title even if it starts with Your/Our/We or holds a
+// verb ("Information We Collect"). All-caps lines also count as Title Case.
+function isTitleCase(text) {
+  if (/[가-힣]/u.test(text) || !/[A-Za-z]/u.test(text)) return false;
+  const words = text.split(/\s+/u);
+  if (words.length > 8) return false;
+  return words.every((word) =>
+    TITLE_FUNCTION_WORDS.has(word.toLowerCase()) || !/^[A-Za-z]/u.test(word) || /^[A-Z]/u.test(word));
+}
+
 export function isHeadingLike(line) {
   const text = String(line ?? "").trim();
   if (!text) return false;
@@ -24,6 +37,7 @@ export function isHeadingLike(line) {
   // A Korean line ending in a verb ending (…습니다 / …다) is a sentence even without a period.
   if (/(?:습니다|합니다|입니다|니다|한다|된다|있다|없다)$/u.test(text)) return false;
   if (SENTENCE_ENDING.test(text) && /[가-힣]/u.test(text) && /(?:다|요)$/u.test(text)) return false;
+  if (isTitleCase(text)) return true;
   if (/^(?:we|our|you|your|us)\b/iu.test(text) || /^(?:회사는|당사는|회사가)/u.test(text)) return false;
   if (/\b(?:sell|share|collect|use|disclose|transfer|keep|retain|store|process|provide)(?:s|es)?\b|\b(?:is|are|will|may|can)\b/iu.test(text)) return false;
   if (/(?:됩니다|합니다|한다)$/u.test(text)) return false;

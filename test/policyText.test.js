@@ -88,3 +88,17 @@ test("isHeadingLike rejects short sentences", () => {
   assert.equal(isHeadingLike("Children's Privacy"), true);
   assert.equal(isHeadingLike("Contact us"), true);
 });
+
+test("isHeadingLike keeps Title Case section titles", () => {
+  for (const h of [
+    "Information We Collect", "How We Share Your Information", "How We Use Your Information",
+    "Your Rights", "Your Privacy Rights", "Your Choices", "Our Commitment", "Use of Information",
+    "Data We Collect", "Information You Provide", "Information We Share"
+  ]) assert.equal(isHeadingLike(h), true, h);
+  // All-caps lines are treated as Title Case, so this is a heading (pinned behaviour).
+  assert.equal(isHeadingLike("WE SELL YOUR DATA"), true);
+  assert.equal(isHeadingLike("We sell your data to third parties"), false);
+  assert.equal(isHeadingLike("We collect your email address"), false);
+  assert.equal(isHeadingLike("Children's Privacy"), true);
+  assert.equal(isHeadingLike("Contact us"), true);
+});
