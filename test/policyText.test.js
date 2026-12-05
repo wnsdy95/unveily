@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  clauseAt,
   containsTerm,
   detectDocumentKind,
   hasConcreteRetentionPeriod,
@@ -171,4 +172,32 @@ test("isNegatedMatch: …되지 않도록 negates only its purpose clause", () =
 test("isNegatedMatch: 'and <verb> it' splits only after a negated data-practice verb", () => {
   assert.equal(at("We will never take your data and sell it to advertisers.", "sell"), true);
   assert.equal(at("We do not sell your data and share it with advertisers.", "share"), false);
+});
+
+test("isNegatedMatch: 'and is never / cannot …' and ', where …' start their own predicate", () => {
+  const sent = "Fingerprint data collected on your phone is sent to our servers and is never shared with third parties.";
+  assert.equal(at(sent, "sent"), false);
+  assert.equal(at(sent, "shared"), true);
+  assert.equal(at("Biometric data is uploaded to our servers and cannot be deleted.", "uploaded"), false);
+  const where = "Your biometric data is uploaded to our servers, where it is never deleted.";
+  assert.equal(at(where, "uploaded"), false);
+  assert.equal(at(where, "deleted"), true);
+  assert.equal(at("We do not sell or share your data.", "share"), true);
+});
+
+test("isNegatedMatch: Korean …지만 and …하고/되고 end an affirmative clause, …하고 있지 않 does not", () => {
+  const but = "지문 정보는 휴대폰에 저장되고 회사 서버로 전송되지만 제3자에게 제공되지 않습니다.";
+  assert.equal(at(but, "전송"), false);
+  assert.equal(at(but, "제공"), true);
+  const and = "회사는 이를 서버로 전송하여 본인 확인에 이용하고 제3자에게는 제공하지 않습니다.";
+  assert.equal(at(and, "전송"), false);
+  assert.equal(at(and, "제공"), true);
+  assert.equal(at("회사는 개인정보를 제3자에게 제공하고 있지 않습니다.", "제공"), true);
+});
+
+test("clauseAt returns the clause that holds an index", () => {
+  const s = "In the event of a merger or acquisition, we may sell or transfer your personal information to the buyer.";
+  assert.equal(clauseAt(s, s.indexOf("sell")), "we may sell or transfer your personal information to the buyer.");
+  const k = "회사는 개인정보를 데이터 브로커에게 판매하며, 영업 양도 시 이전할 수 있습니다.";
+  assert.equal(clauseAt(k, k.indexOf("판매")), "회사는 개인정보를 데이터 브로커에게 판매하며");
 });

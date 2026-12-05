@@ -95,16 +95,22 @@ const NEGATION_PATTERNS = [
 // with its own object starts a new predicate ("We do not sell your data and
 // share it"), but "never take your data and sell it" stays one predicate.
 // "…되지 않도록" (so that … does not) negates only its own purpose clause.
+// Coordinated predicates with their own auxiliary ("… is sent to our servers
+// and is never shared"), relative clauses after a comma (", where it is never
+// deleted"), and Korean …지만 / …하고·되고 (not "…하고 있지 않") end a clause.
 const CLAUSE_BOUNDARY = new RegExp([
   "\\s*[;:]\\s*",
   ",\\s*(?=(?:we|you|our|they|it|the|this|these|those|and|but|however|while|whereas)\\b)",
-  "\\s+(?:and|or)\\s+(?=(?:we|you|they|it|do|does|will|may|can)\\b)",
+  "\\s+(?:and|or)\\s+(?=(?:we|you|they|it|do|does|will|may|can|is|are|was|were|has|have|never|cannot|can['’]t|won['’]t|isn['’]t|aren['’]t)\\b)",
+  ",\\s*(?=(?:where|which|who|whose)\\b)",
   "\\s+(?:and|but)\\s+(?<=\\b(?:sell|sells|share|shares|rent|rents|lease|leases|disclose|discloses|provide|provides|transfer|transfers|give|gives|trade|trades)\\b[^,;.]{0,60}\\s+(?:and|but)\\s+)(?=(?:also\\s+)?(?:share|shares|sell|sells|disclose|discloses|provide|provides|transfer|transfers|rent|rents|give|gives|send|sends|pass|passes|use|uses)\\s+(?:it|them)\\b)",
   "\\s*\\b(?:but|however|while|whereas)\\b\\s*",
   "\\s*(?:다만|그러나|하지만|반면)\\s*",
   "(?<=않고|않으며|않지만|않으나)(?:[,，]\\s*|\\s+)",
   "(?<=않도록|않게)(?:[,，]\\s*|\\s+)",
-  "(?<=(?:하|되|이|있으)며)(?:[,，]\\s*|\\s+)"
+  "(?<=(?:하|되|이|있으)며)(?:[,，]\\s*|\\s+)",
+  "(?<=(?:하|되|이|있|었|였)지만|(?:하|되)나|있으나)(?:[,，]\\s*|\\s+)",
+  "(?<=(?:하|되)고)(?![,，]?\\s*있)(?:[,，]\\s*|\\s+)"
 ].join("|"), "giu");
 
 function splitClauses(text) {
@@ -124,13 +130,23 @@ function clauseNegated(text, clause) {
   return NEGATION_PATTERNS.some((pattern) => pattern.test(part));
 }
 
+function clauseHolding(clauses, matchIndex) {
+  return clauses.find((c) => matchIndex >= c.start && matchIndex < c.end) ??
+    clauses.find((c) => matchIndex < c.start) ?? clauses.at(-1);
+}
+
+// The text of the clause that holds matchIndex (trimmed, boundary removed).
+export function clauseAt(sentence, matchIndex) {
+  const text = String(sentence ?? "");
+  const clause = clauseHolding(splitClauses(text), matchIndex);
+  return clause ? text.slice(clause.start, clause.end).trim() : "";
+}
+
 // True when the clause containing matchIndex negates its own predicate.
 // Negations in other clauses do not count.
 export function isNegatedMatch(sentence, matchIndex) {
   const text = String(sentence ?? "");
-  const clauses = splitClauses(text);
-  const clause = clauses.find((c) => matchIndex >= c.start && matchIndex < c.end) ??
-    clauses.find((c) => matchIndex < c.start) ?? clauses.at(-1);
+  const clause = clauseHolding(splitClauses(text), matchIndex);
   return clause ? clauseNegated(text, clause) : false;
 }
 

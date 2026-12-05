@@ -1,0 +1,1283 @@
+{
+ "_about": "Hand-written privacy-policy sentences from the Task 3 reviews. Each is analysed inside a neutral two-line policy (title + one email-collection sentence). level is the expected analyzePolicy level; risk is the risk id that must be present, or \"none\" when no risk may fire.",
+ "sentences": [
+  {
+   "text": "We do not sell your personal information, but we share it with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-1"
+  },
+  {
+   "text": "We do not sell your personal information, but we may share it with advertising partners for cross-context behavioral advertising.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-1"
+  },
+  {
+   "text": "We do not sell your data and share it with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 이용자의 행태정보를 수집하지 않으며, 개인정보를 데이터 브로커에게 판매합니다.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 개인정보를 제3자에게 제공하지 않으며, 맞춤형 광고를 제공합니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 이용자의 개인정보가 제3자에게 판매되지 않도록 관리하고 있습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "이용자의 개인정보는 판매되지 않을 것입니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 이용자로부터 수집한 개인정보를 데이터 브로커에게 판매할 수 있습니다.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 회원으로부터 수집한 개인정보를 광고주에게 제공합니다.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-1"
+  },
+  {
+   "text": "Personal information you share with us may be disclosed to advertisers for their own marketing.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-1"
+  },
+  {
+   "text": "We collect a scan of your face geometry to verify your identity and keep it for three years.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-1"
+  },
+  {
+   "text": "We collect voiceprints to authenticate callers and share them with our partners.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 본인 확인을 위해 이용자의 안면 인식 정보를 수집하여 서버에 보관합니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-1"
+  },
+  {
+   "text": "We share hashed email addresses with advertising partners such as Meta so they can show you ads.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-1"
+  },
+  {
+   "text": "We may sell, rent, or lease your personal information to third parties.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-1"
+  },
+  {
+   "text": "We use cookies to show you ads based on your interests and browsing history.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "We use your activity to personalize the ads you see.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "We show you more relevant ads.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "We use your information to build a profile of your interests for advertising.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "We may create a unique fingerprint of your browser or device to recognise you.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "Sellers who sell through our platform provide information to buyers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 AI 기반 맞춤 학습 서비스를 제공하기 위해 학습 기록을 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "Our staff are trained in privacy, and we use automated algorithms to detect fraud.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "We use GPS to provide navigation and do not use it for ads.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1"
+  },
+  {
+   "text": "보관기간: 영구",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "review-1"
+  },
+  {
+   "text": "• 수집한 개인정보는 탈퇴 후에도 영구 보관됨",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "review-1"
+  },
+  {
+   "text": "- Your personal information may be sold to data brokers",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-1"
+  },
+  {
+   "text": "With your consent, we may share your personal information with advertising partners.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "회사는 이용자가 동의한 경우에 한하여 개인정보를 광고주에게 제공합니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-1"
+  },
+  {
+   "text": "We do not sell or share your personal information with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "회사는 이용자의 동의 없이 개인정보를 제3자에게 제공하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We will never rent or sell your data.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not sell, rent, or lease your personal information to anyone.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We don't sell your data, and we don't share it with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not sell your data or share it with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not sell your data and do not share it with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We neither sell nor share your personal information with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We will not, under any circumstances, sell or share your information with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not use your content to train our AI models.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not use your precise location for advertising.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not create advertising profiles about you.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not show you personalized ads.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "You can opt out of ads based on your interests in your account settings.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "You can turn off personalized ads in settings.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We use device fingerprinting to prevent fraud.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "회사는 개인정보를 판매하지 않으며, 제3자에게 제공하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "회사는 이용자의 개인정보를 광고주에게 제공하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "회사는 이용자의 개인정보를 데이터 브로커에게 판매하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We do not share personal information with advertisers without your consent.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We never share your personal information with advertising partners, even with your consent.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-1-protective"
+  },
+  {
+   "text": "We share information we collect from you with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-2"
+  },
+  {
+   "text": "We may share personal information collected from your devices with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-2"
+  },
+  {
+   "text": "We may share information from your profile with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-2"
+  },
+  {
+   "text": "We share information collected from you with our affiliates for marketing purposes.",
+   "level": "medium",
+   "risk": "affiliate_marketing_sharing",
+   "source": "review-2"
+  },
+  {
+   "text": "We disclose data collected from cookies to ad networks.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-2"
+  },
+  {
+   "text": "Your biometric data stays on your device; we do not transmit it to our servers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "지문 정보는 휴대폰에만 저장되며 회사 서버로 전송되지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "If you enable Face ID, your biometric data is stored only on your device and is never shared with us.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "Your fingerprint is stored on your device and is not sent to us.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 개인정보가 유출되지 않도록 암호화하여 영구 보관합니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자의 개인정보가 유출되지 않도록 안전하게 관리하여 제휴사 및 제3자에게 제공합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "When you create a profile, we may send you marketing emails.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "You have the right to object at any time to the processing of your personal data for direct marketing purposes, which includes profiling to the extent that it is related to such direct marketing.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "You have the right to object to profiling for direct marketing purposes.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "When you buy or sell, your personal information is shared with the other party.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "If you choose to sell, your contact information will be visible to buyers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We will never take your data and sell it to advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용을 인공지능 모델 학습을 위하여 이용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 서비스 이용 기록을 AI 학습을 위한 데이터로 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 모델 학습 및 개선에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용을 AI 모델 학습에 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "We use your conversations to train our models.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "We may use the content you provide to improve and train our machine learning models.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "In the event of a merger or acquisition, we may sell or transfer your personal information to the buyer.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We keep a one-way hash of your email permanently to prevent duplicate sign-ups.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "Where we process your personal data for direct marketing purposes, you have the right to object at any time, including to profiling to the extent it is related to direct marketing.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "You may object to the use of your data for marketing and profiling at any time.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We do not share information collected from you with third parties.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 서비스 개발 및 학습에 활용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자의 대화 기록을 인공지능 학습용 데이터로 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 수집한 정보를 AI 모델의 학습 및 고도화에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 이용자가 입력한 프롬프트를 AI 모델 학습 목적으로 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-2"
+  },
+  {
+   "text": "Creating a profile lets us send you marketing updates you asked for.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We may use information from your account to send you marketing communications.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We share your information with service providers who help us with marketing, and they may not use it for their own purposes.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We receive information about you from advertising partners.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "Advertisers may share information with us about your purchases.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We obtain data from data brokers to verify your identity.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 광고주로부터 이용자의 정보를 제공받습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "회사는 제휴사로부터 이용자의 정보를 제공받습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "Information shared by advertising partners with us is used to measure campaigns.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-2"
+  },
+  {
+   "text": "We share data with advertisers who received it from you directly.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-2"
+  },
+  {
+   "text": "We sell information collected from you to data brokers.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We may sell your data in connection with a merger or to data brokers.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 수집한 정보를 AI 학습에 이용하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Your face data is processed on our servers to verify you.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "We share information we receive from you with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We may share the information we obtain from you with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We may share information about products you purchase from us with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We may share information about products you buy from us with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We may share information we receive from third parties with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not share information we receive from you with third parties.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We may disclose information we obtain from your use of our services to advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We may share information collected from you and from third parties with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We share the data you provide with advertising networks.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We use data transferred from advertising networks to measure ads.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We use information shared from our advertising partners to improve ads.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We receive information from advertising partners and combine it with information you provide.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We obtain information about you from data brokers and advertising networks.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Advertising partners share data with us, and we use it to measure campaigns.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Information we receive from advertisers is shared with our affiliates for marketing purposes.",
+   "level": "medium",
+   "risk": "affiliate_marketing_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We share information with advertisers who received it from you directly.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "Your facial recognition data is processed on our servers to verify you.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your biometric data is processed on our servers to verify you.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Fingerprint data collected on your phone is sent to our servers and is never shared with third parties.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your biometric data is captured on your device and uploaded to our servers, where it is never deleted.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Biometric data captured on your device is uploaded to our servers and cannot be deleted.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your voiceprint is created on your device and transmitted to our servers without being encrypted.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your voiceprint is created on your device, transmitted to our servers, and never shared with third parties.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your biometric data stays on your device and is not uploaded to our servers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Face ID data never leaves your device and we do not upload it.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Your biometric data stays on your device; we do not transmit it to our servers, but we share a template with our partners.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "지문 정보는 휴대폰에서 암호화되어 회사 서버로 전송되며 제3자에게 제공되지 않습니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "지문 정보는 휴대폰에 저장되고 회사 서버로 전송되지만 제3자에게 제공되지 않습니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "얼굴 인식 정보는 기기에 저장되며 서버로 전송되지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "생체 인증 시 지문 정보는 휴대폰에만 저장되고 회사는 이를 서버에 저장하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "지문 정보는 단말기 내에서 처리되며 회사 서버에 전송되어 보관됩니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 구매 이력에 대한 성향 분석을 통해 광고를 발송하며, 이용자는 언제든지 수신을 거부할 수 있습니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 성향 분석을 통해 맞춤 광고를 제공하며, 이용자는 이를 거부할 수 있습니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 성향을 분석하여 광고에 활용합니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 프로파일링을 통해 광고를 제공합니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We use interest profiles to show you ads, and you can opt out at any time.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We build profiles of your interests to show you ads; you can opt out in settings.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We create profiles about you based on your browsing for advertising purposes, which you can opt out of in settings.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We use your data for profiling for marketing purposes.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We may process your personal data for profiling and direct marketing.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We use profiling to tailor our marketing to you.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We and our partners build a profile of your interests to show you ads.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "Our advertising partners may create a profile of you to serve you ads.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We allow advertising partners to create profiles of you for advertising.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We build advertising profiles from your activity.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "We combine data to create audience profiles for ad targeting.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "review-3"
+  },
+  {
+   "text": "You can create a profile to receive marketing offers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Your profile helps us show you marketing you asked for.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not use profiling for advertising.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "You have the right not to be subject to profiling for marketing.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "If you object to profiling for direct marketing, we will stop.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Our marketing team may create a profile page for featured customers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We use your profile information to personalize marketing emails.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Advertising profiles are not created.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 학습에 활용하지 않으며, 제3자에게 제공하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용을 AI 모델 학습에 사용하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 AI 학습 진단을 위해 회원의 문제 풀이 정보를 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 AI 학습 분석 및 맞춤형 학습 추천을 위해 회원의 학습 이력 정보를 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "AI 학습 코칭 서비스 제공을 위해 자녀의 학습 정보를 처리합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 AI 학습 도우미 기능을 제공하기 위해 이용자의 질문 내용을 처리합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회원의 AI 학습 리포트 제공을 위하여 학습 결과 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 AI 학습 관리 서비스를 위해 이용자 정보를 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "인공지능 학습 진도 관리를 위해 회원 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 AI 학습용 교재를 제공하기 위해 회원 정보를 이용합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 AI 학습 서비스를 제공하기 위해 이용자 정보를 수집합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 음성 데이터를 AI 학습에 활용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 데이터를 인공지능 학습 데이터로 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "이용자가 입력한 정보는 AI 모델 고도화 및 학습에 활용됩니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자 콘텐츠를 생성형 AI 학습에 이용할 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 대화를 언어 모델 훈련에 활용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 개발 및 학습에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI의 학습에 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 머신러닝 모델을 학습시키기 위해 이용자 데이터를 사용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "review-3"
+  },
+  {
+   "text": "We may sell personal information that we have acquired about you to data brokers.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell the personal information we have acquired from third parties.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell your contact information to marketing companies to support customer acquisition.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell personal information to third parties, and in the event of a merger your information may be transferred.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "In the event of a merger, acquisition, or sale of assets, your information may be transferred.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "If we sell our business, your personal information may be transferred to the buyer.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We may sell or transfer your information as part of a bankruptcy proceeding.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 합병 시 개인정보를 인수자에게 이전할 수 있으며, 개인정보를 판매하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보를 데이터 브로커에게 판매하며, 영업 양도 시 이전할 수 있습니다.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We may sell your contact and location data to partners.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We may sell your personal and sensitive information.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell your name, email address and other information to partners.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell your data.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell, rent, or lease your personal information.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell or otherwise share your personal information with third parties.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We may sell some of your information.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We sell information about you to advertisers.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not sell your personal information, except as part of a merger or acquisition.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not sell, rent, or trade your personal information.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "Sellers can sell, and buyers can purchase, items; information about the sale is shared with both.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "When you sell items, information about your listings is public.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "You may sell, and we may collect, information about your listing.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 이용자가 불편하지 않도록 개인정보를 광고주에게 제공합니다.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보가 분실되지 않게 관리하며 탈퇴 후에도 영구 보관합니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보를 제3자에게 제공하지 않도록 하고 있습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보를 제3자에게 제공되지 않게 관리합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보를 판매하지 않도록, 그리고 광고주에게 제공하지 않도록 노력합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "개인정보는 영구 보관되지 않도록 파기합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보를 영구 보관하지 않도록 정기적으로 파기합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "회사는 개인정보가 유출되지 않도록 노력하며, 개인정보를 데이터 브로커에게 판매하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We never collect your data and sell it to advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not sell personal information that you provide when using our services and share it with advertisers.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not rent your information to marketers and do not share it with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not sell your personal information to anyone but share it with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not sell your email address and will not share it with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "We do not disclose your data and use it only internally.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "지문 정보는 기기에 저장되며, 회사는 이를 서버로 전송하여 본인 확인에 이용하고 제3자에게는 제공하지 않습니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "안면 인식 정보는 휴대폰에서 생성되며 회사 서버로 전송되어 보관되고 외부에 공개되지 않습니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your fingerprint template is created on your device, and we upload it to our servers and never share it.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your facial recognition data is captured on your device, and we transmit it to our servers and do not delete it.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Biometric data is collected on your device. We upload it to our servers and never share it.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your biometric data is captured on your device, and we store a copy on our servers without sharing it with anyone.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-3"
+  },
+  {
+   "text": "Your biometric data never leaves your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  },
+  {
+   "text": "지문 정보는 단말기에만 저장되며 서버로 전송되지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "review-3"
+  }
+ ]
+}

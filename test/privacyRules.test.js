@@ -463,3 +463,19 @@ test("round 2 regressions: positives follow the clause, not the sentence", () =>
   const provides = analyzePolicy(ko("회사는 이용자의 개인정보가 유출되지 않도록 안전하게 관리하여 제휴사 및 제3자에게 제공합니다."));
   assert.equal(ids(provides.positives).includes("no_third_party_provision"), false);
 });
+
+// Cumulative review corpus: every sentence the Task 3 reviews used, with the
+// expected level and the risk that must fire ("none": no risk may fire).
+test("review corpus: every reviewed sentence gets its expected level and risk", () => {
+  const corpus = JSON.parse(readFileSync(new URL("./fixtures/privacy-sentences.json", import.meta.url), "utf8"));
+  const mismatches = corpus.sentences.flatMap(({ text, level, risk }) => {
+    const result = analyzePolicy(/[가-힣]/u.test(text) ? ko(text) : en(text));
+    const got = ids(result.risks);
+    const riskOk = risk === "none" ? got.length === 0 : got.includes(risk);
+    return result.ok && result.level === level && riskOk
+      ? []
+      : [`want ${level}/${risk} got ${result.level}/${JSON.stringify(got)}: ${text}`];
+  });
+  assert.ok(corpus.sentences.length >= 200, String(corpus.sentences.length));
+  assert.deepEqual(mismatches, []);
+});
