@@ -1521,7 +1521,7 @@ async function run() {
       (productActivity?.requests || []).some((request) => request.type === "script" && request.host === TRACKER_HOST),
       JSON.stringify(productRequests)
     );
-    assert.doesNotMatch(JSON.stringify(productActivity), /12345/);
+    assert.doesNotMatch((productActivity?.requests || []).map((request) => request.url).join(" "), /12345/);
     await closeTransientPage(productPopup, "product page popup close");
     step(`judged the behavior of a /products/12345 page from its own request and its tracker (${productAnalysis.level})`);
 

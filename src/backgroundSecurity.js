@@ -437,7 +437,10 @@ function sanitizePathSegment(segment) {
     return normalized;
   }
 
-  const extensionMatch = /\.([a-z0-9]{1,8})$/.exec(normalized);
+  // Only a real file extension is set aside; any other ".suffix" (an id, a user
+  // name) stays part of the segment, so the route is not all route words.
+  const suffixMatch = /\.([a-z0-9]{1,8})$/.exec(normalized);
+  const extensionMatch = suffixMatch && KEPT_FILE_EXTENSION.test(suffixMatch[1]) ? suffixMatch : null;
   const withoutExtension = extensionMatch ? normalized.slice(0, -extensionMatch[0].length) : normalized;
   const words = withoutExtension.split(/[-_.]+/).filter(Boolean);
   if (words.length > 0 && words.every((word) => STATIC_ROUTE_WORDS.has(word))) {
@@ -445,7 +448,7 @@ function sanitizePathSegment(segment) {
     // token; it is redacted now, as reducing it again would redact it.
     return TOKEN_LIKE_PATH.test(normalized) ? ":redacted" : encodeURIComponent(normalized);
   }
-  if (extensionMatch && KEPT_FILE_EXTENSION.test(extensionMatch[1])) {
+  if (extensionMatch) {
     return `:file.${extensionMatch[1]}`;
   }
   return ":segment";

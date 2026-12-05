@@ -123,7 +123,7 @@ test("path reduction is idempotent for every segment shape and every caller's li
     () => encodeURIComponent(`${pick(words)} ${pick(words)}`),
     () => `caf\u00e9-${random(99)}`,
     () => pick([":id", ":redacted", ":segment", ":file.js", ":file.png", "%3Aid"]),
-    () => `${pick(words)}.${pick(["js", "png", "html", "map", "JSON"])}`,
+    () => `${pick(words)}.${pick(["js", "png", "html", "map", "JSON", "pdf", "12345678", "jsmith", "a1b2c3d4"])}`,
     () => Array.from({ length: 2 + random(8) }, () => pick(words)).join(pick(["-", "_", ".", "%20", " "])),
     () => "x".repeat(40 + random(20)),
     () => pick(["%E0%A4%A", "%20", "~", "-", "..", "%2e"])
@@ -139,6 +139,30 @@ test("path reduction is idempotent for every segment shape and every caller's li
     }
     const url = sanitizeNetworkUrl(`https://example.com${path}?q=${sample}`);
     if (url) assert.equal(sanitizeNetworkUrl(url.url).url, url.url, path);
+  }
+});
+
+test("a route word with a suffix keeps the suffix only when it is a real file extension", () => {
+  const reducedOnly = [
+    ["/user.12345678", /12345678/],
+    ["/profile.jsmith", /jsmith/],
+    ["/privacy.jane", /jane/],
+    ["/user.a1b2c3d4", /a1b2c3d4/],
+    ["/policy.pdf", /pdf/]
+  ];
+  for (const [path, secret] of reducedOnly) {
+    const once = minimizePathname(path);
+    assert.doesNotMatch(once, secret, path);
+    assert.match(once, /^\/:(?:segment|id|redacted)$/, path);
+    assert.equal(minimizePathname(once), once, `reduce(reduce(${path}))`);
+  }
+  for (const path of ["/privacy.html", "/privacy.htm", "/terms.txt", "/user.json"]) {
+    assert.equal(minimizePathname(path), path);
+    assert.equal(minimizePathname(minimizePathname(path)), path);
+  }
+  for (const [path, kept] of [["/app.js", "/:file.js"], ["/logo.png", "/:file.png"], ["/static/app.min.js", "/static/:file.js"]]) {
+    assert.equal(minimizePathname(path), kept, path);
+    assert.equal(minimizePathname(kept), kept, kept);
   }
 });
 

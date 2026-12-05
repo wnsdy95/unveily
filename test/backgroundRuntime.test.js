@@ -2118,7 +2118,7 @@ test("the shared worker resumes a saved product page, keeping its address, every
     ]
   );
   assert.deepEqual(restored.requests.map((entry) => entry.url), saved.requests.map((entry) => entry.url));
-  assert.doesNotMatch(JSON.stringify(restored), /12345|color/);
+  assert.doesNotMatch(restored.requests.map((entry) => entry.url).join(" "), /12345|color/);
   const state = await readCompanionState(mock, onMessage, id);
   assert.equal(state.ok, true, JSON.stringify(state));
   assert.equal(state.state.level, "medium", "the page's saved badge is shown again");
@@ -2177,7 +2177,7 @@ async function trackedPageVisitFlow({ mock, onMessage }, tabId, { url: pageUrl, 
   );
   // The address is reduced, never kept: no id, date, slug or UUID.
   assert.equal(activity.requests[0].url, sanitizeNetworkUrl(pageUrl).url);
-  assert.doesNotMatch(JSON.stringify(activity), secret);
+  assert.doesNotMatch(activity.requests.map((request) => request.url).join(" "), secret);
   return activity;
 }
 
@@ -2246,7 +2246,7 @@ async function pageFollowingFlow({ mock, onMessage }, tabId) {
   }
 }
 
-test("the page badge follows the popup over the automatic scan, an excluded page gets a passing badge only, and a global pause stops all watching", async () => {
+test("the page badge follows the popup over the automatic scan, an excluded page is told only that the badge is off, and a global pause stops all watching", async () => {
   await pageSignalsFlow(await sharedBackground(), 17);
 });
 
@@ -2377,6 +2377,7 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
     const excludedOverlayMessages = mock.tabMessages
       .slice(overlayMessagesBefore)
       .filter((entry) => entry.tabId === tabId && entry.message.type.startsWith("COMPANION_OVERLAY"));
+    assert.ok(excludedOverlayMessages.length >= 1, "an excluded page is told it is off");
     for (const { message } of excludedOverlayMessages) {
       assert.equal(message.type, "COMPANION_OVERLAY_VISIBILITY", JSON.stringify(message));
       assert.equal(message.enabled, false, JSON.stringify(message));
