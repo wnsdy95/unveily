@@ -328,3 +328,34 @@ test("terms corpus: every sentence gets its expected level, risk and positive", 
     await setLocalePreference("auto");
   }
 });
+
+// Ruling R17: page text is untrusted, so rule regexes must stay linear on
+// long runs of their own trigger words.
+test("terms rules finish quickly on adversarial runs of trigger words", () => {
+  const fill = (unit, length = 120_000) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+  const runs = [
+    "binding ",
+    "binding, final and ",
+    "final and binding individual confidential mandatory ",
+    "resolved by binding, final and ",
+    "submit claims to binding final ",
+    "we are not liable for any damages, but we are ",
+    "we are not liable to you or any third party or ",
+    "liability exceed liability limited to ",
+    "change , , modify these ",
+    "회사는 언제든지 계정을 해지 포인트는 소멸되지 않고 ",
+    "고의 또는 중대한 과실로 인한 경우를 제외하고 어떠한 손해에 대해서도 ",
+    "서울중앙지방법원을 관할법원으로 "
+  ];
+  // A class waiver makes the arbitration matcher run on every sentence.
+  const waiver = "You waive any right to participate in a class action against us.";
+  const koWaiver = "이용자는 회사를 상대로 집단소송을 제기하지 않기로 합니다.";
+  for (const unit of runs) {
+    const started = performance.now();
+    const result = /[가-힣]/u.test(unit) ? ko(koWaiver, fill(unit)) : en(waiver, fill(unit));
+    const elapsed = performance.now() - started;
+    assert.equal(result.ok, true, unit);
+    assert.equal(result.kind, "terms", unit);
+    assert.ok(elapsed < 1_000, `${unit.trim()}: ${elapsed.toFixed(0)} ms`);
+  }
+});

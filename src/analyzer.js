@@ -1255,25 +1255,42 @@ function matchClause(sentence, match) {
 // then explains the window. Arbitration alone is no risk. The two may sit in
 // different sentences of the document. Arbitration the user merely may choose
 // ("you may choose to …", "if both parties agree") is not mandatory.
-const ARBITRATION_ADJECTIVES = String.raw`(?:(?:final|binding|individual|confidential)(?:\s*,\s*|\s+and\s+|\s+))*`;
+// One bounded run of adjectives before "arbitration" ("binding, individual",
+// "final and binding", "binding and final"). Ruling R17: a single run with no
+// second repetition after it, so untrusted text cannot cause polynomial
+// backtracking; whether the run says binding/mandatory is checked in code.
+const ARBITRATION_ADJECTIVE = String.raw`(?:final|binding|individual|confidential|mandatory|compulsory)`;
+const ARBITRATION_ADJECTIVES = String.raw`(?:${ARBITRATION_ADJECTIVE}(?:\s*,\s*|\s+and\s+|\s+)){0,6}`;
+const MANDATORY_ADJECTIVE_RUN = new RegExp(String.raw`\b(?:${ARBITRATION_ADJECTIVE}(?:\s*,\s*|\s+and\s+|\s+)){1,6}arbitration\b`, "giu");
 const OPTIONAL_ARBITRATION = /\b(?:may|can)\s+(?:choose|elect|opt|decide)\s+to\b|\bif\s+(?:you|both\s+(?:of\s+us|parties)|the\s+parties)\s+(?:choose|elect|agree|consent)\b|\boptional\b|\bvoluntar\w*|할\s*수\s*있/iu;
 const NOTHING_IN_TERMS = /^\s*nothing\s+in\b/iu;
 const notNothingClause = (sentence, match) => !NOTHING_IN_TERMS.test(clauseAt(sentence, match.index));
+// Judged on the clause of the match: "If both parties agree, a dispute may be
+// submitted to binding arbitration", "…중재로 해결할 수 있습니다".
+const notOptionalArbitration = (sentence, match) =>
+  notNothingClause(sentence, match) && !OPTIONAL_ARBITRATION.test(matchClause(sentence, match));
 const MANDATORY_ARBITRATION = {
-  patterns: [
-    // "binding arbitration", "binding, individual arbitration", "final and
-    // binding arbitration", "binding and final arbitration".
-    new RegExp(String.raw`\b${ARBITRATION_ADJECTIVES}(?:binding|mandatory|compulsory)(?:(?:\s*,\s*|\s+and\s+|\s+)(?:final|individual|confidential|binding))*\s+arbitration\b`, "giu"),
-    new RegExp(String.raw`\b(?:resolved|settled|decided|determined|heard)\s+(?:exclusively\s+|solely\s+|only\s+)?(?:by|through|in|via)\s+${ARBITRATION_ADJECTIVES}arbitration\b`, "giu"),
-    /\b(?:must|shall|will)\s+be\s+arbitrated\b|\bagree(?:s|d)?\s+to\s+arbitrate\b/giu,
-    /\brequires?\s+(?:the\s+use\s+of\s+)?arbitration\b/giu,
-    // "submit claims you have against us to binding and final arbitration".
-    new RegExp(String.raw`\bsubmit\w*\b[^.;]{0,60}?\bto\s+${ARBITRATION_ADJECTIVES}arbitration\b`, "giu"),
-    /(?:구속력\s*(?:있는|이\s*있는)\s*)?중재(?:에\s*의하여|에\s*의해|로|를\s*통(?:해|하여))\s*(?:만\s*)?(?:최종\s*(?:적으로\s*)?)?(?:해결|처리|종결)/gu
-  ],
-  // Judged on the clause of the match: "If both parties agree, a dispute may
-  // be submitted to binding arbitration", "…중재로 해결할 수 있습니다".
-  accept: (sentence, match) => notNothingClause(sentence, match) && !OPTIONAL_ARBITRATION.test(matchClause(sentence, match))
+  variants: [
+    {
+      // "binding arbitration", "binding, individual arbitration", "final and
+      // binding arbitration", "binding and final arbitration" — the run must
+      // say binding, mandatory or compulsory ("individual arbitration" alone
+      // is the class waiver's business).
+      patterns: [MANDATORY_ADJECTIVE_RUN],
+      accept: (sentence, match) => /\b(?:binding|mandatory|compulsory)\b/iu.test(match[0]) && notOptionalArbitration(sentence, match)
+    },
+    {
+      patterns: [
+        new RegExp(String.raw`\b(?:resolved|settled|decided|determined|heard)\s+(?:exclusively\s+|solely\s+|only\s+)?(?:by|through|in|via)\s+${ARBITRATION_ADJECTIVES}arbitration\b`, "giu"),
+        /\b(?:must|shall|will)\s+be\s+arbitrated\b|\bagree(?:s|d)?\s+to\s+arbitrate\b/giu,
+        /\brequires?\s+(?:the\s+use\s+of\s+)?arbitration\b/giu,
+        // "submit claims you have against us to binding and final arbitration".
+        new RegExp(String.raw`\bsubmit\w*\b[^.;]{0,60}?\bto\s+${ARBITRATION_ADJECTIVES}arbitration\b`, "giu"),
+        /(?:구속력\s*(?:있는|이\s*있는)\s*)?중재(?:에\s*의하여|에\s*의해|로|를\s*통(?:해|하여))\s*(?:만\s*)?(?:최종\s*(?:적으로\s*)?)?(?:해결|처리|종결)/gu
+      ],
+      accept: notOptionalArbitration
+    }
+  ]
 };
 const CLASS_WAIVER = {
   variants: [
@@ -1347,16 +1364,28 @@ const STRONG_AT_WILL = /\bfor\s+any\s+(?:or\s+no\s+)?reason\b|\bfor\s+no\s+reaso
 const FOR_CAUSE = /\bif\s+(?:(?:we|the\s+company)\s+(?:reasonably\s+)?(?:believe|suspect|determine|find|conclude)s?\s+(?:that\s+)?)?(?:you|your\s+account)\b|\bwho\s+(?:have|has|are|were)\b|(?:위반|부정\s*이용|도용)[^.]{0,20}(?:경우|시)/iu;
 const USER_ACTS = /\byou\s+(?:may|can|are\s+able\s+to|have\s+the\s+right\s+to)\b[^.;]{0,40}$|(?:회원|이용자)(?:은|는|이|가)\s*(?:[^\s.]{1,20}\s+){0,3}$/iu;
 // Forfeiture, judged per match. Affirmative forms (forfeit, lose unused
-// credits, non-refundable, 소멸, 몰수) count only when their own clause is not
-// negated ("you will not forfeit …", "소멸되지 않고 환불됩니다"); forms that are
-// negative by nature ("no refunds", "will not refund", "환불하지 않습니다")
-// count as they stand.
+// credits, non-refundable, 소멸, 몰수) count unless the forfeiture predicate
+// itself is negated ("you will not forfeit …", "will not be forfeited",
+// "소멸되지 않고 환불됩니다"). A negated modifier does not count: "credits you
+// have not used will be forfeited", "사용하지 않은 포인트는 소멸됩니다". Forms
+// that are negative by nature ("no refunds", "will not refund", "환불하지
+// 않습니다") count as they stand.
 const FORFEIT_AFFIRMATIVE = /\bforfeit\w*|\b(?:lose|lost|loses)\s+(?:access\s+to\s+)?(?:any\s+|all\s+|your\s+)?(?:unused|remaining|purchased|paid|prepaid|outstanding|accrued)\b|\bnon-?refundable\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:소멸|몰수)/giu;
 const FORFEIT_NEGATIVE = /\bno\s+refunds?\b|\bnot\s+(?:be\s+)?(?:entitled\s+to|eligible\s+for|receive|get)\s+(?:a\s+|any\s+)?refunds?\b|\bwithout\s+(?:a\s+|any\s+)?refunds?\b|\b(?:will|do|does|shall)\s+not\s+(?:refund|issue\s+(?:a\s+|any\s+)?refunds?|provide\s+(?:a\s+|any\s+)?refunds?)\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:환불(?:하지|되지|받을\s*수\s*없|이\s*불가|\s*불가)|반환(?:하지|되지))/iu;
+const EN_PREDICATE_NEGATED = /(?:\b(?:not|never)|n['’]t|\bno\s+longer)\s+(?:(?:be|been|being|have|has)\s+)*$/iu;
+const KO_PREDICATE_NEGATED = /^\s*(?:되|돼|하|시키)?\s*지\s*(?:않|아니|못)/u;
+function forfeiturePredicateNegated(sentence, match) {
+  if (/[가-힣]/u.test(match[0])) {
+    // Korean puts the negation right after the predicate the match ends on.
+    const end = match.index + match[0].length;
+    return KO_PREDICATE_NEGATED.test(sentence.slice(end, end + 12));
+  }
+  return EN_PREDICATE_NEGATED.test(sentence.slice(Math.max(0, match.index - 30), match.index));
+}
 function forfeits(sentence) {
   return FORFEIT_NEGATIVE.test(sentence) ||
     Array.from(sentence.matchAll(FORFEIT_AFFIRMATIVE)).slice(0, MAX_RULE_MATCHES_PER_PATTERN)
-      .some((match) => !isNegatedMatch(sentence, negationIndex(match)));
+      .some((match) => !forfeiturePredicateNegated(sentence, match));
 }
 const PAID_VALUE = /\b(?:already\s+paid|prepaid|paid\s+(?:fees|amounts?|content|subscriptions?)|fees|unused|remaining|balances?|credits?)\b|잔액|충전금|포인트|캐시|이용권|유료/iu;
 // Forfeiture in the termination sentence, or in the next sentence when that
@@ -1377,18 +1406,47 @@ const ABOUT_TERMINATION = /\b(?:upon|on|after|following|in\s+the\s+event\s+of)\s
 // unauthorized use of your account"; any direct damages with no liability cap
 // anywhere; 어떠한·일체의 책임 for using the service.
 const BROAD_SCOPE_AFTER = /^\s*(?:(?:or|and)\s+\w+\s+)?(?:of\s+any\s+(?:kind|nature)|whatsoever|howsoever)|^[^.;]{0,100}?\b(?:arising|resulting|caused|related|relating|in\s+connection|that\s+may\s+arise|incurred)\b[^.;]{0,30}?\b(?:your|the|any)\s+(?:use\s+(?:of|or\s+inability\s+to\s+use)|access\s+to|inability\s+to\s+use|reliance\s+on)\s+(?:(?:the|our|this|any)\s+)?(?:(?:of\s+)?(?:the|our)\s+)?(?:[\w-]+\s+)?(?:services?|site|website|platform|apps?|applications?|materials|content|software)\b/iu;
-// Narrowed to one cause: third-party or other users' conduct or content as
-// the source of the harm, or events beyond the company's control. "liable to
-// you or any third party" names who is owed, so it does not narrow.
-const LIABILITY_SCOPED = /\bthird[- ]part(?:y|ies)['’]?\s*(?:content|conduct|websites?|sites?|services?|products?|goods|actions?|acts?|omissions?|links?|materials?|applications?|apps?|offerings?|platforms?|advertis\w*)\b|\b(?:caused|posted|provided|created|made|uploaded|offered|sold|supplied)\s+by\s+(?:any\s+|a\s+)?(?:other\s+)?(?:users?|members?|third[- ]part(?:y|ies))\b|\b(?:content|conduct|actions?|acts?|omissions?|information|materials?)\s+of\s+(?:any\s+)?(?:other\s+users?|another\s+user|third[- ]part(?:y|ies))\b|\b(?:events?|circumstances?|causes?)\s+(?:beyond|outside)\b|\bforce\s+majeure\b/iu;
+// Narrowed to one cause: harm from third parties or other users (dealings,
+// disputes, content, claims, their use of the account) or from events beyond
+// the company's control. Third parties named as the addressee ("liable to
+// you or any third party", "to you, other users or third parties") are who is
+// owed, not the cause, so that phrase is removed before the test.
+const LIABILITY_SCOPED = /\bthird[- ]part(?:y|ies)\b|\bother\s+users?\b|\banother\s+user\b|\b(?:events?|circumstances?|causes?)\s+(?:beyond|outside)\b|\bforce\s+majeure\b/iu;
+const LIABILITY_ADDRESSEE = /\bto\s+you\b(?:(?:\s*,\s*|\s+)(?:(?:or|and)\s+)?(?:to\s+)?(?:any\s+|other\s+|all\s+)?(?:third[- ]part(?:y|ies)|users?|other\s+(?:persons?|part(?:y|ies))|persons?|part(?:y|ies))\b){0,4}/giu;
+const narrowedLiability = (text) => LIABILITY_SCOPED.test(text.replace(LIABILITY_ADDRESSEE, " "));
 // An English exclusion is negative by nature ("not liable", "in no event",
-// "no liability"), so instead of clause negation the negator must sit in the
-// clause that holds the excluded object: "we are not liable for indirect
-// losses, but we are liable for any direct loss" excludes nothing direct.
-const LIABILITY_NEGATOR = /\b(?:not|never|no|cannot|neither|nor)\b|n['’]t\b/iu;
-const negatorInClause = (sentence, index) => LIABILITY_NEGATOR.test(clauseAt(sentence, index));
+// "under no circumstances"), so instead of clause negation the last negator
+// before the liability word must govern it: no affirmative turn ("…, but we
+// are liable", "…, and we are liable") may lie between them. A list of
+// parties or a "however" aside ("IN NO EVENT, HOWEVER, SHALL WE, OUR
+// AFFILIATES, … BE LIABLE") does not interrupt it.
+const LIABILITY_NEGATOR = /\b(?:not|never|no|cannot|neither|nor)\b|n['’]t\b/giu;
+const AFFIRMATIVE_TURN = /\b(?:but|however|although|though|whereas|yet|and|except\s+that)\b\s*,?\s*(?:we|it|they|the\s+company|our\s+company|the\s+[\w-]+)\s+(?:are|is|will|shall|may|would|can|remains?|accepts?|assumes?)\b/iu;
+const LIABILITY_WORD_IN_MATCH = /\b(?:liable|responsible|liability)\b/giu;
+function negatedLiability(sentence, match) {
+  const words = Array.from(match[0].matchAll(LIABILITY_WORD_IN_MATCH));
+  if (!words.length) return false;
+  const liabilityIndex = match.index + words.at(-1).index;
+  const before = sentence.slice(Math.max(0, liabilityIndex - 200), liabilityIndex).split(/[.;]/u).pop();
+  const negators = Array.from(before.matchAll(LIABILITY_NEGATOR));
+  if (!negators.length) return false;
+  const last = negators.at(-1);
+  return !AFFIRMATIVE_TURN.test(before.slice(last.index + last[0].length));
+}
 const LIABILITY_CAP = /\bliability\b[^.;]{0,120}?\b(?:exceed|exceeds|be\s+limited\s+to|is\s+limited\s+to|shall\s+not\s+be\s+more\s+than)\b[^.;]{0,120}?(?:[$€£₩]\s?\d|\d+\s*(?:dollars|USD|EUR|euros?|원)|\bamounts?\s+(?:that\s+)?(?:you\s+)?(?:have\s+)?paid|\bfees?\s+(?:that\s+)?(?:you\s+)?(?:have\s+)?paid|\bgreater\s+of|\blesser\s+of|\b(?:one|two|five)\s+(?:hundred|thousand))|(?:손해\s*배상|배상\s*책임)[^.]{0,40}(?:한도|상한|초과하지)/iu;
 const KO_SERVICE_SCOPE = /서비스\s*(?:의\s*)?(?:이용|사용|제공)?\s*(?:과|와|에)?\s*(?:관련(?:하여|된|한)?|관하여|관한|따른|으로\s*(?:인하여|인한|인해서?|발생)|로\s*(?:인하여|인한|인해서?|발생))|서비스를\s*(?:이용|사용)(?:하여|하며|함으로써|하면서|하는\s*(?:과정|중))/u;
+// "…경우를 제외하고(,) 회사는 … 어떠한 손해에 대해서도 책임을 지지 않습니다": the
+// splitter ends a clause after …하고, but an exception clause that ends in
+// "를/을 제외하고" right before the exclusion belongs to it. Only that clause is
+// added; other earlier clauses ("무료 쿠폰을 제공하며, …") are not.
+const KO_EXCEPTION_BEFORE = /([^.;:,，]{0,120}(?:을|를)\s*제외하고(?:는)?)\s*[,，]?\s*$/u;
+function koExclusionClause(sentence, index) {
+  const clause = clauseAt(sentence, index);
+  const start = sentence.lastIndexOf(clause, index);
+  if (start <= 0) return clause;
+  const exception = KO_EXCEPTION_BEFORE.exec(sentence.slice(Math.max(0, start - 160), start));
+  return exception ? `${exception[1]} ${clause}` : clause;
+}
 // 고의·(중대한) 과실 carve-outs keep the statutory liability (약관규제법 §7).
 const KO_LIABILITY_SCOPED = /천재지변|불가항력|귀책\s*사유|고의|과실|무료|제\s*3\s*자|타인|다른\s*(?:이용자|회원)|이용자\s*(?:상호|간)|회원\s*(?:상호|간)|판매자|통신\s*판매\s*중개|게시물|링크|연결|피연결|법령에\s*(?:특별한\s*)?(?:규정|정함)|관련\s*법(?:령)?에\s*특별한/u;
 const DAMAGE_TYPE_EXCLUSION = /\b(?:indirect|consequential|incidental|special|punitive|exemplary)\b[^.;]{0,80}\bdamages\b|간접\s*손해|특별\s*손해|결과적\s*손해|징벌적\s*손해/iu;
@@ -1524,8 +1582,8 @@ const TERMS_RISK_RULES = [
         ignoreNegation: true,
         accept: (sentence, match) => {
           const end = match.index + match[0].length;
-          return negatorInClause(sentence, end - 1) &&
-            BROAD_SCOPE_AFTER.test(sentence.slice(end, end + 160)) && !LIABILITY_SCOPED.test(clauseAt(sentence, end - 1));
+          return negatedLiability(sentence, match) &&
+            BROAD_SCOPE_AFTER.test(sentence.slice(end, end + 160)) && !narrowedLiability(clauseAt(sentence, end - 1));
         }
       },
       {
@@ -1533,7 +1591,7 @@ const TERMS_RISK_RULES = [
         // INDIRECT …"), and no liability cap anywhere.
         patterns: [/\b(?:liable|responsible)\b[^.;]{0,60}?\bfor\s+any\s+(?:\(\w+\)\s*)?direct\s*(?:,|\s+or\b|\s+and\b)/giu],
         ignoreNegation: true,
-        accept: (sentence, match) => negatorInClause(sentence, match.index + match[0].length - 1),
+        accept: negatedLiability,
         documentGuard: (sentences) => !sentences.some((sentence) => LIABILITY_CAP.test(sentence))
       },
       {
@@ -1550,7 +1608,7 @@ const TERMS_RISK_RULES = [
         // carve-outs count only in the clause of the exclusion itself.
         accept: (sentence, match) => {
           const lead = sentence.slice(Math.max(0, match.index - 120), match.index + match[0].length);
-          return KO_SERVICE_SCOPE.test(lead) && !KO_LIABILITY_SCOPED.test(clauseAt(sentence, match.index));
+          return KO_SERVICE_SCOPE.test(lead) && !KO_LIABILITY_SCOPED.test(koExclusionClause(sentence, match.index));
         }
       }
     ]
