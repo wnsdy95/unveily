@@ -38,6 +38,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/options.html",
   "src/options.js",
   "src/policyMonitor.js",
+  "src/policyText.js",
   "src/policySnapshots.js",
   "src/popup.css",
   "src/popup.html",
