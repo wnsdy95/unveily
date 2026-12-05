@@ -314,7 +314,7 @@ test("shows the level as the toolbar's OK / ! / !! in the level colour, never a 
     harness.dispatch({
       type: "COMPANION_OVERLAY_STATE",
       revision,
-      state: readyState(score, score === 50 ? "cookie-analysis" : "page-analysis")
+      state: readyState(score, "page-analysis")
     });
     const snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
     assert.equal(snapshot.status, "ready");
@@ -322,7 +322,7 @@ test("shows the level as the toolbar's OK / ! / !! in the level colour, never a 
     assert.equal(snapshot.text, LEVEL_BADGES[level].text, `score ${score}`);
     assert.equal(snapshot.color, LEVEL_BADGES[level].color, `score ${score}`);
     assert.equal(snapshot.role, "status");
-    assert.equal(snapshot.source, score === 50 ? "cookie-analysis" : "page-analysis");
+    assert.equal(snapshot.source, "page-analysis");
     assert.equal(Object.hasOwn(snapshot, "ariaValueNow"), false);
     assert.doesNotMatch(snapshot.ariaLabel, /\d/, `no number is spoken: ${snapshot.ariaLabel}`);
     assert.match(snapshot.ariaLabel, { low: /Low/, medium: /Caution/, high: /High/ }[level]);

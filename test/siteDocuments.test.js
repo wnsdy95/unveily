@@ -235,3 +235,19 @@ test("a throw while reading the document or the tab still answers with a code", 
     code: "STALE_PAGE"
   });
 });
+
+test("only the page's own domain or a sister domain is fetched; any other host is OTHER_SITE without a request", async () => {
+  const { state, request } = harness();
+  state.respond = (url) => htmlDocument(url, PRIVACY_TEXT);
+  for (const url of ["https://other.example.net/privacy", "https://example.com.evil.org/privacy", "https://evil.org/www.example.com"]) {
+    assert.deepEqual(await request(url), { ok: false, code: "OTHER_SITE" }, url);
+  }
+  assert.deepEqual(state.fetches, []);
+
+  assert.equal((await request("https://policies.example.com/privacy")).ok, true);
+
+  state.tabUrl = "https://www.youtube.com/";
+  assert.equal((await request("https://policies.google.com/privacy")).ok, true, "a listed sister domain");
+  assert.deepEqual(await request("https://policies.example.com/terms"), { ok: false, code: "OTHER_SITE" });
+  assert.equal(state.fetches.length, 2);
+});

@@ -1,3 +1,5 @@
+import { registrableDomain } from "./publicSuffixRules.js";
+
 // Sister domains a site serves its own pages, images and logging from. A
 // request to a domain in the page's family is first party: naver.com loading
 // from pstatic.net is Naver talking to itself, not a third party.
@@ -36,4 +38,18 @@ function normalizedDomain(value) {
 export function siteFamilyOf(registrableDomain) {
   const domain = normalizedDomain(registrableDomain);
   return FAMILY_BY_DOMAIN.get(domain) || domain;
+}
+
+// Whether `targetUrl` is on the page's own registrable domain or on a sister
+// domain of its family. The service worker fetches a site's policy documents
+// only from such hosts: a link to any other host is opened by the user, never
+// requested automatically (ruling R37).
+export function isSameSiteFamily(pageUrl, targetUrl) {
+  try {
+    const page = registrableDomain(new URL(String(pageUrl)).hostname);
+    const target = registrableDomain(new URL(String(targetUrl)).hostname);
+    return Boolean(page) && Boolean(target) && siteFamilyOf(page) === siteFamilyOf(target);
+  } catch {
+    return false;
+  }
 }

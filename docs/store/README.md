@@ -27,7 +27,7 @@ unveily는 지금 보고 있는 웹사이트가 내 정보를 어떻게 다루�
 어떻게 쓰나요
 • 사이트에서 unveily 아이콘을 누르면 바로 답이 나와요. 낮음, 주의, 높음, 판단 보류 중 하나이고 숫자는 보여 주지 않아요.
 • 답은 세 가지를 살펴본 결과예요. 사이트가 실제로 하는 일(요청·쿠키·동의 선택), 개인정보처리방침, 이용약관. 항목을 열면 이유와 확인할 점이 나와요.
-• 팝업을 열면 그 사이트의 개인정보처리방침과 이용약관 링크를 찾아서 한 번씩만 읽어 와요. 쿠키 없이 https로만 읽고, 다른 곳으로 넘어가는 주소는 따라가지 않으며, 30분 동안 브라우저 메모리에만 두어요. 읽지 못한 문서는 읽지 못했다고 알려 주고 직접 열 수 있는 버튼을 보여 줘요.
+• 팝업을 열면 그 사이트의 개인정보처리방침과 이용약관 링크를 찾아서 한 번씩만 읽어 와요. 같은 사이트(또는 같은 회사의 알려진 자매 도메인)에 있는 문서만 읽고, 다른 사이트에 있는 문서는 직접 열 수 있게 안내만 해요. 쿠키 없이 https로만 읽고, 다른 곳으로 넘어가는 주소는 따라가지 않으며, 30분 동안 브라우저 메모리에만 두어요. 읽지 못한 문서는 읽지 못했다고 알려 주고 직접 열 수 있는 버튼을 보여 줘요.
 • 도구는 ⋯ 메뉴에 있어요. 글 붙여 넣어 분석, 결과 저장(Markdown·JSON), 문서가 바뀌면 알림 받기(저장한 문서는 주소마다 최대 6시간에 한 번 확인), 언어 바꾸기가 있어요.
 • 툴바 아이콘에는 OK, !, !!, ? 표시가 떠요. 설정에서 켜면 웹페이지 왼쪽 아래에도 같은 표시를 보여 줘요(기본은 꺼짐).
 • 처음 설치하면 사용법과 unveily가 보는 것을 알려 주는 안내 페이지가 열려요. 화면의 모든 글은 unveily에서 고른 언어를 따라요.
@@ -54,7 +54,7 @@ unveily gives you one clear answer about how the website you are on handles your
 How it works
 • Click the unveily icon on any site and the answer appears right away: Low, Caution, High or Not enough information. No numbers are shown.
 • The answer rests on three things: what the site does (requests, cookies and the consent choice), its privacy policy, and its terms. Open one to see why and what to check.
-• When you open the popup, unveily finds the site's own privacy policy and terms links and reads each page once. It uses https only and sends no cookies, it does not follow redirects, and it keeps the text in the browser's memory for 30 minutes. A page it cannot read is marked as unread, with a button to open it yourself.
+• When you open the popup, unveily finds the site's own privacy policy and terms links and reads each page once, but only from the site's own domain or a listed sister domain (a link to another site is not read; you can open it yourself). It uses https only and sends no cookies, it does not follow redirects, and it keeps the text in the browser's memory for 30 minutes. A page it cannot read is marked as unread, with a button to open it yourself.
 • Tools are in the ⋯ menu: analyze pasted text, save the result (Markdown or JSON), get told when a document changes (saved documents are checked at most once every 6 hours per URL), and change the language.
 • The toolbar icon shows OK, !, !! or ?. If you turn it on in settings, a small badge with the same mark also appears in the bottom-left corner of web pages (off by default).
 • A welcome page opens on first install and explains how to use unveily and what it looks at. Everything on screen follows the language you choose in unveily.
@@ -101,7 +101,7 @@ The last paragraph points site operators to the paid self-serve audit. It is the
 | `storage` | Stores settings, saved policy snapshots and short-lived observation state locally in the browser. |
 | `alarms` | Schedules the periodic check (at most every 6 hours per URL) of policies the user saved, and expires stale observation state. |
 | `notifications` | Tells the user when a saved policy has changed. |
-| Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits, and the site's own privacy policy and terms pages (found on the page the user is viewing, when the popup opens) and saved policies are fetched from their own hosts, over https and without cookies or credentials. No other host is contacted. |
+| Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits, and the site's own privacy policy and terms pages (found on the page the user is viewing, when the popup opens) and saved policies are fetched from their own hosts, over https and without cookies or credentials. No other host is contacted automatically: a policy link to another site is only opened by the user. |
 
 **Remote code:** No, I am not using remote code. All JavaScript ships in the package.
 

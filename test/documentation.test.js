@@ -83,6 +83,14 @@ test("documents the site-document fetch and its limits wherever fetching is disc
     assert.match(privacy, new RegExp(name));
   }
   assert.match(privacy, /names only|only by name|by name, and only by name/);
+  for (const document of [privacy, security, readme]) {
+    assert.match(document, /sister domain/);
+  }
+  assert.match(security, /OTHER_SITE/);
+  assert.match(privacy, /only when you open it yourself/);
+  assert.match(storeGuide, /only opened by the user/);
+  assert.match(storeGuide, /다른 사이트에 있는 문서는 직접 열 수 있게/);
+  assert.match(manualTesting, /another registrable domain/);
   assert.match(manualTesting, /The site's own privacy policy and terms \(popup fetch\)/);
   assert.match(manualTesting, /welcome page opens once/);
 });

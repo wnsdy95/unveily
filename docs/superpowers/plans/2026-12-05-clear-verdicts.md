@@ -27,7 +27,7 @@
 
 1. **Language switch while an analysis or document fetch is still running** → the result that lands must render in the newly chosen language. Test in Task 9.
 2. **A site whose footer links to several policies** (main privacy policy, 위치기반서비스 약관, youth policy, cookie policy) → the main privacy policy and the main terms are chosen. Test in Task 7.
-3. **Policy link on another registrable domain or behind a redirect** (http→https, trailing slash, `kakao.com/policy/privacy` style) → an http link is read over https; redirects are not followed, same-site or cross-site (ruling R24: following would request every hop, private addresses included, before the final URL could be checked); the fetch reports `REDIRECTED` and the area says "couldn't read" with an "open it" button. Tests in Task 7.
+3. **Policy link on another registrable domain or behind a redirect** (http→https, trailing slash, `kakao.com/policy/privacy` style) → an http link is read over https; redirects are not followed, same-site or cross-site (ruling R24: following would request every hop, private addresses included, before the final URL could be checked); the fetch reports `REDIRECTED` (and a link to a host outside the page's registrable domain and site family is never fetched: `OTHER_SITE`, ruling R37) and the area says "couldn't read" with an "open it" button. Tests in Task 7.
 4. **Policy text longer than `MAX_POLICY_ANALYSIS_CHARS` (120,000)** → analysed up to the limit and the policy area shows a "only the first part was analysed" fact. Test in Task 3.
 5. **Service worker restarted between popup open and document fetch** → the popup's fetch fails gracefully, the area shows "couldn't read" with retry, the rest of the verdict still renders. Test in Task 9.
 

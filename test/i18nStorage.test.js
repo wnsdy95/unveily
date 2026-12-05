@@ -1,7 +1,7 @@
 // Runs i18n.js and trustedLocalStorage.js as the extension pages use them:
 // through one plain import, against a fake local storage area and DOM root.
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import {
   applyI18n,
   applyI18nWithoutStorage,
@@ -12,6 +12,12 @@ import {
   t
 } from "../src/i18n.js";
 import { ensureTrustedLocalStorage, withTrustedLocalStorage } from "../src/trustedLocalStorage.js";
+
+const originalChrome = globalThis.chrome;
+afterEach(() => {
+  if (originalChrome === undefined) delete globalThis.chrome;
+  else globalThis.chrome = originalChrome;
+});
 
 function storageArea(initial = {}, { failAccess = false } = {}) {
   const data = { ...initial };

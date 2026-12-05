@@ -47,7 +47,6 @@
   const KNOWN_SOURCES = new Set([
     "automatic-policy",
     "page-analysis",
-    "cookie-analysis",
     "none"
   ]);
   const NEUTRAL_COLOR = "#667085";

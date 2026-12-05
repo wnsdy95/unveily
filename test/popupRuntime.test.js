@@ -647,3 +647,19 @@ test("a saved baseline is sent with a label key, not text in today's language", 
   assert.equal("label" in saved, false);
   await setLocalePreference("auto");
 });
+
+test("a document on another site is not requested: its area offers to open it", async () => {
+  const OTHER = "https://policy.other-site.org/privacy";
+  const popup = await startPopup({
+    locale: "en",
+    page: { documentLinkCandidates: [{ href: OTHER, text: "Privacy Policy", inFooter: true }, { href: TERMS_URL, text: "Terms of Service", inFooter: true }] },
+    fetchSiteDocument: async (message) => ({ ok: true, url: message.url, finalUrl: message.url, title: "Terms of Service", text: TERMS_TEXT, truncated: false, kind: "terms" })
+  });
+  await waitUntil(() => areaState(popup, "terms") === "ready", "the same-site terms to load");
+  assert.deepEqual(popup.state.fetches, [TERMS_URL]);
+  assert.equal(areaState(popup, "policy"), "unreadable");
+  const areas = popup.element("areas").innerHTML;
+  assert.match(areas, /This document is on another site/);
+  assert.match(areas, /data-action="open-document"/);
+  await setLocalePreference("auto");
+});

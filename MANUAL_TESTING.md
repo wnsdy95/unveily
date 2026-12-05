@@ -97,6 +97,7 @@ Use a controlled HTTPS fixture whose server log you can read.
 - [ ] Link the policy with an `http://` address and confirm it is requested over https. Confirm the server still sees the requested URL, IP address, user-agent and time.
 - [ ] Make the policy URL redirect (same site and to another site). Confirm only the first response is requested, the area says it couldn't read the page, and its “open it” button opens the page in a new tab.
 - [ ] Link to a login page, an oversized page, a non-HTML file, a slow page, and a private/local address. Confirm each area says it couldn't read the page, the rest of the verdict still renders, and no response body is stored.
+- [ ] Link the policy on another registrable domain that is not a listed sister domain. Confirm the server for that host receives no request, the area says the document is on another site, and its “open it” button is the only way a request reaches that host. A link on a listed sister domain (for example youtube.com from google.com) is read.
 - [ ] Browse without opening the popup and confirm no policy or terms request is made.
 - [ ] Switch the language while a document is loading and confirm the result lands in the new language.
 

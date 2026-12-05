@@ -970,7 +970,7 @@ async function waitForOverlayMatchingPopup(worker, tabId, popup) {
 }
 
 async function waitForFreshNavigationOverlay(worker, tabId) {
-  const explicitSources = new Set(["page-analysis", "cookie-analysis"]);
+  const explicitSources = new Set(["page-analysis"]);
   return waitFor(
     async () => {
       const state = await overlayState(worker, tabId);
@@ -1436,7 +1436,7 @@ async function run() {
             beforePopupSource: beforePopupOverlay?.snapshot?.source || "none",
             navigationFresh:
               !beforePopupOverlay ||
-              !["page-analysis", "cookie-analysis"].includes(beforePopupOverlay.snapshot?.source),
+              beforePopupOverlay.snapshot?.source !== "page-analysis",
             status: mounted.snapshot?.status || "unknown",
             score: mounted.snapshot?.score ?? null,
             source: mounted.snapshot?.source || "none",

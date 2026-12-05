@@ -418,7 +418,7 @@ function everyMainScreen() {
     { id: "policy", state: "loading" },
     { id: "policy", state: "not_found" },
     { id: "terms", state: "not_policy" },
-    ...["REDIRECTED", "TOO_LITTLE_TEXT", "NOT_POLICY", "FETCH_FAILED", "STALE_PAGE", "INVALID_URL"].map((code) => ({
+    ...["REDIRECTED", "OTHER_SITE", "TOO_LITTLE_TEXT", "NOT_POLICY", "FETCH_FAILED", "STALE_PAGE", "INVALID_URL"].map((code) => ({
       id: "policy",
       state: "unreadable",
       url: "https://example.com/doc",

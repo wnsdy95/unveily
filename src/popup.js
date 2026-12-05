@@ -30,6 +30,7 @@ import {
   setLocalePreference,
   t
 } from "./i18n.js";
+import { isSameSiteFamily } from "./siteFamilies.js";
 import { documentUrlFingerprint, sanitizeNetworkUrl } from "./backgroundSecurity.js";
 import { rankDocumentLinks } from "./documentLinks.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
@@ -1404,6 +1405,11 @@ async function analyzeCurrentPage() {
         continue;
       }
       const url = firstDocumentLink(links[kind]);
+      if (url && !isSameSiteFamily(documentUrl, url)) {
+        // Ruling R37: another site's document is never requested for the user.
+        documents[kind] = { state: "unreadable", url, code: "OTHER_SITE" };
+        continue;
+      }
       documents[kind] = url ? { state: "loading", url } : { state: "not_found" };
       if (url) pending.push(kind);
     }

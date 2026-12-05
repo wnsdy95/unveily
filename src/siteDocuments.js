@@ -12,6 +12,7 @@ import { fetchPolicyDocument, validatePolicyFetchUrl } from "./backgroundSecurit
 import { extractPolicyDocumentFromHtml } from "./policyMonitor.js";
 import { normalizePolicyText } from "./policySnapshots.js";
 import { detectDocumentKind } from "./policyText.js";
+import { isSameSiteFamily } from "./siteFamilies.js";
 
 export const SITE_DOCUMENT_CACHE_TTL_MS = 30 * 60 * 1000;
 export const MAX_SITE_DOCUMENT_CACHE_ENTRIES = 50;
@@ -116,17 +117,23 @@ export function createSiteDocumentFetcher({
     return started;
   }
 
-  async function contextMatches(tabId, documentId) {
+  // The tab's page address while its top document is still `documentId`.
+  async function currentPageUrl(tabId, documentId) {
     try {
       const context = await currentTopDocument(tabId);
-      return Boolean(context && context.documentId === documentId && isWebPageUrl(context.tab?.url || ""));
+      const pageUrl = context?.tab?.url || "";
+      return context && context.documentId === documentId && isWebPageUrl(pageUrl) ? pageUrl : "";
     } catch {
-      return false;
+      return "";
     }
   }
 
+  async function contextMatches(tabId, documentId) {
+    return Boolean(await currentPageUrl(tabId, documentId));
+  }
+
   // -> { ok: true, url, finalUrl, title, text, truncated, kind }
-  //  | { ok: false, code: INVALID_URL | STALE_PAGE | REDIRECTED | FETCH_FAILED | TOO_LITTLE_TEXT | NOT_POLICY }
+  //  | { ok: false, code: INVALID_URL | STALE_PAGE | OTHER_SITE | REDIRECTED | FETCH_FAILED | TOO_LITTLE_TEXT | NOT_POLICY }
   async function fetchForPage(tabId, documentId, rawUrl) {
     let url;
     try {
@@ -134,7 +141,10 @@ export function createSiteDocumentFetcher({
     } catch {
       return { ok: false, code: "INVALID_URL" };
     }
-    if (!(await contextMatches(tabId, documentId))) return { ok: false, code: "STALE_PAGE" };
+    const pageUrl = await currentPageUrl(tabId, documentId);
+    if (!pageUrl) return { ok: false, code: "STALE_PAGE" };
+    // Ruling R37: only the page's own domain or a sister domain is requested.
+    if (!isSameSiteFamily(pageUrl, url)) return { ok: false, code: "OTHER_SITE" };
     const loaded = await load(url);
     if (!loaded.ok) return { ok: false, code: loaded.code };
     if (!(await contextMatches(tabId, documentId))) return { ok: false, code: "STALE_PAGE" };

@@ -73,10 +73,11 @@ Only HTTPS policy URLs can be saved for automatic monitoring. Legacy HTTP snapsh
 
 ## Network behavior
 
-The extension does not send observed page data, analysis results or browsing activity to any server. It makes two kinds of requests of its own, both to the website that publishes the document, never to an unveily server.
+The extension does not send observed page data, analysis results or browsing activity to any server. It makes two kinds of requests of its own. They go to the site you are on (or a listed sister domain) and to the hosts of policy pages you chose to watch, never to an unveily server.
 
 **The site's own privacy policy and terms (when you open the popup).** When the popup opens on a web page, the extension looks for that site's own privacy policy and terms links on the page. The background worker then fetches each one once. These requests:
 
+- are made only to the page's own registrable domain or a listed sister domain of the same site (for example youtube.com and google.com); a link to any other host is not requested, and the area offers to open the page in a tab, so that host is contacted only when you open it yourself;
 - use https only; an http link is upgraded to https, and an address with credentials, a private or local host literal, or a non-web scheme is not fetched;
 - carry no cookies and no credentials (`credentials: "omit"`) and use `cache: "no-store"`;
 - do not follow redirects. A page that redirects is not read; the popup says it could not read it and offers a button to open the page in a tab yourself;

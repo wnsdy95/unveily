@@ -29,8 +29,8 @@ const ACTION_IDS = new Set([
   "nothing_needed"
 ]);
 const JURISDICTIONS = new Set(["optin", "kr", "other"]);
-const UNREADABLE_REASONS = new Set(["REDIRECTED", "TOO_LITTLE_TEXT", "NOT_POLICY"]);
-// Only a failed load is worth trying again; a redirect or a page that is not
+const UNREADABLE_REASONS = new Set(["REDIRECTED", "OTHER_SITE", "TOO_LITTLE_TEXT", "NOT_POLICY"]);
+// Only a failed load is worth trying again; a redirect, another site or a page that is not
 // a policy answers the same way every time.
 const RETRYABLE_CODES = new Set(["FETCH_FAILED"]);
 const SUMMARY_NAMES = 3;
