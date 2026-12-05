@@ -80,12 +80,12 @@ test("unsafe addresses and changed pages are refused before any fetch", async ()
 
 test("a fetched privacy policy comes back bounded, named and kinded", async () => {
   const { state, request } = harness();
-  state.respond = (url) => htmlDocument(url.replace("://example", "://www.example"), `<h1>Privacy Policy</h1>${PRIVACY_TEXT}`, "Privacy Policy &amp; Cookies | Example");
+  state.respond = (url) => htmlDocument(url, `<h1>Privacy Policy</h1>${PRIVACY_TEXT}`, "Privacy Policy &amp; Cookies | Example");
   const result = await request("https://example.com/privacy#rights");
   assert.deepEqual(result, {
     ok: true,
     url: "https://example.com/privacy",
-    finalUrl: "https://www.example.com/privacy",
+    finalUrl: "https://example.com/privacy",
     title: "Privacy Policy & Cookies | Example",
     text: `Privacy Policy ${PRIVACY_TEXT}`,
     truncated: false,
@@ -116,9 +116,15 @@ test("too little text, a non-policy page and a failed fetch each have their own 
   state.respond = (url) => htmlDocument(url, "Slice the onions thinly and fry them slowly until golden brown. ".repeat(12), "Recipes");
   assert.deepEqual(await request("https://www.example.com/b"), { ok: false, code: "NOT_POLICY" });
   state.respond = () => {
-    throw new Error("Unexpected policy redirect");
+    throw new TypeError("Failed to fetch");
   };
   assert.deepEqual(await request("https://www.example.com/c"), { ok: false, code: "FETCH_FAILED" });
+  // Ruling R24: a redirect is reported as such, so the popup can offer to
+  // open the document in a tab instead.
+  state.respond = () => {
+    throw Object.assign(new Error("Policy redirects are not allowed"), { code: "REDIRECTED" });
+  };
+  assert.deepEqual(await request("https://www.example.com/d"), { ok: false, code: "REDIRECTED" });
 
   // Failures are not cached: the same address is fetched again.
   state.respond = (url) => htmlDocument(url, PRIVACY_TEXT);
@@ -127,6 +133,7 @@ test("too little text, a non-policy page and a failed fetch each have their own 
     "https://www.example.com/a",
     "https://www.example.com/b",
     "https://www.example.com/c",
+    "https://www.example.com/d",
     "https://www.example.com/a"
   ]);
 });
@@ -140,17 +147,15 @@ test("text over the analysis limit is cut to it and marked truncated (ruling R9)
   assert.equal(result.text.length, 120_000);
 });
 
-test("successes are reused for 30 minutes by requested and final address, then fetched again", async () => {
+test("successes are reused for 30 minutes, then fetched again", async () => {
   const { state, request } = harness();
-  state.respond = () => htmlDocument("https://www.example.com/privacy", PRIVACY_TEXT);
+  state.respond = (url) => htmlDocument(url, PRIVACY_TEXT);
   const first = await request("https://example.com/privacy");
   assert.equal(state.fetches.length, 1);
 
   state.clock += SITE_DOCUMENT_CACHE_TTL_MS - 1;
   assert.deepEqual(await request("https://example.com/privacy"), first);
-  const byFinal = await request("https://www.example.com/privacy");
-  assert.equal(byFinal.url, "https://www.example.com/privacy");
-  assert.equal(byFinal.text, first.text);
+  assert.deepEqual(await request("https://example.com/privacy#section-2"), first);
   assert.equal(state.fetches.length, 1);
   // The page context is still checked for a cached document.
   assert.deepEqual(await request("https://example.com/privacy", "document-two"), { ok: false, code: "STALE_PAGE" });

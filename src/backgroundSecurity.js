@@ -1,5 +1,3 @@
-import { registrableDomain } from "./publicSuffixRules.js";
-
 const DEFAULT_MAX_FIELD_KEYS = 24;
 const DEFAULT_MAX_FIELD_KEY_LENGTH = 48;
 const DEFAULT_MAX_PATH_SEGMENTS = 3;
@@ -1336,25 +1334,29 @@ export async function mapPolicyChecksWithConcurrency(entries, mapper, requestedC
   return results;
 }
 
-function sameRegistrableSite(left, right) {
-  const leftSite = registrableDomain(left.hostname);
-  return Boolean(leftSite) && leftSite === registrableDomain(right.hostname);
-}
-
 async function cancelResponseBody(response) {
   await response.body?.cancel?.().catch?.(() => {});
 }
 
-// Policy monitoring refetches a URL the user saved, so any redirect fails
-// (`redirect: "error"`). The popup's site-document fetch passes
-// `followSameSiteRedirects: true`: the browser follows redirects and the final
-// address must still be a safe https URL on the requested registrable domain
-// (apex → www, a policy subdomain, a trailing slash); anything else fails closed.
+// A redirect the fetch refused to follow. `code` lets the site-document fetch
+// tell the popup "open it in a tab" instead of a plain failure.
+function policyRedirectError(message) {
+  return Object.assign(new Error(message), { code: "REDIRECTED" });
+}
+
+// Redirects are never followed (ruling R24): with `redirect: "follow"` the
+// browser would request every hop, private-network addresses included, before
+// the final address could be checked. Policy monitoring uses
+// `redirect: "error"`. The popup's site-document fetch passes
+// `reportRedirects: true`, which uses `redirect: "manual"`: the browser stops at
+// the first redirect and returns an opaque redirect (whose Location cannot be
+// read), so the next hop is never requested and the redirect is reported with
+// code REDIRECTED rather than as an anonymous network error.
 export async function fetchPolicyDocument(rawUrl, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const timeoutMs = options.timeoutMs || DEFAULT_POLICY_TIMEOUT_MS;
   const maxBytes = options.maxBytes || DEFAULT_POLICY_MAX_BYTES;
-  const followSameSiteRedirects = options.followSameSiteRedirects === true;
+  const reportRedirects = options.reportRedirects === true;
   const requestUrl = validatePolicyFetchUrl(rawUrl, options);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -1363,14 +1365,14 @@ export async function fetchPolicyDocument(rawUrl, options = {}) {
     const response = await fetchImpl(requestUrl.href, {
       credentials: "omit",
       cache: "no-store",
-      redirect: followSameSiteRedirects ? "follow" : "error",
+      redirect: reportRedirects ? "manual" : "error",
       signal: controller.signal,
       headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
     });
 
-    if (response.status >= 300 && response.status < 400) {
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       await cancelResponseBody(response);
-      throw new Error("Policy redirects are not allowed");
+      throw policyRedirectError("Policy redirects are not allowed");
     }
     if (!response.ok) {
       await cancelResponseBody(response);
@@ -1382,14 +1384,12 @@ export async function fetchPolicyDocument(rawUrl, options = {}) {
       finalUrl = validatePolicyFetchUrl(response.url || requestUrl.href, options);
     } catch (error) {
       await cancelResponseBody(response);
+      if (response.url && response.url !== requestUrl.href) error.code = "REDIRECTED";
       throw error;
     }
-    if (
-      finalUrl.href !== requestUrl.href &&
-      !(followSameSiteRedirects && sameRegistrableSite(finalUrl, requestUrl))
-    ) {
+    if (finalUrl.href !== requestUrl.href) {
       await cancelResponseBody(response);
-      throw new Error("Unexpected policy redirect");
+      throw policyRedirectError("Unexpected policy redirect");
     }
     if (!isAllowedPolicyContentType(response.headers?.get?.("content-type"))) {
       await cancelResponseBody(response);

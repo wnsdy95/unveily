@@ -136,8 +136,8 @@ Positives: consumer-domicile court clause (KFTC standard), 7–30 day advance no
 When the popup opens on any http(s) page:
 
 1. If the page itself is a privacy policy or terms, use its text for that area.
-2. Otherwise the content script lists candidate links (anchor text and href patterns in ko/en, footer first, same site preferred, https only).
-3. The background fetches each chosen URL once with the existing bounded policy-fetch pipeline (no cookies or credentials, size and content-type limits), extracts text, checks it is a policy, and returns bounded text to the popup. Results are cached in memory for 30 minutes per URL.
+2. Otherwise the content script lists candidate links (anchor text and href patterns in ko/en, footer first, same site preferred, https only; an http link is read over https, same host, path and query).
+3. The background fetches each chosen URL once with the existing bounded policy-fetch pipeline (no cookies or credentials, size and content-type limits), extracts text, checks it is a policy, and returns bounded text to the popup. Results are cached in memory for 30 minutes per URL. Redirects are not followed, on the same site or not: a document behind a redirect is reported as such, and the area offers to open the document in a tab, where the popup reads it directly.
 4. If the fetched page is script-rendered and yields too little text, the area shows "couldn't read" with a button that opens the document in a tab, where the popup analyses it directly.
 
 This adds one network request per document to a site the user is already visiting, triggered by the user opening the popup. PRIVACY.md and the store listing say so.

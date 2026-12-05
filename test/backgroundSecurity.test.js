@@ -1056,130 +1056,113 @@ function redirectedResponse(finalUrl, body = "<main>Privacy policy</main>", head
   return response;
 }
 
-// Review Focus 3: a site's own documents often sit behind a redirect
-// (apex → www, trailing slash, policy subdomain). Same-site redirects are
-// followed only when asked; anything leaving the site fails closed.
-test("site-document fetches follow same-site redirects and fail closed on cross-site or http", async () => {
+// Ruling R24: a followed redirect would make the browser request every hop,
+// private-network addresses included, before the final address could be
+// checked. Redirects are never followed. The site-document fetch asks for
+// `redirect: "manual"` only so a redirect is reported (code REDIRECTED)
+// instead of surfacing as an anonymous network error; the next hop is never
+// requested. Policy monitoring keeps `redirect: "error"`.
+function opaqueRedirectResponse() {
+  return { type: "opaqueredirect", status: 0, ok: false, url: "", body: null, headers: new Headers() };
+}
+
+test("site-document fetches report redirects and never follow them", async () => {
   const calls = [];
-  const followed = await fetchPolicyDocument("https://example.com/privacy", {
-    followSameSiteRedirects: true,
+  const plain = await fetchPolicyDocument("https://example.com/privacy#top", {
+    reportRedirects: true,
     fetchImpl: async (url, options) => {
       calls.push({ url, options });
-      return redirectedResponse("https://www.example.com/privacy");
+      return new Response("<main>Privacy policy</main>", { headers: { "content-type": "text/html" } });
     }
   });
-  assert.equal(followed.url, "https://www.example.com/privacy");
-  assert.equal(followed.text, "<main>Privacy policy</main>");
-  assert.equal(calls.length, 1);
+  assert.equal(plain.url, "https://example.com/privacy");
   assert.equal(calls[0].url, "https://example.com/privacy");
-  assert.equal(calls[0].options.redirect, "follow");
+  assert.equal(calls[0].options.redirect, "manual");
   assert.equal(calls[0].options.credentials, "omit");
   assert.equal(calls[0].options.cache, "no-store");
 
-  const subdomain = await fetchPolicyDocument("https://www.kakao.com/policy/privacy", {
-    followSameSiteRedirects: true,
-    fetchImpl: async () => redirectedResponse("https://policy.kakao.com/policy/privacy/")
-  });
-  assert.equal(subdomain.url, "https://policy.kakao.com/policy/privacy/");
-
-  const unchanged = await fetchPolicyDocument("https://example.com/privacy#top", {
-    followSameSiteRedirects: true,
-    fetchImpl: async () => new Response("plain", { headers: { "content-type": "text/plain" } })
-  });
-  assert.equal(unchanged.url, "https://example.com/privacy");
-
   const cancelled = [];
-  const crossSite = redirectedResponse("https://other.example.net/privacy");
-  const originalCancel = crossSite.body.cancel.bind(crossSite.body);
-  crossSite.body.cancel = (...args) => {
-    cancelled.push("cross-site");
-    return originalCancel(...args);
+  const withCancel = (response, label) => {
+    if (response.body) {
+      const original = response.body.cancel.bind(response.body);
+      response.body.cancel = (...args) => {
+        cancelled.push(label);
+        return original(...args);
+      };
+    }
+    return response;
   };
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
-        fetchImpl: async () => crossSite
-      }),
-    /redirect/i
-  );
-  assert.deepEqual(cancelled, ["cross-site"]);
+  const redirects = [
+    ["opaque redirect (what Chrome returns)", () => opaqueRedirectResponse(), /redirects are not allowed/],
+    [
+      "3xx response",
+      () => new Response(null, { status: 302, headers: { location: "https://www.example.com/privacy" } }),
+      /redirects are not allowed/
+    ],
+    ["same-site final address", () => redirectedResponse("https://www.example.com/privacy"), /Unexpected policy redirect/],
+    ["cross-site final address", () => redirectedResponse("https://other.example.net/privacy"), /Unexpected policy redirect/],
+    ["http final address", () => redirectedResponse("http://example.com/privacy"), /HTTPS/],
+    ["private final address", () => redirectedResponse("https://127.0.0.1/privacy"), /Private/]
+  ];
+  for (const [label, respond, message] of redirects) {
+    await assert.rejects(
+      () =>
+        fetchPolicyDocument("https://example.com/privacy", {
+          reportRedirects: true,
+          fetchImpl: async () => withCancel(respond(), label)
+        }),
+      (error) => {
+        assert.match(error.message, message, label);
+        assert.equal(error.code, "REDIRECTED", label);
+        return true;
+      }
+    );
+  }
+  assert.deepEqual(cancelled, [
+    "same-site final address",
+    "cross-site final address",
+    "http final address",
+    "private final address"
+  ]);
 
+  // Other failures are not redirects.
+  for (const respond of [
+    () => new Response("down", { status: 503 }),
+    () => new Response("%PDF", { headers: { "content-type": "application/pdf" } })
+  ]) {
+    await assert.rejects(
+      () => fetchPolicyDocument("https://example.com/privacy", { reportRedirects: true, fetchImpl: async () => respond() }),
+      (error) => {
+        assert.notEqual(error.code, "REDIRECTED");
+        return true;
+      }
+    );
+  }
+});
+
+test("policy monitoring keeps rejecting every redirect with redirect: error", async () => {
+  const modes = [];
+  for (const options of [{}, { followSameSiteRedirects: true }, { reportRedirects: "yes" }]) {
+    await assert.rejects(
+      () =>
+        fetchPolicyDocument("https://example.com/privacy", {
+          ...options,
+          fetchImpl: async (url, fetchOptions) => {
+            modes.push(fetchOptions.redirect);
+            return redirectedResponse("https://www.example.com/privacy");
+          }
+        }),
+      /Unexpected policy redirect/
+    );
+  }
+  assert.deepEqual(modes, ["error", "error", "error"]);
   await assert.rejects(
     () =>
       fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
         fetchImpl: async () => redirectedResponse("http://example.com/privacy")
       }),
-    /HTTPS/
+    /HTTPS policy URLs are required/
   );
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
-        fetchImpl: async () => redirectedResponse("https://example.com.evil.example/privacy")
-      }),
-    /redirect/i
-  );
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
-        fetchImpl: async () => redirectedResponse("https://127.0.0.1/privacy")
-      }),
-    /Private/
-  );
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
-        fetchImpl: async () => redirectedResponse("https://www.example.com/privacy?session=abc")
-      }),
-    /Sensitive/
-  );
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
-        fetchImpl: async () =>
-          new Response(null, { status: 302, headers: { location: "https://www.example.com/privacy" } })
-      }),
-    /redirects are not allowed/
-  );
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: true,
-        fetchImpl: async () =>
-          redirectedResponse("https://www.example.com/privacy.pdf", "%PDF", { "content-type": "application/pdf" })
-      }),
-    /content type/
-  );
-
-  // Policy monitoring keeps its strict default: any redirect, even same-site, fails.
-  const strictCalls = [];
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        fetchImpl: async (url, options) => {
-          strictCalls.push(options.redirect);
-          return redirectedResponse("https://www.example.com/privacy");
-        }
-      }),
-    /Unexpected policy redirect/
-  );
-  await assert.rejects(
-    () =>
-      fetchPolicyDocument("https://example.com/privacy", {
-        followSameSiteRedirects: "yes",
-        fetchImpl: async (url, options) => {
-          strictCalls.push(options.redirect);
-          return redirectedResponse("https://www.example.com/privacy");
-        }
-      }),
-    /Unexpected policy redirect/
-  );
-  assert.deepEqual(strictCalls, ["error", "error"]);
 });
 
 test("policy URLs reject credentials, sensitive parameters, private hosts, and every redirect", async () => {

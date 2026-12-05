@@ -1356,21 +1356,34 @@ async function verifySiteDocumentFetching(mock, onMessage) {
     respond = () =>
       htmlResponse(`<main>${"Slice the onions thinly and fry them slowly until golden brown. ".repeat(12)}</main>`);
     assert.deepEqual(await request("https://example.com/recipes"), { ok: false, code: "NOT_POLICY" });
-    // Review Focus 3: a redirect off the site fails closed.
-    respond = () => htmlResponse(`<main>${SITE_PRIVACY_POLICY_TEXT}</main>`, "https://tracker.example.net/privacy");
-    assert.deepEqual(await request("https://example.com/moved"), { ok: false, code: "FETCH_FAILED" });
+    respond = () => {
+      throw new TypeError("Failed to fetch");
+    };
+    assert.deepEqual(await request("https://example.com/offline"), { ok: false, code: "FETCH_FAILED" });
 
-    // Review Focus 3: an apex → www redirect on the same site is followed.
+    // Review Focus 3 / ruling R24: redirects are never followed, same-site or
+    // not. Chrome hands back an opaque redirect for redirect: "manual"; the
+    // popup then offers to open the document in a tab.
+    for (const redirect of [
+      () => ({ type: "opaqueredirect", status: 0, ok: false, url: "", body: null, headers: new Headers() }),
+      () => htmlResponse(`<main>${SITE_PRIVACY_POLICY_TEXT}</main>`, "https://www.example.com/moved"),
+      () => htmlResponse(`<main>${SITE_PRIVACY_POLICY_TEXT}</main>`, "https://tracker.example.net/privacy"),
+      () => htmlResponse(`<main>${SITE_PRIVACY_POLICY_TEXT}</main>`, "http://example.com/moved")
+    ]) {
+      respond = redirect;
+      assert.deepEqual(await request("https://example.com/moved"), { ok: false, code: "REDIRECTED" });
+    }
+    assert.equal(fetches.at(-1).options.redirect, "manual");
+
     respond = () =>
       htmlResponse(
-        `<html><head><title>Privacy Policy | Example</title></head><body><nav>Home</nav><main><h1>Privacy Policy</h1><p>${SITE_PRIVACY_POLICY_TEXT}</p></main></body></html>`,
-        "https://www.example.com/privacy"
+        `<html><head><title>Privacy Policy | Example</title></head><body><nav>Home</nav><main><h1>Privacy Policy</h1><p>${SITE_PRIVACY_POLICY_TEXT}</p></main></body></html>`
       );
     const fetched = await request("https://example.com/privacy");
     assert.deepEqual(Object.keys(fetched).sort(), ["finalUrl", "kind", "ok", "text", "title", "truncated", "url"]);
     assert.equal(fetched.ok, true, JSON.stringify(fetched));
     assert.equal(fetched.url, "https://example.com/privacy");
-    assert.equal(fetched.finalUrl, "https://www.example.com/privacy");
+    assert.equal(fetched.finalUrl, "https://example.com/privacy");
     assert.equal(fetched.title, "Privacy Policy | Example");
     assert.equal(fetched.kind, "privacy");
     assert.equal(fetched.truncated, false);
@@ -1380,7 +1393,7 @@ async function verifySiteDocumentFetching(mock, onMessage) {
     assert.equal(lastFetch.url, "https://example.com/privacy");
     assert.equal(lastFetch.options.credentials, "omit");
     assert.equal(lastFetch.options.cache, "no-store");
-    assert.equal(lastFetch.options.redirect, "follow");
+    assert.equal(lastFetch.options.redirect, "manual");
 
     // A second request within 30 minutes does not fetch again.
     const fetchCount = fetches.length;

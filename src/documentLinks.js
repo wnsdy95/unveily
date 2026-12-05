@@ -229,9 +229,13 @@ function siteOf(url) {
   }
 }
 
+// Ruling R25: an http link is read over https (same host, path and query)
+// rather than dropped; the https fetch rules then apply unchanged.
 function safeDocumentUrl(href) {
   try {
-    return validatePolicyFetchUrl(href);
+    const url = new URL(href);
+    if (url.protocol === "http:") url.protocol = "https:";
+    return validatePolicyFetchUrl(url.href);
   } catch {
     return null;
   }

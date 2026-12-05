@@ -27,7 +27,7 @@
 
 1. **Language switch while an analysis or document fetch is still running** → the result that lands must render in the newly chosen language. Test in Task 9.
 2. **A site whose footer links to several policies** (main privacy policy, 위치기반서비스 약관, youth policy, cookie policy) → the main privacy policy and the main terms are chosen. Test in Task 7.
-3. **Policy link on another registrable domain or behind a redirect** (http→https, trailing slash, `kakao.com/policy/privacy` style) → same-site redirects are followed, cross-site redirects fail closed, and the area says "couldn't read" with an "open it" button. Tests in Task 7.
+3. **Policy link on another registrable domain or behind a redirect** (http→https, trailing slash, `kakao.com/policy/privacy` style) → an http link is read over https; redirects are not followed, same-site or cross-site (ruling R24: following would request every hop, private addresses included, before the final URL could be checked); the fetch reports `REDIRECTED` and the area says "couldn't read" with an "open it" button. Tests in Task 7.
 4. **Policy text longer than `MAX_POLICY_ANALYSIS_CHARS` (120,000)** → analysed up to the limit and the policy area shows a "only the first part was analysed" fact. Test in Task 3.
 5. **Service worker restarted between popup open and document fetch** → the popup's fetch fails gracefully, the area shows "couldn't read" with retry, the rest of the verdict still renders. Test in Task 9.
 
@@ -180,17 +180,17 @@
 
 **Interfaces:**
 - Produces:
-  - `rankDocumentLinks(links: {href, text, inFooter}[], pageUrl) -> { privacy: string[], terms: string[] }` (pure; at most 2 per kind; https only; main documents ranked above 위치기반서비스/location, youth/청소년/아동, cookie-only, marketing, archive/이전 버전 links; same registrable domain ranked above other domains).
+  - `rankDocumentLinks(links: {href, text, inFooter}[], pageUrl) -> { privacy: string[], terms: string[] }` (pure; at most 2 per kind; https only, an http link upgraded to https; main documents ranked above 위치기반서비스/location, youth/청소년/아동, cookie-only, marketing, archive/이전 버전 links; same registrable domain ranked above other domains).
   - `GET_PAGE_TEXT` response gains `documentLinks: { privacy: string[], terms: string[] }` and `lang: string` (`document.documentElement.lang`).
-  - `fetchPolicyDocument(url, { followSameSiteRedirects: true })` follows redirects (`redirect: "follow"`) and rejects when the final URL is not https or not on the requested URL's registrable domain; the default stays `redirect: "error"` for policy monitoring.
-  - Background message `{ type: "FETCH_SITE_DOCUMENT", tabId, documentId, url }` from extension pages only (same sender validation as `SAVE_POLICY_SNAPSHOT`) → `{ ok: true, url, finalUrl, title, text, kind }` or `{ ok: false, code }` with code in `INVALID_URL | STALE_PAGE | FETCH_FAILED | TOO_LITTLE_TEXT | NOT_POLICY`. Text is bounded by `boundedFetchedPolicyAnalysisText`; under 400 characters → `TOO_LITTLE_TEXT`. Successful results are cached in memory for 30 minutes keyed by URL.
+  - `fetchPolicyDocument(url, { reportRedirects: true })` never follows a redirect (ruling R24): it uses `redirect: "manual"`, so the browser stops at the first redirect, and rejects with an error whose `code` is `REDIRECTED`; policy monitoring keeps `redirect: "error"`.
+  - Background message `{ type: "FETCH_SITE_DOCUMENT", tabId, documentId, url }` from extension pages only (same sender validation as `SAVE_POLICY_SNAPSHOT`) → `{ ok: true, url, finalUrl, title, text, truncated, kind }` or `{ ok: false, code }` with code in `INVALID_URL | STALE_PAGE | REDIRECTED | FETCH_FAILED | TOO_LITTLE_TEXT | NOT_POLICY`. Text is bounded by `boundedFetchedPolicyAnalysisText`; under 400 characters → `TOO_LITTLE_TEXT`. Successful results are cached in memory for 30 minutes keyed by URL.
 
 - [ ] **Step 1: Write failing tests** for `rankDocumentLinks`:
   - Footer links `개인정보처리방침`, `위치기반서비스 이용약관`, `청소년보호정책`, `이용약관` → privacy `[개인정보처리방침 url]`, terms `[이용약관 url]` (location and youth excluded or ranked last).
   - English footer `Privacy Policy`, `Cookie Policy`, `Terms of Service` → privacy first is Privacy Policy; terms is Terms of Service.
-  - `http://` links are dropped; a `policy.naver.com` link from `www.naver.com` counts as same site.
+  - `http://` links are upgraded to `https://` (ruling R25); a `policy.naver.com` link from `www.naver.com` counts as same site.
   - Links whose text is `이전 개인정보처리방침 보기` rank below the current one.
-- [ ] **Step 2:** Tests for `fetchPolicyDocument` with `followSameSiteRedirects`: a fake fetch whose response `url` is `https://www.example.com/privacy` for a request to `https://example.com/privacy` → ok; final URL `https://other.example.net/privacy` → rejects; final URL `http://…` → rejects; default mode still rejects any redirect.
+- [ ] **Step 2:** Tests for `fetchPolicyDocument` with `reportRedirects`: an opaque redirect, a 3xx, and a final URL of `https://www.example.com/privacy` (same site), `https://other.example.net/privacy` or `http://…` for a request to `https://example.com/privacy` all reject with code `REDIRECTED`, and `FETCH_SITE_DOCUMENT` answers `REDIRECTED`; policy monitoring still rejects any redirect with `redirect: "error"`.
 - [ ] **Step 3:** Tests for the `FETCH_SITE_DOCUMENT` handler through the existing background runtime harness: non-extension sender → rejected; stale document → `STALE_PAGE`; 120-char body → `TOO_LITTLE_TEXT`; a second call within 30 minutes does not call fetch again.
 - [ ] **Step 4:** Run → FAIL. **Step 5:** Implement (content.js collects anchors from `footer`, `[role=contentinfo]` and the last 40 anchors of the body; the popup fallback mirrors it). **Step 6:** `npm test` → PASS.
 - [ ] **Step 7:** Commit `Find and fetch the site's own privacy policy and terms`.
@@ -291,7 +291,7 @@
 - Modify: `manifest.json` and `package.json` (version 0.2.0), `PRIVACY.md`, `README.md`, `docs/store/README.md` (listing text describes the new flow and the policy fetch; permissions unchanged), `docs/store/*.png` (regenerated 1280×800 screenshots ko/en and promo tiles), `gh-pages` branch `privacy.html`
 - Test: `test/documentation.test.js` expectations, `npm run test:package`
 
-- [ ] **Step 1:** Update PRIVACY.md: opening the popup may fetch the site's own privacy policy and terms pages once (no cookies, https, same-site redirects only), cached in memory for 30 minutes. Update the listing description and the guide in `docs/store/README.md`.
+- [ ] **Step 1:** Update PRIVACY.md: opening the popup may fetch the site's own privacy policy and terms pages once (no cookies, https, redirects not followed), cached in memory for 30 minutes. Update the listing description and the guide in `docs/store/README.md`.
 - [ ] **Step 2:** Regenerate screenshots with the demo shop flow used for 0.1.0 (popup verdict, expanded behavior area, expanded policy area, welcome page).
 - [ ] **Step 3:** `npm test`, `npm run check`, `npm run test:package`, `npm run package:extension` → `dist/unveily-0.2.0.zip`.
 - [ ] **Step 4:** Commit `Release 0.2.0`; render PRIVACY.md to `gh-pages/privacy.html` with `gh api markdown` and push that branch.

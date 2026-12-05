@@ -1,10 +1,11 @@
 // FETCH_SITE_DOCUMENT (design §5): the popup found a privacy policy or terms
 // link on the current page and asks the service worker to read it. The fetch
-// carries no cookies or credentials, is https only and follows same-site
-// redirects only (fetchPolicyDocument). The extracted text is bounded like the
-// saved-policy pipeline and checked to be a policy; successes are kept in this
-// worker's memory for 30 minutes, so a stopped worker simply fetches again.
-// Addresses are never logged.
+// carries no cookies or credentials, is https only and never follows a
+// redirect (ruling R24): a redirect is answered with REDIRECTED so the popup
+// can offer to open the document in a tab. The extracted text is bounded like
+// the saved-policy pipeline and checked to be a policy; successes are kept in
+// this worker's memory for 30 minutes, so a stopped worker simply fetches
+// again. Addresses are never logged.
 
 import { MAX_POLICY_ANALYSIS_CHARS, analyzePolicy } from "./analyzer.js";
 import { fetchPolicyDocument, validatePolicyFetchUrl } from "./backgroundSecurity.js";
@@ -36,7 +37,7 @@ function isWebPageUrl(value) {
 // live top-level document, or null; it decides STALE_PAGE.
 export function createSiteDocumentFetcher({
   currentTopDocument,
-  fetchDocument = (url) => fetchPolicyDocument(url, { followSameSiteRedirects: true }),
+  fetchDocument = (url) => fetchPolicyDocument(url, { reportRedirects: true }),
   now = () => Date.now()
 } = {}) {
   if (typeof currentTopDocument !== "function") throw new TypeError("currentTopDocument is required");
@@ -53,17 +54,16 @@ export function createSiteDocumentFetcher({
     return entry.document;
   }
 
-  // Keyed by the requested and the final (after same-site redirects) address,
-  // both normalized by validatePolicyFetchUrl. Only successes are kept.
-  function remember(urls, document) {
+  // Keyed by the address normalized by validatePolicyFetchUrl (no fragment).
+  // Since redirects are not followed, it is also the final address. Only
+  // successes are kept.
+  function remember(url, document) {
     const at = now();
-    for (const [url, entry] of cache) {
-      if (entry.expiresAt <= at) cache.delete(url);
+    for (const [key, entry] of cache) {
+      if (entry.expiresAt <= at) cache.delete(key);
     }
-    for (const url of new Set(urls)) {
-      cache.delete(url);
-      cache.set(url, { document, expiresAt: at + SITE_DOCUMENT_CACHE_TTL_MS });
-    }
+    cache.delete(url);
+    cache.set(url, { document, expiresAt: at + SITE_DOCUMENT_CACHE_TTL_MS });
     while (cache.size > MAX_SITE_DOCUMENT_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   }
 
@@ -71,8 +71,8 @@ export function createSiteDocumentFetcher({
     let fetched;
     try {
       fetched = await fetchDocument(url);
-    } catch {
-      return { ok: false, code: "FETCH_FAILED" };
+    } catch (error) {
+      return { ok: false, code: error?.code === "REDIRECTED" ? "REDIRECTED" : "FETCH_FAILED" };
     }
     const extracted = extractSiteDocument(fetched);
     const fullText = String(extracted.text || "");
@@ -91,7 +91,7 @@ export function createSiteDocumentFetcher({
       truncated,
       kind: detectDocumentKind({ title, text })
     });
-    remember([url, fetched.url], document);
+    remember(url, document);
     return { ok: true, document };
   }
 
@@ -113,7 +113,7 @@ export function createSiteDocumentFetcher({
   }
 
   // -> { ok: true, url, finalUrl, title, text, truncated, kind }
-  //  | { ok: false, code: INVALID_URL | STALE_PAGE | FETCH_FAILED | TOO_LITTLE_TEXT | NOT_POLICY }
+  //  | { ok: false, code: INVALID_URL | STALE_PAGE | REDIRECTED | FETCH_FAILED | TOO_LITTLE_TEXT | NOT_POLICY }
   async function fetchForPage(tabId, documentId, rawUrl) {
     let url;
     try {

@@ -65,19 +65,32 @@ test("a combined 'Privacy & Cookies' statement is still the main privacy documen
   assert.deepEqual(ranked.privacy, ["https://www.example.com/privacystatement"]);
 });
 
-test("http links are dropped and a policy subdomain counts as the same site", () => {
+test("a policy subdomain counts as the same site and ranks above another site", () => {
   const links = [
     footer("https://privacy.partner.example.net/policy", "개인정보처리방침"),
-    footer("http://www.naver.com/privacy", "개인정보처리방침"),
-    body("https://policy.naver.com/policy/privacy.html", "개인정보처리방침"),
-    footer("http://www.naver.com/terms", "이용약관")
+    body("https://policy.naver.com/policy/privacy.html", "개인정보처리방침")
   ];
   const ranked = rankDocumentLinks(links, "https://www.naver.com/");
   assert.deepEqual(ranked.privacy, [
     "https://policy.naver.com/policy/privacy.html",
     "https://privacy.partner.example.net/policy"
   ]);
-  assert.deepEqual(ranked.terms, []);
+});
+
+// Ruling R25: an http link is read over https (same host, path and query)
+// instead of being dropped; the fetch rules are unchanged.
+test("http links are upgraded to https, not dropped", () => {
+  const links = [
+    footer("http://www.naver.com/privacy?lang=ko#top", "개인정보처리방침"),
+    footer("http://www.naver.com/terms", "이용약관"),
+    footer("https://www.naver.com/terms", "Terms of Service"),
+    footer("http://localhost/privacy", "Privacy Policy"),
+    footer("http://192.168.0.1/terms", "Terms")
+  ];
+  assert.deepEqual(rankDocumentLinks(links, "http://www.naver.com/"), {
+    privacy: ["https://www.naver.com/privacy?lang=ko"],
+    terms: ["https://www.naver.com/terms"]
+  });
 });
 
 test("a link to the previous version ranks below the current one", () => {
