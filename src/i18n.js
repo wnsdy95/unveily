@@ -93,8 +93,8 @@ const FALLBACK_MESSAGES = {
     protectionsTitle: "확인된 보호 장치",
     policyEvidenceTitle: "정책 근거 구조화",
     missingEvidenceTitle: "명확히 찾지 못한 항목",
-    policyChangeTitle: "정책 변경 감지",
-    previousSavedAt: "이전 저장",
+    policyChangeTitle: "저장한 처리방침이 바뀌었어요",
+    previousSavedAt: "전에 저장한 때",
     changeStatus: "변경 상태",
     changed: "변경됨",
     unchanged: "동일",
@@ -108,22 +108,17 @@ const FALLBACK_MESSAGES = {
     jurisdiction: "관할권",
     confidence: "판정 신뢰도",
     snapshotComparisonTitle: "스냅샷 비교",
-    snapshotBaseline: "기준",
-    snapshotUserBaseline: "사용자 기준",
     additionalRequests: "추가 요청",
     additionalCookies: "추가 쿠키",
-    policyNotificationChangedSection: "변경 섹션",
-    policyNotificationNewRisk: "새 위험",
-    policyNotificationDefault: "중요 변경이 감지되었습니다.",
-    changeTypeAdded: "추가됨",
-    changeTypeRemoved: "제거됨",
-    changeTypeModified: "수정됨",
-    policyTextChangedTitle: "정책 원문 변경 감지",
-    policyTextChangedAdvice: "변경된 섹션과 위험 조항을 확인하세요.",
-    policySectionChangedTitle: "정책 주요 섹션 변경 감지",
-    policySectionChangedAdvice: "제3자 제공, 쿠키/행태정보, 국외 이전, 보유 기간 변경은 우선 확인하세요.",
-    policyNewRiskTitle: "새 위험 조항 감지",
-    policyNewRiskAdvice: "이전 저장본에는 없던 위험 패턴이 새로 감지됐습니다.",
+    policyNotificationChangedSection: "바뀐 부분",
+    policyNotificationNewRisk: "새로 생긴 내용",
+    policyNotificationDefault: "중요한 내용이 바뀌었어요. 열어서 확인해 보세요",
+    policyTextChangedTitle: "문서 내용이 바뀌었어요",
+    policyTextChangedAdvice: "바뀐 부분과 새로 생긴 내용을 확인해 보세요",
+    policySectionChangedTitle: "중요한 부분이 바뀌었어요",
+    policySectionChangedAdvice: "다른 회사에 주는 정보, 쿠키, 해외로 보내는 정보, 보관 기간이 바뀌었는지 먼저 확인해 보세요",
+    policyNewRiskTitle: "걱정할 내용이 새로 생겼어요",
+    policyNewRiskAdvice: "저장할 때는 없던 내용이에요. 열어서 확인해 보세요",
     consentComparisonTitle: "동의 선택 비교",
     consentUi: "동의 UI",
     rejectOption: "거부 선택지",
@@ -375,7 +370,42 @@ const FALLBACK_MESSAGES = {
     statusNothingToSave: "저장할 결과가 아직 없어요",
     statusResultSaved: "결과를 파일로 저장했어요",
     statusBaselineSaveFailed: "지금 상태를 저장하지 못했어요",
-    statusRecordClearFailed: "기록을 지우지 못했어요"
+    statusRecordClearFailed: "기록을 지우지 못했어요",
+    // On-page badge (companionOverlay.js); the worker sends these words.
+    overlayTitle: "unveily 위험도",
+    overlayAriaReady: "unveily 위험도 $1, $2/100",
+    overlayStatus_unknown: "아직 이 페이지의 결과가 없어요. 결과가 없다고 안전하다는 뜻은 아니에요",
+    overlayStatus_analyzing: "이 페이지를 살펴보는 중이에요",
+    overlayStatus_paused: "사이트 활동 살펴보기가 꺼져 있어요",
+    overlayStatus_excluded: "이 사이트는 살펴보지 않도록 설정했어요",
+    overlayStatus_unsupported: "이 페이지는 살펴볼 수 없어요",
+    overlayStatus_unavailable: "지금은 결과를 불러올 수 없어요",
+    policyChangeTitleTerms: "저장한 약관이 바뀌었어요",
+    // A saved state is stored as one of these keys, never as text.
+    snapshotLabelUser: "내가 저장한 상태",
+    snapshotLabelBaseline: "저장한 상태",
+    // Saved results (report.js).
+    reportTitle: "unveily 결과",
+    reportSavedAt: "저장한 때",
+    reportPage: "페이지",
+    reportAddress: "주소",
+    reportVerdictTitle: "결론",
+    reportNote: "규칙에 따라 자동으로 살펴본 결과예요. 법률 자문이나 보안 진단을 대신하지 않아요",
+    // Kinds and roles of the companies a site contacts (vendorRules.js).
+    vendorCategory_authentication: "로그인·본인 확인",
+    vendorCategory_payment: "결제",
+    vendorCategory_analytics: "방문 분석",
+    vendorCategory_advertising: "광고",
+    vendorCategory_support: "고객 상담",
+    vendorCategory_error_monitoring: "오류 확인",
+    vendorCategory_cdn_security: "콘텐츠 전송·보안",
+    vendorCategory_hosting: "서버 운영",
+    vendorCategory_security: "보안",
+    vendorCategory_unknown: "분류되지 않음",
+    vendorRole_processor: "사이트 대신 일하는 회사",
+    vendorRole_tracking: "추적",
+    vendorRole_infrastructure: "기반 서비스",
+    vendorRole_unknown: "분류되지 않음"
   },
   en: {
     appName: "unveily",
@@ -461,8 +491,8 @@ const FALLBACK_MESSAGES = {
     protectionsTitle: "Detected safeguards",
     policyEvidenceTitle: "Structured policy evidence",
     missingEvidenceTitle: "Not clearly found",
-    policyChangeTitle: "Policy change detection",
-    previousSavedAt: "Previous save",
+    policyChangeTitle: "A privacy policy you saved has changed",
+    previousSavedAt: "Saved before",
     changeStatus: "Change status",
     changed: "Changed",
     unchanged: "Unchanged",
@@ -476,20 +506,15 @@ const FALLBACK_MESSAGES = {
     jurisdiction: "Jurisdiction",
     confidence: "Confidence",
     snapshotComparisonTitle: "Snapshot comparison",
-    snapshotBaseline: "Baseline",
-    snapshotUserBaseline: "User baseline",
-    policyNotificationChangedSection: "Changed section",
-    policyNotificationNewRisk: "New risk",
-    policyNotificationDefault: "Important changes detected.",
-    changeTypeAdded: "Added",
-    changeTypeRemoved: "Removed",
-    changeTypeModified: "Modified",
-    policyTextChangedTitle: "Policy text changed",
-    policyTextChangedAdvice: "Review changed sections and newly added risk clauses.",
-    policySectionChangedTitle: "Major policy section changes detected",
-    policySectionChangedAdvice: "Prioritize checking changes in third-party sharing, cookies/analytics, overseas transfer, and retention period.",
-    policyNewRiskTitle: "New risk clause detected",
-    policyNewRiskAdvice: "A new risk pattern not present in the previously saved snapshot was detected.",
+    policyNotificationChangedSection: "Changed parts",
+    policyNotificationNewRisk: "Newly added",
+    policyNotificationDefault: "Something important changed. Open it to take a look.",
+    policyTextChangedTitle: "The document's text changed",
+    policyTextChangedAdvice: "Check what changed and what was added.",
+    policySectionChangedTitle: "Important parts changed",
+    policySectionChangedAdvice: "Check first whether sharing with other companies, cookies, sending data abroad or how long data is kept changed.",
+    policyNewRiskTitle: "Something new to worry about",
+    policyNewRiskAdvice: "It wasn't there when you saved it. Open it to take a look.",
     additionalRequests: "Additional requests",
     additionalCookies: "Additional cookies",
     cookieDefaultEnabledSuffix: " default-on.",
@@ -743,7 +768,38 @@ const FALLBACK_MESSAGES = {
     statusNothingToSave: "There's no result to save yet.",
     statusResultSaved: "Saved the result to a file.",
     statusBaselineSaveFailed: "Couldn't save the current state.",
-    statusRecordClearFailed: "Couldn't clear the record."
+    statusRecordClearFailed: "Couldn't clear the record.",
+    overlayTitle: "unveily risk level",
+    overlayAriaReady: "unveily risk level: $1, $2/100",
+    overlayStatus_unknown: "No result for this page yet. No result doesn't mean it's safe.",
+    overlayStatus_analyzing: "Checking this page...",
+    overlayStatus_paused: "Watching site activity is turned off.",
+    overlayStatus_excluded: "You set unveily not to check this site.",
+    overlayStatus_unsupported: "This page can't be checked.",
+    overlayStatus_unavailable: "The result can't be loaded right now.",
+    policyChangeTitleTerms: "Terms you saved have changed",
+    snapshotLabelUser: "The state you saved",
+    snapshotLabelBaseline: "Saved state",
+    reportTitle: "unveily result",
+    reportSavedAt: "Saved",
+    reportPage: "Page",
+    reportAddress: "Address",
+    reportVerdictTitle: "Verdict",
+    reportNote: "This is an automatic, rule-based check. It isn't legal advice or a security audit.",
+    vendorCategory_authentication: "Sign-in and identity checks",
+    vendorCategory_payment: "Payments",
+    vendorCategory_analytics: "Visit analytics",
+    vendorCategory_advertising: "Advertising",
+    vendorCategory_support: "Customer support",
+    vendorCategory_error_monitoring: "Error reports",
+    vendorCategory_cdn_security: "Content delivery and security",
+    vendorCategory_hosting: "Hosting",
+    vendorCategory_security: "Security",
+    vendorCategory_unknown: "Not classified",
+    vendorRole_processor: "Works for the site",
+    vendorRole_tracking: "Tracking",
+    vendorRole_infrastructure: "Infrastructure",
+    vendorRole_unknown: "Not classified"
   }
 };
 
@@ -869,6 +925,20 @@ export async function initI18n(root = document) {
 export function localeCode() {
   const locale = resolveLocaleInternal();
   return SUPPORTED_LOCALES.has(locale) ? locale : "en";
+}
+
+// A date and time for people, in the language chosen in unveily (not
+// Chrome's default locale, which `Intl.DateTimeFormat(undefined)` would use).
+export function formatDateTime(value, locale = localeCode()) {
+  if (value === null || value === undefined || value === "") return t("notAvailable");
+  const date = value instanceof Date ? value : new Date(value);
+  if (!Number.isFinite(date.getTime())) return t("notAvailable");
+  const language = SUPPORTED_LOCALES.has(locale) ? locale : localeCode();
+  try {
+    return new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(date);
+  } catch {
+    return date.toISOString();
+  }
 }
 
 function fallbackMessage(locale, key) {

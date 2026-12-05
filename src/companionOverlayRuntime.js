@@ -62,6 +62,9 @@ export function createCompanionOverlayRuntime({
   getCurrentTopDocument = (tabId) => getCurrentCompanionTopDocument(chrome, tabId),
   getState,
   createUnknownState,
+  // state -> { title, levelText, ariaLabel } in the chosen language, sent next
+  // to each state so the badge never falls back to Chrome's language.
+  getLabels = null,
   isEnabled,
   generationReady,
   maxBroadcastConcurrency = DEFAULT_BROADCAST_CONCURRENCY
@@ -73,6 +76,12 @@ export function createCompanionOverlayRuntime({
 
   function currentRevision(tabId) {
     return revisions.get(tabId) || 0;
+  }
+
+  function withLabels(state) {
+    if (typeof getLabels !== "function") return {};
+    const labels = getLabels(state);
+    return labels && typeof labels === "object" ? { labels } : {};
   }
 
   async function advanceRevision(tabId) {
@@ -95,9 +104,10 @@ export function createCompanionOverlayRuntime({
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const revision = currentRevision(tabId);
       const state = await getState(tabId);
-      if (revision === currentRevision(tabId)) return { generation, revision, state };
+      if (revision === currentRevision(tabId)) return { generation, revision, state, ...withLabels(state) };
     }
-    return { generation, revision: currentRevision(tabId), state: await getState(tabId) };
+    const state = await getState(tabId);
+    return { generation, revision: currentRevision(tabId), state, ...withLabels(state) };
   }
 
   function send(tabId, documentId, message) {
@@ -157,8 +167,8 @@ export function createCompanionOverlayRuntime({
       tabId,
       context.documentId,
       isVisibility
-        ? { type, enabled, ...stamp, state }
-        : { type, ...stamp, state }
+        ? { type, enabled, ...stamp, state, ...withLabels(state) }
+        : { type, ...stamp, state, ...withLabels(state) }
     );
   }
 

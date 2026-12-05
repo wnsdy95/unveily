@@ -139,7 +139,8 @@ function executeOverlay({
     state: { status: "unknown", level: "unknown", score: null, source: "none" }
   },
   deferInitial = false,
-  topFrame = true
+  topFrame = true,
+  chromeMessages = null
 } = {}) {
   const withGeneration = (message) =>
     message && Number.isFinite(message.revision) && message.generation === undefined
@@ -168,6 +169,7 @@ function executeOverlay({
   const chrome = {
     i18n: {
       getMessage(key) {
+        if (chromeMessages) return chromeMessages[key] || "";
         const messages = {
           companionUnknown: "Unknown does not mean safe.",
           companionAnalyzing: "Analyzing the current page.",
@@ -585,4 +587,117 @@ test("fails closed and resynchronizes when a document returns from BFCache", () 
   }
   assert.equal(harness.requests.length, requestCount, "synthetic page events cannot trigger runtime work");
   assert.equal(overlayHost(harness), null);
+});
+
+// Chrome's own UI language, which the user's choice in unveily overrides.
+const KOREAN_CHROME_MESSAGES = Object.freeze({
+  companionUnknown: "아직 완료된 분석 결과가 없습니다. 알 수 없음은 안전 판정이 아닙니다.",
+  companionAnalyzing: "현재 페이지를 분석하는 중입니다.",
+  companionLowRisk: "낮은 위험",
+  companionCautionRisk: "주의 위험",
+  companionHighRisk: "높은 위험"
+});
+
+async function labelsInLanguage(locale, states) {
+  const previousChrome = globalThis.chrome;
+  globalThis.chrome = { i18n: { getUILanguage: () => "ko", getMessage: (key) => KOREAN_CHROME_MESSAGES[key] || "" } };
+  try {
+    const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+    moduleUrl.searchParams.set("overlay-labels", `${locale}-${Math.random()}`);
+    const { setLocalePreference, t } = await import(moduleUrl.href);
+    const { companionOverlayLabels } = await import("../src/companionRuntime.js");
+    await setLocalePreference(locale);
+    return states.map((state) => companionOverlayLabels(state, t));
+  } finally {
+    if (previousChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previousChrome;
+  }
+}
+
+test("the badge speaks the language chosen in unveily, not Chrome's (English chosen, Chrome in Korean)", async () => {
+  const [ready, analyzing] = await labelsInLanguage("en", [
+    readyState(84),
+    { status: "analyzing", level: "analyzing", score: null, source: "none" }
+  ]);
+  assert.deepEqual(Object.keys(ready).sort(), ["ariaLabel", "levelText", "title"]);
+
+  const harness = executeOverlay({
+    chromeMessages: KOREAN_CHROME_MESSAGES,
+    initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(84), labels: ready }
+  });
+  const indicator = overlayHost(harness).closedShadow.children[1];
+  const ariaLabel = indicator.getAttribute("aria-label");
+  assert.doesNotMatch(ariaLabel, /[가-힣]/, ariaLabel);
+  assert.match(ariaLabel, /High/);
+  assert.match(ariaLabel, /84\/100/);
+  assert.doesNotMatch(indicator.getAttribute("aria-valuetext"), /[가-힣]/);
+  const snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+  assert.equal(snapshot.levelText, "High");
+  assert.doesNotMatch(snapshot.title, /[가-힣]/);
+  assert.equal(snapshot.text, "84", "the badge still shows the same number");
+
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: 2,
+    state: { status: "analyzing", level: "analyzing", score: null, source: "none" },
+    labels: analyzing
+  });
+  assert.doesNotMatch(indicator.getAttribute("aria-label") || "", /[가-힣]/);
+  assert.match(harness.sandbox.__unveilyCompanionOverlay.snapshot().ariaValueText, /Checking/);
+});
+
+test("the badge speaks Korean when Korean is chosen, and uses Chrome's text only without labels", async () => {
+  const [ready] = await labelsInLanguage("ko", [readyState(30)]);
+  const harness = executeOverlay({
+    initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(30), labels: ready }
+  });
+  const indicator = overlayHost(harness).closedShadow.children[1];
+  assert.match(indicator.getAttribute("aria-label"), /낮음/);
+  assert.match(indicator.getAttribute("aria-label"), /30\/100/);
+
+  // An older worker that sends no labels: the built-in text (Chrome's language) remains.
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(90) });
+  assert.equal(indicator.getAttribute("aria-label"), "High risk, 90/100");
+
+  // Malformed labels are ignored rather than shown.
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: 3,
+    state: readyState(90),
+    labels: { title: 7, levelText: ["x"], ariaLabel: "" }
+  });
+  assert.equal(indicator.getAttribute("aria-label"), "High risk, 90/100");
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: 4,
+    state: readyState(90),
+    labels: { title: "t", levelText: "l", ariaLabel: "x".repeat(5_000) }
+  });
+  assert.ok(indicator.getAttribute("aria-label").length <= 300, "labels are bounded");
+});
+
+test("badge labels cover every status in plain words", async () => {
+  const statuses = ["unknown", "analyzing", "paused", "excluded", "unsupported", "unavailable"];
+  for (const locale of ["ko", "en"]) {
+    const labels = await labelsInLanguage(locale, [
+      ...statuses.map((status) => ({ status, level: "unknown", score: null, source: "none" })),
+      readyState(10),
+      readyState(50),
+      readyState(90),
+      { status: "ready", level: "unknown", score: 70, source: "none" }
+    ]);
+    for (const label of labels) {
+      for (const value of Object.values(label)) {
+        assert.equal(typeof value, "string");
+        assert.ok(value.length > 0);
+        assert.doesNotMatch(value, /companion|overlay|observ|컴패니언|오버레이|관찰|습니다|^overlay|^verdictLevel/i, value);
+        if (locale === "en") assert.doesNotMatch(value, /[가-힣]/, value);
+      }
+    }
+    assert.equal(new Set(labels.slice(0, statuses.length).map((label) => label.ariaLabel)).size, statuses.length);
+    assert.deepEqual(
+      labels.slice(statuses.length).map((label) => label.levelText),
+      locale === "ko" ? ["낮음", "주의", "높음", "높음"] : ["Low", "Caution", "High", "High"]
+    );
+  }
 });

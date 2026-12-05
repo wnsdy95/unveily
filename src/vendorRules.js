@@ -392,6 +392,30 @@ export const VENDOR_RULES = [
   }
 ];
 
+// Categories and roles are enums; people see them through these i18n keys
+// (vendorCategory_* / vendorRole_*), never as the raw value.
+const VENDOR_CATEGORIES = new Set([
+  "authentication",
+  "payment",
+  "analytics",
+  "advertising",
+  "support",
+  "error_monitoring",
+  "cdn_security",
+  "hosting",
+  "security",
+  "unknown"
+]);
+const VENDOR_ROLES = new Set(["processor", "tracking", "infrastructure", "unknown"]);
+
+export function vendorCategoryLabelKey(category) {
+  return `vendorCategory_${VENDOR_CATEGORIES.has(category) ? category : "unknown"}`;
+}
+
+export function vendorRoleLabelKey(role) {
+  return `vendorRole_${VENDOR_ROLES.has(role) ? role : "unknown"}`;
+}
+
 export function classifyVendorHost(hostOrUrl, customRules = []) {
   const value = String(hostOrUrl || "").trim().toLowerCase();
   const target = parseHostPattern(value);

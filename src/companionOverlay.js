@@ -48,6 +48,7 @@
     "none"
   ]);
   const NEUTRAL_COLOR = "#667085";
+  const MAX_LABEL_CHARS = 200;
 
   let enabled = false;
   let host = null;
@@ -63,19 +64,35 @@
     text: "?",
     role: "status",
     ariaValueNow: null,
-    ariaValueText: ""
+    ariaValueText: "",
+    title: "",
+    levelText: ""
   });
   let latestGeneration = -1;
   let latestRevision = -1;
   let protocolFailedClosed = false;
   let stateRequestSequence = 0;
 
+  // Built-in text in Chrome's language: used only when the worker sent no
+  // labels (an older worker). The worker's labels follow the language chosen
+  // in unveily, which this content script cannot read itself.
   function t(key) {
     try {
       return chrome.i18n?.getMessage(key) || FALLBACK_MESSAGES[key] || key;
     } catch {
       return FALLBACK_MESSAGES[key] || key;
     }
+  }
+
+  function labelText(value) {
+    return typeof value === "string" ? value.trim().slice(0, MAX_LABEL_CHARS) : "";
+  }
+
+  function workerLabels(labels) {
+    if (!labels || typeof labels !== "object") return null;
+    const ariaLabel = labelText(labels.ariaLabel);
+    if (!ariaLabel) return null;
+    return { title: labelText(labels.title), levelText: labelText(labels.levelText), ariaLabel };
   }
 
   function normalizedScore(value) {
@@ -198,10 +215,10 @@
     indicator = null;
   }
 
-  function renderUnavailable(status) {
+  function renderUnavailable(status, labels) {
     if (!mount() || !indicator) return;
     const normalizedStatus = KNOWN_STATUSES.has(status) ? status : "unknown";
-    const message = t(STATUS_MESSAGES[normalizedStatus]);
+    const message = labels?.ariaLabel || t(STATUS_MESSAGES[normalizedStatus]);
     const symbol = STATUS_SYMBOLS[normalizedStatus] || "?";
     indicator.textContent = symbol;
     indicator.style.backgroundColor = NEUTRAL_COLOR;
@@ -222,16 +239,19 @@
       text: symbol,
       role: "status",
       ariaValueNow: null,
-      ariaValueText: message
+      ariaValueText: message,
+      title: labels?.title || "",
+      levelText: labels?.levelText || message
     });
   }
 
-  function renderState(state) {
+  function renderState(state, rawLabels) {
     if (!enabled) return;
+    const labels = workerLabels(rawLabels);
     const status = typeof state?.status === "string" ? state.status.toLowerCase() : "unknown";
     const score = normalizedScore(state?.score);
     if (!AVAILABLE_STATUSES.has(status) || score === null) {
-      renderUnavailable(status);
+      renderUnavailable(status, labels);
       return;
     }
     if (!mount() || !indicator) return;
@@ -239,8 +259,8 @@
     const displayedScore = Math.round(score);
     const color = riskColorForScore(score);
     const source = KNOWN_SOURCES.has(state?.source) ? state.source : "none";
-    const riskDescription = t(riskMessageKey(state?.level, score));
-    const valueText = `${riskDescription}, ${displayedScore}/100`;
+    const riskDescription = labels?.levelText || t(riskMessageKey(state?.level, score));
+    const valueText = labels?.ariaLabel || `${riskDescription}, ${displayedScore}/100`;
     indicator.textContent = String(displayedScore);
     indicator.style.backgroundColor = color;
     indicator.style.color = contrastColor(color);
@@ -260,11 +280,13 @@
       text: String(displayedScore),
       role: "meter",
       ariaValueNow: String(score),
-      ariaValueText: valueText
+      ariaValueText: valueText,
+      title: labels?.title || "",
+      levelText: riskDescription
     });
   }
 
-  function setVisibility(nextEnabled, state) {
+  function setVisibility(nextEnabled, state, labels) {
     enabled = nextEnabled === true;
     if (!enabled) {
       unmount();
@@ -278,11 +300,13 @@
         text: "?",
         role: "status",
         ariaValueNow: null,
-        ariaValueText: ""
+        ariaValueText: "",
+        title: "",
+        levelText: ""
       });
       return;
     }
-    renderState(state);
+    renderState(state, labels);
   }
 
   function applyRevision(generation, revision, update, { allowEqual = false } = {}) {
@@ -319,7 +343,7 @@
         applyRevision(
           response.generation,
           response.revision,
-          () => setVisibility(response.enabled, response.state),
+          () => setVisibility(response.enabled, response.state, response.labels),
           { allowEqual }
         );
       });
@@ -375,14 +399,14 @@
         return false;
       }
       applyRevision(message.generation, message.revision, () =>
-        setVisibility(message.enabled, message.state)
+        setVisibility(message.enabled, message.state, message.labels)
       );
       sendResponse?.({ ok: true });
       return false;
     }
     if (message.type === "COMPANION_OVERLAY_STATE") {
       const applied = applyRevision(message.generation, message.revision, () =>
-        renderState(message.state)
+        renderState(message.state, message.labels)
       );
       if (applied && !enabled) {
         // A state-only push can overtake the initial visibility response. It

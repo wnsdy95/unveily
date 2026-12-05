@@ -18,10 +18,12 @@ import {
 import {
   applyI18n,
   applyI18nWithoutStorage,
+  formatDateTime,
   getLocalePreference,
   setLocalePreference,
   t
 } from "./i18n.js";
+import { vendorCategoryLabelKey, vendorRoleLabelKey } from "./vendorRules.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 
 const ruleForm = document.querySelector("#ruleForm");
@@ -42,6 +44,17 @@ const saveObservationSettingsButton = document.querySelector("#saveObservationSe
 let rules = [];
 let snapshots = {};
 let policyCheckHealth = {};
+
+const RISK_LEVELS = new Set(["low", "medium", "high", "unknown"]);
+// Policy sections a custom rule can expect, named by this page's own labels.
+const SECTION_LABEL_KEYS = {
+  processors: "processors",
+  purpose: "purpose",
+  security: "security",
+  cookies_tracking: "cookiesTracking",
+  third_party: "thirdParty",
+  overseas_transfer: "overseasTransfer"
+};
 
 const POLICY_HEALTH_ERROR_MESSAGE_KEYS = {
   network: "policyCheckErrorNetwork",
@@ -95,7 +108,7 @@ function renderRules() {
           <div>
             <strong>${escapeHtml(rule.vendor)}</strong>
             <p>${escapeHtml(rule.patterns.join(", "))}</p>
-            <span>${escapeHtml(rule.category)} · ${escapeHtml(rule.risk)} · ${escapeHtml(rule.expectedPolicySections.join(", "))}</span>
+            <span>${escapeHtml(t(vendorCategoryLabelKey(rule.category)))} · ${escapeHtml(t(vendorRoleLabelKey(rule.risk)))} · ${escapeHtml(sectionNames(rule.expectedPolicySections))}</span>
           </div>
           <div class="rule-actions">
             <button type="button" data-action="edit" data-id="${escapeHtml(rule.id)}" class="secondary">${t("edit")}</button>
@@ -116,13 +129,18 @@ function escapeHtml(value) {
     .replace(/'/g, "&#039;");
 }
 
+function sectionNames(sections) {
+  return sections.map((section) => (SECTION_LABEL_KEYS[section] ? t(SECTION_LABEL_KEYS[section]) : "")).filter(Boolean).join(", ");
+}
+
+// Words for a saved level: 낮음 / 주의 / 높음 / 판단 보류, never the raw value.
+function riskLevelText(level) {
+  return RISK_LEVELS.has(level) ? t(`verdictLevel_${level}`) : t("notAvailable");
+}
+
+// Dates follow the language chosen in unveily, not Chrome's default locale.
 function formatPolicyCheckTimestamp(value) {
-  const date = new Date(value || 0);
-  if (!Number.isFinite(date.getTime())) return t("notAvailable");
-  return new Intl.DateTimeFormat(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short"
-  }).format(date);
+  return formatDateTime(value);
 }
 
 function policyCheckStatus(snapshot) {
@@ -169,7 +187,7 @@ function renderSnapshots() {
             <strong>${escapeHtml(snapshot.origin)}</strong>
             <p>${escapeHtml(snapshot.title || snapshot.url)}</p>
             <code class="snapshot-url" title="${escapeHtml(snapshot.url || "")}">${escapeHtml(snapshot.url || "")}</code>
-            <span>${escapeHtml(snapshot.capturedAt || "")} · ${t("riskLevelTitle")} ${escapeHtml(snapshot.riskSummary?.level || t("notAvailable"))}</span>
+            <span>${escapeHtml(formatDateTime(snapshot.capturedAt))} · ${t("riskLevelTitle")} ${escapeHtml(riskLevelText(snapshot.riskSummary?.level))}</span>
             <span class="snapshot-health${checkStatus.error ? " error" : ""}">${escapeHtml(checkStatus.text)}</span>
           </div>
           <div class="rule-actions">

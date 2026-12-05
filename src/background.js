@@ -1,4 +1,4 @@
-import { MAX_POLICY_ANALYSIS_CHARS, analyzePolicy } from "./analyzer.js";
+import { MAX_POLICY_ANALYSIS_CHARS, analyzePolicy, policySectionTitle, riskTitle } from "./analyzer.js";
 import {
   POLICY_SNAPSHOTS_KEY,
   comparePolicySnapshot,
@@ -8,6 +8,7 @@ import {
   loadPolicySnapshots,
   normalizePolicyUrl,
   normalizePolicyText,
+  rebaselinePolicySnapshot,
   recordPolicyCheckResults,
   savePolicySnapshot,
   sanitizeNotificationDedupe,
@@ -20,6 +21,7 @@ import {
   shouldNotifyPolicyChange
 } from "./policyMonitor.js";
 import {
+  OBSERVATION_SNAPSHOT_LABEL_KEYS,
   documentUrlFingerprint,
   cookieIdentity,
   fetchPolicyDocument,
@@ -37,7 +39,7 @@ import {
   validateRuntimeMessage
 } from "./backgroundSecurity.js";
 import { getLocalePreference, setLocalePreference, t } from "./i18n.js";
-import { createCompanionState } from "./companionRuntime.js";
+import { companionOverlayLabels, createCompanionState } from "./companionRuntime.js";
 import {
   COMPANION_OVERLAY_ENABLED_KEY,
   companionStorageUnavailableResponse,
@@ -1582,7 +1584,8 @@ function sanitizeStoredSnapshot(snapshot) {
   if (!Number.isFinite(createdAt)) return null;
   return {
     id: typeof snapshot.id === "string" ? snapshot.id.slice(0, 120) : `${createdAt}`,
-    label: typeof snapshot.label === "string" ? snapshot.label.slice(0, 120) : "",
+    // Saved before label keys: their text was always the popup's "user" label.
+    labelKey: OBSERVATION_SNAPSHOT_LABEL_KEYS.has(snapshot.labelKey) ? snapshot.labelKey : "snapshotLabelUser",
     createdAt,
     requestCount: Math.max(0, Math.min(MAX_REQUESTS_PER_TAB, Number(snapshot.requestCount) || 0)),
     cookieCount: Math.max(0, Math.min(MAX_COOKIES_PER_TAB, Number(snapshot.cookieCount) || 0))
@@ -2359,6 +2362,9 @@ const companionOverlayRuntime = createCompanionOverlayRuntime({
   chrome,
   getState: getCompanionState,
   createUnknownState: () => createCompanionState({}, "unknown"),
+  // The badge's words come from this worker's t(), which follows the language
+  // chosen in unveily; the content script would only know Chrome's.
+  getLabels: (state) => companionOverlayLabels(state, t),
   isEnabled: () => companionOverlayEnabled,
   generationReady: companionOverlayGenerationReady
 });
@@ -2413,18 +2419,24 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     );
   }
   if (changes.uiLocaleOverride) {
-    void setLocalePreference(changes.uiLocaleOverride.newValue);
+    // Open pages get the badge's words again, in the new language.
+    void setLocalePreference(changes.uiLocaleOverride.newValue).then(() => {
+      if (companionOverlayEnabled) return companionOverlayRuntime.broadcast();
+      return undefined;
+    });
   }
 });
 
-function createSnapshot(tabId, label = t("snapshotBaseline")) {
+// A saved state is named by an i18n key (rendered with t() when shown), so it
+// never replays the language it was saved in.
+function createSnapshot(tabId, labelKey = "snapshotLabelBaseline") {
   if (!ensureObservation(tabId)) return null;
   if (!touchSession(tabId)) return null;
   const requests = tabRequests.get(tabId) || [];
   const cookies = tabCookies.get(tabId) || [];
   const snapshot = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    label,
+    labelKey: OBSERVATION_SNAPSHOT_LABEL_KEYS.has(labelKey) ? labelKey : "snapshotLabelBaseline",
     createdAt: Date.now(),
     requestCount: requests.length,
     cookieCount: cookies.filter((cookie) => !cookie.removed).length
@@ -2807,7 +2819,8 @@ async function handleRuntimeMessage(message, sender, validation) {
       enabled: localStorageTrustedContextsOnly && companionOverlayEnabled,
       generation: snapshot.generation,
       revision: snapshot.revision,
-      state: snapshot.state
+      state: snapshot.state,
+      labels: snapshot.labels
     };
   }
 
@@ -2929,7 +2942,7 @@ async function handleRuntimeMessage(message, sender, validation) {
     }
     const tab = syncTabObservationFromContext(validation.tabId, context);
     if (!tab) return { ok: false, error: "Observation is disabled for this tab" };
-    const snapshot = createSnapshot(validation.tabId, message.label || t("snapshotBaseline"));
+    const snapshot = createSnapshot(validation.tabId, message.labelKey);
     return { ok: Boolean(snapshot), snapshot, snapshots: tabSnapshots.get(validation.tabId) || [] };
   }
 
@@ -3101,9 +3114,10 @@ async function checkSavedPoliciesForChanges({ force = false } = {}) {
   const results = await mapPolicyChecksWithConcurrency(entries, async ([snapshotKey, previousSnapshot]) => {
     let result;
     try {
+      // A re-baselined check reports the new baseline it was recorded against.
       result = {
-        ...(await checkSinglePolicy(snapshotKey, previousSnapshot)),
-        baselineCapturedAt: previousSnapshot.capturedAt
+        baselineCapturedAt: previousSnapshot.capturedAt,
+        ...(await checkSinglePolicy(snapshotKey, previousSnapshot))
       };
     } catch (error) {
       result = {
@@ -3217,6 +3231,22 @@ async function checkSinglePolicy(snapshotKey, previousSnapshot) {
   });
   const changeAnalysis = comparePolicySnapshot(previousSnapshot, currentSnapshot);
 
+  if (changeAnalysis.rulesChanged) {
+    // Ruling R8: saved under older rules, whose risk ids cannot be compared
+    // with today's. Today's reading becomes the baseline, without a
+    // notification; the check counts as a normal success.
+    const rebaselined = await rebaselinePolicySnapshot(previousSnapshot, currentSnapshot);
+    return {
+      snapshotKey,
+      origin: previousSnapshot.origin || currentSnapshot.origin,
+      ok: true,
+      changed: false,
+      notified: false,
+      rebaselined,
+      ...(rebaselined ? { baselineCapturedAt: currentSnapshot.capturedAt } : {})
+    };
+  }
+
   if (!changeAnalysis.changed) {
     return {
       snapshotKey,
@@ -3266,7 +3296,11 @@ async function maybeNotifyPolicyChange(snapshotKey, previousSnapshot, currentSna
     );
     if (notifiedChanges[snapshotKey] === dedupeKey) return false;
 
-    const notification = buildPolicyChangeNotification(currentSnapshot, changeAnalysis);
+    const notification = buildPolicyChangeNotification(currentSnapshot, changeAnalysis, {
+      t,
+      riskTitle,
+      sectionLabel: policySectionTitle
+    });
     await chrome.notifications.create(`policy-change:${hashText(snapshotKey)}`, {
       type: "basic",
       iconUrl: chrome.runtime.getURL("icons/icon.png"),

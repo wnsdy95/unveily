@@ -1,3 +1,4 @@
+import { policySectionTitle, riskTitle } from "./analyzer.js";
 import { t } from "./i18n.js";
 import { hashText, normalizePolicyText } from "./policySnapshots.js";
 import { detectDocumentKind } from "./policyText.js";
@@ -105,26 +106,40 @@ export function shouldNotifyPolicyChange(changeAnalysis) {
   return hasImportantSectionChange || hasNewRisk;
 }
 
-export function buildPolicyChangeNotification(snapshot, changeAnalysis) {
-  const changedSections = (changeAnalysis.sectionChanges || [])
-    .filter((change) => IMPORTANT_SECTION_IDS.has(change.id))
-    .map((change) => change.label)
-    .slice(0, 4);
-  const newRisks = (changeAnalysis.riskChanges?.added || []).slice(0, 3);
+// Names changed parts and new risks in words, in the chosen language, at
+// notification time: section names come from their ids (a saved snapshot
+// keeps no names, which would replay the language it was saved in) and risks
+// from the analyzer's short titles. An id without a name is left out, never
+// shown raw.
+export function buildPolicyChangeNotification(
+  snapshot,
+  changeAnalysis,
+  { t: translate = t, riskTitle: nameRisk = riskTitle, sectionLabel = policySectionTitle } = {}
+) {
+  const changedSections = uniqueNames(
+    (changeAnalysis.sectionChanges || [])
+      .filter((change) => IMPORTANT_SECTION_IDS.has(change.id))
+      .map((change) => sectionLabel(change.id))
+  ).slice(0, 4);
+  const newRisks = uniqueNames((changeAnalysis.riskChanges?.added || []).map((id) => nameRisk(id))).slice(0, 3);
   const parts = [];
 
   if (changedSections.length > 0) {
-    parts.push(`${t("policyNotificationChangedSection")}: ${changedSections.join(", ")}`);
+    parts.push(`${translate("policyNotificationChangedSection")}: ${changedSections.join(", ")}`);
   }
 
   if (newRisks.length > 0) {
-    parts.push(`${t("policyNotificationNewRisk")}: ${newRisks.join(", ")}`);
+    parts.push(`${translate("policyNotificationNewRisk")}: ${newRisks.join(", ")}`);
   }
 
   return {
-    title: t("policyChangeTitle"),
-    message: `${hostFromUrl(snapshot.url) || snapshot.origin} - ${parts.join(" / ") || t("policyNotificationDefault")}`
+    title: translate(snapshot?.kind === "terms" ? "policyChangeTitleTerms" : "policyChangeTitle"),
+    message: `${hostFromUrl(snapshot.url) || snapshot.origin} · ${parts.join(" · ") || translate("policyNotificationDefault")}`
   };
+}
+
+function uniqueNames(names) {
+  return [...new Set(names.map((name) => String(name || "").trim()).filter(Boolean))];
 }
 
 export function buildPolicyChangeDedupeKey(origin, changeAnalysis, currentSnapshot) {

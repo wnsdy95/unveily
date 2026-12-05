@@ -1,8 +1,50 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildJsonReport, buildMarkdownReport, buildReportFileName, buildReportPayload } from "../src/report.js";
+import { buildVerdict } from "../src/verdict.js";
 
-test("builds JSON and Markdown reports from analysis payload", () => {
+// One i18n module instance per language, so each translator keeps its own.
+async function translatorFor(locale) {
+  const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+  moduleUrl.searchParams.set("report", `${locale}-${Math.random()}`);
+  const i18n = await import(moduleUrl.href);
+  await i18n.setLocalePreference(locale);
+  return i18n.t;
+}
+
+// A site verdict as the popup builds it: behavior ids and params, and a
+// policy analysed in `locale` (the analyzer's own words).
+function siteVerdict(locale) {
+  const ko = locale === "ko";
+  return buildVerdict({
+    behavior: {
+      level: "medium",
+      jurisdiction: "kr",
+      facts: { cookieCount: 4, trackingCookieCount: 1, adVendors: ["Criteo"], analyticsVendors: ["Google Analytics"] },
+      consent: { present: false, choice: "none" },
+      findings: [{ id: "ad_vendors", severity: "medium", params: { vendors: ["Criteo"], count: 1 }, evidence: ["dis.criteo.com"] }]
+    },
+    policy: {
+      ok: true,
+      kind: "privacy",
+      level: "medium",
+      url: "https://shop.example.com/privacy",
+      risks: [{
+        id: "behavioral_ads",
+        severity: "medium",
+        title: ko ? "이용 기록으로 맞춤형 광고를 보여 줘요" : "Shows you ads based on your activity",
+        detail: ko ? "이용 기록을 모아 광고를 보여 줘요." : "It collects what you view to pick ads.",
+        advice: ko ? "설정에서 맞춤형 광고를 끄세요." : "Turn off personalized ads in settings.",
+        evidence: ko ? "회사는 이용 기록을 바탕으로 맞춤형 광고를 제공합니다." : "We use your activity to show personalized ads."
+      }],
+      positives: [{ id: "privacy_contact", title: ko ? "개인정보 담당자 연락처가 있어요" : "Lists a contact for privacy questions" }],
+      dataCategories: []
+    },
+    terms: { state: "not_found" }
+  });
+}
+
+test("builds JSON and Markdown reports from analysis payload", async () => {
   const payload = buildReportPayload({
     source: {
       title: "Example Terms",
@@ -40,15 +82,18 @@ test("builds JSON and Markdown reports from analysis payload", () => {
   });
 
   const json = buildJsonReport(payload);
-  const markdown = buildMarkdownReport(payload);
+  const markdown = buildMarkdownReport(payload, { t: await translatorFor("ko"), locale: "ko" });
+  const parsed = JSON.parse(json);
 
-  assert.equal(JSON.parse(json).source.url, "https://service.example.com/privacy");
-  assert.match(markdown, /unveily Report/);
-  assert.match(markdown, /Stripe/);
-  assert.match(markdown, /GDPR\/EU/);
-  assert.match(markdown, /정책 원문 변경 감지/);
-  assert.match(markdown, /Before: We do not share personal data/);
-  assert.match(markdown, /After: We may share personal data with partners/);
+  assert.equal(parsed.source.url, "https://service.example.com/privacy");
+  // The machine-readable file keeps every analysis it was given.
+  assert.equal(parsed.analysis.network.vendorSummary[0].vendor, "Stripe");
+  assert.equal(parsed.analysis.jurisdiction.jurisdiction.label, "GDPR/EU");
+  assert.equal(parsed.analysis.policyChange.sectionChanges[0].before, "We do not share personal data.");
+  // The readable file shows the document's findings under Korean headings.
+  assert.match(markdown, /^# unveily 결과$/m);
+  assert.match(markdown, /제3자 제공/);
+  assert.match(markdown, /확인하세요/);
 });
 
 test("builds safe report file names", () => {
@@ -137,7 +182,8 @@ test("aggregates page identifiers out of exported report metadata", () => {
   assert.doesNotMatch(json, /alice|email_alice|session_alice|Alice's private dashboard/i);
 });
 
-test("escapes page-controlled Markdown syntax in exported findings", () => {
+test("escapes page-controlled Markdown syntax in exported findings", async () => {
+  const t = await translatorFor("en");
   const markdown = buildMarkdownReport(
     buildReportPayload({
       source: { title: "![tracker](https://attacker.test/pixel)", url: "https://example.com" },
@@ -154,15 +200,17 @@ test("escapes page-controlled Markdown syntax in exported findings", () => {
         ],
         policySections: []
       }
-    })
+    }),
+    { t, locale: "en" }
   );
 
   assert.doesNotMatch(markdown, /!\[tracker\]\(https:\/\/attacker\.test\/pixel\)/);
   assert.doesNotMatch(markdown, /<img src=/);
-  assert.match(markdown, /- Source: example\\\.com/);
+  assert.match(markdown, /- Page: example\\\.com/);
 });
 
-test("keeps the triggering sentence of a policy risk next to its plain-language detail", () => {
+test("keeps the triggering sentence of a policy risk next to its plain-language detail", async () => {
+  const t = await translatorFor("en");
   const markdown = buildMarkdownReport(buildReportPayload({
     source: { title: "Privacy Policy", url: "https://service.example.com/privacy" },
     policyAnalysis: {
@@ -179,9 +227,76 @@ test("keeps the triggering sentence of a policy risk next to its plain-language 
       }],
       policySections: []
     }
-  }));
+  }), { t, locale: "en" });
 
-  assert.match(markdown, /Detail: Your information can be sold to other companies/);
-  assert.match(markdown, /Evidence: We sell personal information to data brokers/);
-  assert.match(markdown, /Advice: Enter only the information this site really needs/);
+  assert.match(markdown, /What it means: Your information can be sold to other companies/);
+  assert.match(markdown, /Because of this sentence: We sell personal information to data brokers/);
+  assert.match(markdown, /What you can do: Enter only the information this site really needs/);
+});
+
+test("the Markdown export carries the verdict, under headings in the chosen language", async () => {
+  const t = await translatorFor("ko");
+  const payload = buildReportPayload(
+    { source: { title: "shop", url: "https://shop.example.com/" }, verdict: siteVerdict("ko") },
+    { t, locale: "ko" }
+  );
+  const markdown = buildMarkdownReport(payload, { t, locale: "ko" });
+  const headings = markdown.split("\n").filter((line) => line.startsWith("#"));
+
+  assert.ok(headings.length >= 5, markdown);
+  for (const heading of headings) assert.match(heading, /[가-힣]/, `heading in Korean: ${heading}`);
+  assert.match(markdown, /^## 이 사이트가 하는 일 · 주의$/m);
+  assert.match(markdown, /^## 개인정보 처리방침 · 주의$/m);
+  assert.match(markdown, /^## 이용약관$/m);
+  assert.match(markdown, /문서를 찾지 못했어요/);
+  assert.match(markdown, /광고 회사에 방문 기록을 보내요/);
+  assert.match(markdown, /연결된 주소: dis\\.criteo\\.com/);
+  assert.match(markdown, /이 문장 때문이에요: 회사는 이용 기록을 바탕으로 맞춤형 광고를 제공합니다/);
+  assert.match(markdown, /좋은 점/);
+  assert.match(markdown, /사이트 설정에서 맞춤형 광고를 끄세요/);
+  assert.doesNotMatch(markdown, /\b(?:Report|Summary|Key Risks|Generated|Source|Risk level|medium|ad_vendors|behavioral_ads)\b/);
+  assert.doesNotMatch(markdown, /\d{4}-\d{2}-\d{2}T/, "the date is written for people");
+});
+
+test("in English the Markdown export has no Korean at all", async () => {
+  const t = await translatorFor("en");
+  const payload = buildReportPayload(
+    { source: { title: "shop", url: "https://shop.example.com/" }, verdict: siteVerdict("en") },
+    { t, locale: "en" }
+  );
+  const markdown = buildMarkdownReport(payload, { t, locale: "en" });
+  assert.doesNotMatch(markdown, /[가-힣]/, markdown);
+  assert.match(markdown, /^## What this site does · Caution$/m);
+  assert.match(markdown, /Your visit is shared with ad companies/);
+});
+
+test("the JSON export keeps ids, levels and params next to the words shown", async () => {
+  const t = await translatorFor("ko");
+  const payload = buildReportPayload(
+    { source: { title: "shop", url: "https://shop.example.com/" }, verdict: siteVerdict("ko") },
+    { t, locale: "ko" }
+  );
+  const json = JSON.parse(buildJsonReport(payload));
+  assert.equal(json.language, "ko");
+  assert.equal(json.verdict.overall.level, "medium");
+  assert.equal(json.verdict.overall.levelLabel, "주의");
+  assert.equal(typeof json.verdict.overall.headline, "string");
+  assert.deepEqual(json.verdict.areas.map((area) => [area.id, area.state, area.level]), [
+    ["behavior", "ready", "medium"],
+    ["policy", "ready", "medium"],
+    ["terms", "not_found", "unknown"]
+  ]);
+  const behavior = json.verdict.areas[0];
+  assert.equal(behavior.title, "이 사이트가 하는 일");
+  assert.deepEqual(behavior.findings[0].params, { vendors: ["Criteo"], count: 1 });
+  assert.equal(behavior.findings[0].id, "ad_vendors");
+  assert.equal(behavior.findings[0].title, "광고 회사에 방문 기록을 보내요");
+  assert.deepEqual(behavior.findings[0].hosts, ["dis.criteo.com"]);
+  const policy = json.verdict.areas[1];
+  assert.equal(policy.findings[0].id, "behavioral_ads");
+  assert.equal(policy.findings[0].evidence, "회사는 이용 기록을 바탕으로 맞춤형 광고를 제공합니다.");
+  assert.deepEqual(policy.positives, [{ id: "privacy_contact", title: "개인정보 담당자 연락처가 있어요" }]);
+  assert.ok(policy.facts.every((fact) => typeof fact.key === "string" && typeof fact.text === "string"));
+  assert.equal(json.verdict.areas[2].stateLabel, "문서를 찾지 못했어요");
+  assert.ok(json.verdict.actions.some((action) => action.id === "turn_off_personalized_ads" && /맞춤형 광고/.test(action.text)));
 });

@@ -4,6 +4,11 @@ const DEFAULT_MAX_PATH_SEGMENTS = 3;
 const DEFAULT_MAX_PATH_LENGTH = 180;
 const DEFAULT_POLICY_MAX_BYTES = 1024 * 1024;
 const DEFAULT_POLICY_TIMEOUT_MS = 12_000;
+
+// A saved observation state is named by one of these i18n keys, never by
+// text in the language of the moment it was saved.
+export const OBSERVATION_SNAPSHOT_LABEL_KEYS = new Set(["snapshotLabelUser", "snapshotLabelBaseline"]);
+
 export const MAX_RAW_NETWORK_URL_LENGTH = 16 * 1024;
 
 const ALLOWED_MESSAGE_TYPES = new Set([
@@ -1017,8 +1022,9 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
     }
     if (
       message.type === "SAVE_OBSERVATION_SNAPSHOT" &&
-      message.label !== undefined &&
-      (typeof message.label !== "string" || message.label.length > 120)
+      ((message.label !== undefined &&
+        (typeof message.label !== "string" || message.label.length > 120)) ||
+        (message.labelKey !== undefined && !OBSERVATION_SNAPSHOT_LABEL_KEYS.has(message.labelKey)))
     ) {
       return { ok: false, error: "Invalid snapshot label" };
     }

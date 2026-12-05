@@ -364,3 +364,67 @@ test("every message the popup can show exists in both languages and reads plainl
   }
   await setLocalePreference("auto");
 });
+
+test("dates follow the language chosen in unveily, not Chrome's", async () => {
+  globalThis.chrome = { i18n: { getUILanguage: () => "ko", getMessage: () => "" } };
+  try {
+    const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+    moduleUrl.searchParams.set("dates", `${Date.now()}-${Math.random()}`);
+    const { formatDateTime, setLocalePreference, t } = await import(moduleUrl.href);
+    const capturedAt = "2026-12-05T12:39:00.000Z";
+
+    await setLocalePreference("en");
+    const english = formatDateTime(capturedAt);
+    assert.doesNotMatch(english, /[가-힣]/, english);
+    assert.match(english, /Dec/);
+    assert.doesNotMatch(english, /T12:39/, "not the stored ISO text");
+
+    await setLocalePreference("ko");
+    // Korean order (2026. 12. 5.); Chrome adds 오전/오후, Node's ICU may say AM/PM.
+    assert.match(formatDateTime(capturedAt), /^2026\. 12\. [56]\./);
+    assert.match(formatDateTime(capturedAt, "en"), /Dec/, "an explicit language wins");
+
+    await setLocalePreference("en");
+    assert.equal(formatDateTime("not a date"), t("notAvailable"));
+    assert.equal(formatDateTime(""), t("notAvailable"));
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+test("every message the badge, notifications, settings and saved results can show reads plainly in both languages", async () => {
+  const sources = await Promise.all(
+    ["../src/companionRuntime.js", "../src/policyMonitor.js", "../src/policySnapshots.js", "../src/report.js", "../src/options.js", "../src/vendorRules.js"].map((file) =>
+      readFile(new URL(file, import.meta.url), "utf8")
+    )
+  );
+  const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+  moduleUrl.searchParams.set("surface-messages", `${Date.now()}-${Math.random()}`);
+  const { setLocalePreference, t } = await import(moduleUrl.href);
+  const prefixes = /^(?:overlay[A-Z_]|policyChange[A-Z]|policyNotification[A-Z]|policyTextChanged|policySectionChanged|policyNewRisk|previousSavedAt|report[A-Z]|vendorCategory_|vendorRole_|snapshotLabel[A-Z])/;
+  const literals = new Set(
+    sources.flatMap((source) =>
+      [...source.matchAll(/["'`]([a-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)["'`]/g)].map((match) => match[1])
+    )
+  );
+  // Keys built from a prefix and an enum value.
+  for (const status of ["unknown", "analyzing", "paused", "excluded", "unsupported", "unavailable"]) literals.add(`overlayStatus_${status}`);
+  for (const category of ["authentication", "payment", "analytics", "advertising", "support", "error_monitoring", "cdn_security", "hosting", "security", "unknown"]) literals.add(`vendorCategory_${category}`);
+  for (const role of ["processor", "tracking", "infrastructure", "unknown"]) literals.add(`vendorRole_${role}`);
+  const keys = [...literals].filter((key) => prefixes.test(key));
+  assert.ok(keys.length >= 30, `surface message keys should be found (${keys.length})`);
+
+  const banned = {
+    ko: /관찰|정합도|origin|DOM|메타데이터|스냅샷|컴패니언|오버레이|상시|감시|스크립트|리포트|URL|습니다|입니다|합니다|됩니다|십시오/i,
+    en: /observ|\borigin\b|\bDOM\b|metadata|snapshot|companion|overlay|monitoring|\bscript\b|[가-힣]/i
+  };
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const key of keys) {
+      const message = t(key, ["1", "2"]);
+      assert.notEqual(message, key, `${locale}:${key} is missing`);
+      assert.doesNotMatch(message, banned[locale], `${locale}:${key} → ${message}`);
+    }
+  }
+  await setLocalePreference("auto");
+});

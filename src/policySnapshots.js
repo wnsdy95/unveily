@@ -1,7 +1,12 @@
-import { localeCode, t } from "./i18n.js";
+import { formatDateTime, t } from "./i18n.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 
 export const POLICY_SNAPSHOTS_KEY = "policySnapshots";
+// The analyzer rules a snapshot's risk ids come from (ruling R8). Version 1
+// (no field) is every snapshot saved before the clear-verdicts rules; its ids
+// (broad_data_sharing, children, …) cannot be compared with today's.
+export const POLICY_RULES_VERSION = 2;
+const POLICY_DOCUMENT_KINDS = new Set(["privacy", "terms"]);
 export const POLICY_CHECK_HEALTH_KEY = "policyCheckHealth";
 export const POLICY_CHECK_ERROR_CATEGORIES = Object.freeze([
   "network",
@@ -99,6 +104,42 @@ export async function savePolicySnapshot(snapshot) {
       [NOTIFIED_POLICY_CHANGES_KEY]: notifiedChanges,
       [POLICY_CHECK_HEALTH_KEY]: policyCheckHealth
     });
+  });
+}
+
+// Ruling R8: replaces a baseline saved under other rules with `next`, a fresh
+// snapshot of the same URL, without a notification. Only while the stored
+// baseline is still `previous`: a baseline the user re-saved or deleted
+// meanwhile is left alone. Clears that URL's notification and check records
+// like a save does; the caller then records the check as a success.
+export async function rebaselinePolicySnapshot(previous, next) {
+  return withPolicyStorageLock(async () => {
+    const snapshots = await loadPolicySnapshotsUnlocked();
+    if (!snapshots) return false;
+    const normalizedNext = sanitizePolicySnapshot(next, next?.key);
+    const key = normalizedNext?.key;
+    const live = key ? snapshots[key] : null;
+    if (
+      !live ||
+      key !== normalizePolicyUrl(previous?.key || previous?.url) ||
+      String(live.capturedAt) !== String(previous?.capturedAt || "") ||
+      String(live.textHash).toLowerCase() !== String(previous?.textHash || "").toLowerCase()
+    ) {
+      return false;
+    }
+    snapshots[key] = normalizedNext;
+    const stored = await readPolicyStorage([NOTIFIED_POLICY_CHANGES_KEY, POLICY_CHECK_HEALTH_KEY]);
+    if (!stored) return false;
+    const notifiedChanges = sanitizeNotificationDedupe(stored[NOTIFIED_POLICY_CHANGES_KEY]);
+    const policyCheckHealth = sanitizePolicyCheckHealth(stored[POLICY_CHECK_HEALTH_KEY], snapshots);
+    delete notifiedChanges[key];
+    delete policyCheckHealth[key];
+    await writePolicyStorage({
+      [POLICY_SNAPSHOTS_KEY]: prunePolicySnapshots(snapshots),
+      [NOTIFIED_POLICY_CHANGES_KEY]: notifiedChanges,
+      [POLICY_CHECK_HEALTH_KEY]: policyCheckHealth
+    });
+    return true;
   });
 }
 
@@ -274,9 +315,9 @@ export async function createPolicySnapshot({ title, url, text, policyAnalysis })
           .slice(0, 20)
           .map((item) => String(item?.excerpt || "").slice(0, 1_200))
           .join("\n");
+        // Ids only: a stored name would replay the language it was saved in.
         return {
           id: section?.id,
-          label: section?.label,
           found: section?.found,
           hash: await hashTextSecure(evidenceText),
           legacyHash: hashText(evidenceText),
@@ -291,6 +332,8 @@ export async function createPolicySnapshot({ title, url, text, policyAnalysis })
     origin: originFromUrl(canonicalUrl),
     title: title || "",
     url: canonicalUrl,
+    kind: POLICY_DOCUMENT_KINDS.has(policyAnalysis?.kind) ? policyAnalysis.kind : "",
+    rulesVersion: POLICY_RULES_VERSION,
     capturedAt: new Date().toISOString(),
     textHash,
     hashAlgorithm: textHash.length === 64 ? "sha256" : "fnv1a64",
@@ -316,6 +359,20 @@ export function comparePolicySnapshot(previous, current) {
     };
   }
 
+  if (snapshotRulesVersion(previous) !== snapshotRulesVersion(current)) {
+    // Risk ids from other rules would all read as new or removed risks; the
+    // caller re-baselines silently instead (ruling R8).
+    return {
+      hasPrevious: true,
+      changed: false,
+      rulesChanged: true,
+      previousCapturedAt: previous.capturedAt,
+      sectionChanges: [],
+      riskChanges: { added: [], removed: [] },
+      findings: []
+    };
+  }
+
   const sectionChanges = compareSections(previous.policySections || [], current.policySections || []);
   const riskChanges = compareRiskIds(previous.riskSummary?.riskIds || [], current.riskSummary?.riskIds || []);
   const textChanged = !compatibleHashesEqual(
@@ -336,7 +393,7 @@ export function comparePolicySnapshot(previous, current) {
       id: "policy_text_changed",
       severity: "medium",
       title: t("policyTextChangedTitle"),
-      detail: `${t("previousSavedAt")}: ${formatDate(previous.capturedAt)}`,
+      detail: `${t("previousSavedAt")}: ${formatDateTime(previous.capturedAt)}`,
       advice: t("policyTextChangedAdvice")
     });
   }
@@ -346,7 +403,7 @@ export function comparePolicySnapshot(previous, current) {
       id: "policy_sections_changed",
       severity: sectionChanges.some((change) => isHighImpactSectionChange(change)) ? "high" : "medium",
       title: t("policySectionChangedTitle"),
-      detail: sectionChanges.map((change) => `${change.label}: ${localizedChangeType(change.changeType)}`).join(" / "),
+      params: { sections: sectionChanges.map(({ id, changeType }) => ({ id, changeType })) },
       advice: t("policySectionChangedAdvice")
     });
   }
@@ -356,7 +413,7 @@ export function comparePolicySnapshot(previous, current) {
       id: "policy_new_risks_added",
       severity: "high",
       title: t("policyNewRiskTitle"),
-      detail: riskChanges.added.join(", "),
+      params: { riskIds: riskChanges.added },
       advice: t("policyNewRiskAdvice")
     });
   }
@@ -371,29 +428,9 @@ export function comparePolicySnapshot(previous, current) {
   };
 }
 
-function formatDate(value) {
-  if (!value) return t("notAvailable");
-  try {
-    return new Intl.DateTimeFormat(localeCode(), {
-      dateStyle: "medium",
-      timeStyle: "short"
-    }).format(new Date(value));
-  } catch {
-    return String(value);
-  }
-}
-
-function localizedChangeType(changeType) {
-  switch (changeType) {
-    case "added":
-      return t("changeTypeAdded");
-    case "removed":
-      return t("changeTypeRemoved");
-    case "modified":
-      return t("changeTypeModified");
-    default:
-      return changeType || t("notAvailable");
-  }
+function snapshotRulesVersion(snapshot) {
+  const version = snapshot?.rulesVersion;
+  return Number.isSafeInteger(version) && version >= 1 ? version : 1;
 }
 
 function isHighImpactSectionChange(change) {
@@ -525,7 +562,6 @@ function sanitizePolicySnapshot(snapshot, fallbackUrl = "") {
       const storedLegacyHash = String(section.legacyHash || "");
       return {
         id: String(section.id || "").slice(0, 80),
-        label: String(section.label || "").slice(0, 160),
         found: Boolean(section.found),
         hash: normalizedHash,
         legacyHash: /^[a-f0-9]{16}$/i.test(storedLegacyHash)
@@ -561,6 +597,8 @@ function sanitizePolicySnapshot(snapshot, fallbackUrl = "") {
     origin: originFromUrl(canonicalUrl),
     title: String(snapshot.title || "").slice(0, 300),
     url: canonicalUrl,
+    kind: POLICY_DOCUMENT_KINDS.has(snapshot.kind) ? snapshot.kind : "",
+    rulesVersion: snapshotRulesVersion(snapshot),
     capturedAt,
     textHash: normalizedTextHash,
     hashAlgorithm: normalizedTextHash.length === 64 ? "sha256" : "fnv1a64",
@@ -685,14 +723,15 @@ function compareSections(previousSections, currentSections) {
       const previous = previousById.get(id);
       const current = currentById.get(id);
 
-      if (!previous && current?.found) return { id, label: current.label, changeType: "added" };
-      if (previous?.found && !current?.found) return { id, label: previous.label, changeType: "removed" };
+      // Ids only: names are made at display time, in the chosen language.
+      if (!previous && current?.found) return { id, changeType: "added" };
+      if (previous?.found && !current?.found) return { id, changeType: "removed" };
       if (
         previous?.found &&
         current?.found &&
         !compatibleHashesEqual(previous.hash, current.hash, previous.legacyHash, current.legacyHash)
       ) {
-        return { id, label: current.label, changeType: "modified", before: previous.excerpt, after: current.excerpt };
+        return { id, changeType: "modified", before: previous.excerpt, after: current.excerpt };
       }
 
       return null;

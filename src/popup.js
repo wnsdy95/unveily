@@ -26,6 +26,7 @@ import {
   applyI18n,
   applyI18nWithoutStorage,
   getLocalePreference,
+  localeCode,
   setLocalePreference,
   t
 } from "./i18n.js";
@@ -1593,24 +1594,36 @@ async function checkSavedPoliciesNow() {
 
 // --- Export ------------------------------------------------------------------
 
-// Built at export time from the current inputs, in the current language.
+// Built at export time from the current inputs, in the current language:
+// the verdict (levels, findings with their sentence, actions) and, for
+// machines, the analysed document.
 function buildExportPayload() {
   if (viewMode === "paste") {
     const pasteAnalysis = currentPasteAnalysis();
     if (!pasteAnalysis?.ok) return null;
-    return buildReportPayload({
-      source: { title: t("pastedTextSource"), url: "", type: "pasted-text" },
-      policyAnalysis: pasteAnalysis
-    });
+    return buildReportPayload(
+      {
+        source: { title: t("pastedTextSource"), url: "", type: "pasted-text" },
+        policyAnalysis: pasteAnalysis,
+        verdict: pasteDocumentVerdict(pasteAnalysis)
+      },
+      exportOptions()
+    );
   }
   if (!lastInputs) return null;
   const { policy, terms, verdict } = computeSiteAnalysis(lastInputs);
-  const payload = buildReportPayload({
-    source: { title: lastInputs.title, url: lastInputs.pageUrl, type: "page" },
-    policyAnalysis: policy?.ok ? policy : terms?.ok ? terms : null
-  });
-  payload.verdict = verdict;
-  return payload;
+  return buildReportPayload(
+    {
+      source: { title: lastInputs.title, url: lastInputs.pageUrl, type: "page" },
+      policyAnalysis: policy?.ok ? policy : terms?.ok ? terms : null,
+      verdict
+    },
+    exportOptions()
+  );
+}
+
+function exportOptions() {
+  return { ...viewOptions(), locale: localeCode() };
 }
 
 function exportLatestReport(format) {
@@ -1628,7 +1641,7 @@ function exportLatestReport(format) {
     return;
   }
 
-  const content = buildMarkdownReport(payload);
+  const content = buildMarkdownReport(payload, exportOptions());
   const fileName = buildReportFileName(payload.source, "md");
   downloadTextFile(content, fileName, "text/markdown;charset=utf-8");
   setStatus(t("statusResultSaved"));
@@ -1663,7 +1676,8 @@ async function saveObservationSnapshot() {
       tabId: tab.id,
       documentId: pageContext.documentId,
       documentFingerprint,
-      label: t("snapshotUserBaseline")
+      // A key, not text: the stored label must not replay today's language.
+      labelKey: "snapshotLabelUser"
     });
     if (!isCurrentAnalysis(generation)) return;
     if (response?.code === "STALE_PAGE") {
@@ -1730,6 +1744,16 @@ function currentPasteAnalysis() {
   return text.trim() ? analyzePolicy(text) : null;
 }
 
+// A pasted document is judged alone: one area, the one its kind belongs to.
+function pasteDocumentVerdict(analysis) {
+  const kind = analysis.kind === "terms" ? "terms" : "privacy";
+  const verdict = buildVerdict({
+    policy: kind === "privacy" ? analysis : { state: "not_found" },
+    terms: kind === "terms" ? analysis : { state: "not_found" }
+  });
+  return { ...verdict, areas: [verdict.areas.find((item) => item.id === AREA_FOR_KIND[kind])] };
+}
+
 // Pasted text is its own view: it never replaces or invalidates the site
 // analysis, whose documents may still be loading behind it.
 function renderPaste() {
@@ -1743,13 +1767,8 @@ function renderPaste() {
     renderMenu();
     return;
   }
-  const kind = analysis.kind === "terms" ? "terms" : "privacy";
-  const verdict = buildVerdict({
-    policy: kind === "privacy" ? analysis : { state: "not_found" },
-    terms: kind === "terms" ? analysis : { state: "not_found" }
-  });
-  const area = verdict.areas.find((item) => item.id === AREA_FOR_KIND[kind]);
-  const documentVerdict = { ...verdict, areas: [area] };
+  const documentVerdict = pasteDocumentVerdict(analysis);
+  const [area] = documentVerdict.areas;
   const view = viewOptions();
   verdictEl.innerHTML = renderVerdict(documentVerdict, view);
   areasEl.innerHTML = renderArea(area, { ...view, expanded: true });

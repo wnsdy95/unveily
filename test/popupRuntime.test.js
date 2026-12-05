@@ -151,7 +151,7 @@ async function startPopup({
   const titleElement = new FakeElement("title");
   titleElement.dataset.i18n = "appName";
   const documentListeners = new Map();
-  const state = { messages: [], createdTabs: [], fetches: [], openedOptions: 0 };
+  const state = { messages: [], createdTabs: [], fetches: [], openedOptions: 0, downloads: [] };
   const tab = { id: 7, windowId: 1, url: page.url || PAGE_URL, title: page.title || "Example Shop", status: "complete" };
   const pageResponse = {
     title: tab.title,
@@ -276,6 +276,7 @@ async function startPopup({
     popupBody,
     {
       ...popupImports,
+      downloadTextFile: (content, fileName, mimeType) => state.downloads.push({ content, fileName, mimeType }),
       chrome: fakeChrome,
       document: fakeDocument,
       window: { setTimeout, clearTimeout },
@@ -601,5 +602,48 @@ test("a tab whose load was not watched says so instead of judging cookies alone"
   assert.match(areaHtml(popup, "behavior"), /아직 살펴본 활동이 없어요/);
   assert.match(popup.element("verdict").innerHTML, /data-level="unknown"/);
   assert.doesNotMatch(popup.element("verdict").innerHTML + popup.element("areas").innerHTML, /관찰/);
+  await setLocalePreference("auto");
+});
+
+test("saved results carry the verdict in the language chosen when saving", async () => {
+  const popup = await startPopup({
+    locale: "ko",
+    fetchSiteDocument: (message) =>
+      message.url === PRIVACY_URL ? fetched(PRIVACY_URL, "privacy", PRIVACY_TEXT) : fetched(TERMS_URL, "terms", TERMS_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready" && areaState(popup, "terms") === "ready", "both documents");
+
+  await popup.element("moreMenu").dispatch("click", { target: control({ action: "export-markdown" }) });
+  const korean = popup.state.downloads.at(-1);
+  assert.match(korean.fileName, /\.md$/);
+  const headings = korean.content.split("\n").filter((line) => line.startsWith("#"));
+  assert.ok(headings.length >= 4, korean.content);
+  for (const heading of headings) assert.match(heading, /[가-힣]/, heading);
+  assert.match(korean.content, /^## 이 사이트가 하는 일/m);
+  assert.match(korean.content, /^## 개인정보 처리방침/m);
+  assert.match(korean.content, /^## 이용약관/m);
+  assert.match(korean.content, /맞춤형 광고/);
+
+  await popup.element("moreMenu").dispatch("change", { target: control({ action: "language" }, { value: "en" }) });
+  await popup.element("moreMenu").dispatch("click", { target: control({ action: "export-json" }) });
+  const json = JSON.parse(popup.state.downloads.at(-1).content);
+  assert.equal(json.language, "en");
+  assert.deepEqual(json.verdict.areas.map((area) => area.id), ["behavior", "policy", "terms"]);
+  assert.ok(json.verdict.areas[1].findings.some((finding) => finding.id === "behavioral_ads"));
+  assert.doesNotMatch(JSON.stringify(json.verdict), /[가-힣]/);
+
+  await popup.element("moreMenu").dispatch("click", { target: control({ action: "export-markdown" }) });
+  assert.doesNotMatch(popup.state.downloads.at(-1).content, /[가-힣]/);
+  await setLocalePreference("auto");
+});
+
+test("a saved baseline is sent with a label key, not text in today's language", async () => {
+  const popup = await startPopup({ locale: "ko", fetchSiteDocument: () => ({ ok: false, code: "FETCH_FAILED" }) });
+  await waitUntil(() => areaState(popup, "behavior") === "ready", "the site verdict");
+  await popup.element("moreMenu").dispatch("click", { target: control({ action: "save-baseline" }) });
+  await waitUntil(() => popup.state.messages.some((message) => message.type === "SAVE_OBSERVATION_SNAPSHOT"), "the save");
+  const saved = popup.state.messages.find((message) => message.type === "SAVE_OBSERVATION_SNAPSHOT");
+  assert.equal(saved.labelKey, "snapshotLabelUser");
+  assert.equal("label" in saved, false);
   await setLocalePreference("auto");
 });

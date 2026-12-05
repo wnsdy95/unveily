@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   POLICY_CHECK_ERROR_CATEGORIES,
   POLICY_CHECK_HEALTH_KEY,
+  POLICY_RULES_VERSION,
   comparePolicySnapshot,
   createPolicySnapshot,
   deletePolicySnapshot,
@@ -15,6 +16,7 @@ import {
   normalizePolicyText,
   originFromUrl,
   prunePolicySnapshots,
+  rebaselinePolicySnapshot,
   recordPolicyCheckResults,
   savePolicySnapshot,
   withPolicyStorageLock
@@ -753,4 +755,145 @@ test("prunes snapshots by serialized byte budget as well as count", () => {
 
   const pruned = prunePolicySnapshots(snapshots, 50, 500);
   assert.deepEqual(Object.keys(pruned), ["https://new.example/privacy"]);
+});
+
+function memoryPolicyStorage(stored) {
+  return {
+    storage: {
+      local: {
+        async setAccessLevel() {},
+        async get(keys) {
+          const requestedKeys = Array.isArray(keys) ? keys : [keys];
+          return Object.fromEntries(
+            requestedKeys
+              .filter((key) => Object.prototype.hasOwnProperty.call(stored, key))
+              .map((key) => [key, structuredClone(stored[key])])
+          );
+        },
+        async set(value) {
+          Object.assign(stored, structuredClone(value));
+        }
+      }
+    }
+  };
+}
+
+test("snapshots store ids, a rules version and the document kind, never section names", async () => {
+  const snapshot = await createPolicySnapshot({
+    title: "Terms",
+    url: "https://service.example.com/terms",
+    text: "These terms apply.",
+    policyAnalysis: {
+      kind: "terms",
+      level: "high",
+      risks: [{ id: "forced_arbitration" }],
+      policySections: [{ id: "dispute_liability", label: "분쟁/책임 제한", found: true, evidence: [{ excerpt: "Arbitration." }] }]
+    }
+  });
+  assert.equal(POLICY_RULES_VERSION, 2);
+  assert.equal(snapshot.rulesVersion, POLICY_RULES_VERSION);
+  assert.equal(snapshot.kind, "terms");
+  assert.equal("label" in snapshot.policySections[0], false);
+  assert.doesNotMatch(JSON.stringify(snapshot), /분쟁/);
+
+  const stored = {
+    policySnapshots: {
+      [snapshot.key]: { ...snapshot, kind: "<script>", rulesVersion: "2", policySections: [{ ...snapshot.policySections[0], label: "분쟁/책임 제한" }] },
+      "https://legacy.example/privacy": { url: "https://legacy.example/privacy", capturedAt: "2026-01-01T00:00:00.000Z" }
+    }
+  };
+  globalThis.chrome = memoryPolicyStorage(stored);
+  try {
+    const loaded = await loadPolicySnapshots();
+    assert.equal(loaded[snapshot.key].kind, "");
+    assert.equal(loaded[snapshot.key].rulesVersion, 1, "only an integer version counts");
+    assert.equal("label" in loaded[snapshot.key].policySections[0], false);
+    assert.equal(loaded["https://legacy.example/privacy"].rulesVersion, 1, "a snapshot saved before versions is version 1");
+  } finally {
+    delete globalThis.chrome;
+  }
+});
+
+test("section changes carry ids only, so a removed section is named in today's language", () => {
+  const previous = {
+    rulesVersion: POLICY_RULES_VERSION,
+    textHash: "a",
+    policySections: [{ id: "third_party", label: "제3자 제공", found: true, hash: "1" }],
+    riskSummary: { riskIds: [] }
+  };
+  const current = { rulesVersion: POLICY_RULES_VERSION, textHash: "b", policySections: [], riskSummary: { riskIds: ["behavioral_ads"] } };
+  const result = comparePolicySnapshot(previous, current);
+  assert.deepEqual(result.sectionChanges, [{ id: "third_party", changeType: "removed" }]);
+  assert.doesNotMatch(JSON.stringify(result), /제3자 제공/);
+  for (const finding of result.findings) {
+    assert.doesNotMatch(`${finding.title} ${finding.detail || ""}`, /behavioral_ads|third_party/, finding.id);
+  }
+  assert.deepEqual(result.findings.find((finding) => finding.id === "policy_new_risks_added").params, { riskIds: ["behavioral_ads"] });
+});
+
+// Ruling R8: snapshots saved before this release hold old risk ids
+// (broad_data_sharing, children, …). Comparing them with today's rules would
+// announce every new id as a "new risk", so a version change re-baselines.
+test("a snapshot from older rules is not compared: it is re-baselined silently", async () => {
+  const oldSnapshot = {
+    key: "https://example.com/privacy",
+    url: "https://example.com/privacy",
+    capturedAt: "2026-05-01T00:00:00.000Z",
+    textHash: "a".repeat(64),
+    policySections: [],
+    riskSummary: { level: "high", riskIds: ["broad_data_sharing", "children"] }
+  };
+  const fresh = await createPolicySnapshot({
+    title: "Privacy",
+    url: oldSnapshot.url,
+    text: "Privacy Policy. We show personalized ads.",
+    policyAnalysis: { kind: "privacy", level: "medium", risks: [{ id: "behavioral_ads" }], policySections: [] }
+  });
+
+  const comparison = comparePolicySnapshot(oldSnapshot, fresh);
+  assert.equal(comparison.hasPrevious, true);
+  assert.equal(comparison.changed, false);
+  assert.equal(comparison.rulesChanged, true);
+  assert.deepEqual(comparison.riskChanges, { added: [], removed: [] });
+  assert.deepEqual(comparison.findings, []);
+
+  const stored = {
+    policySnapshots: { [oldSnapshot.key]: oldSnapshot },
+    notifiedPolicyChanges: { [oldSnapshot.key]: "old-dedupe" },
+    [POLICY_CHECK_HEALTH_KEY]: {
+      [oldSnapshot.key]: { lastAttemptAt: "2026-05-02T00:00:00.000Z", lastSuccessAt: "", consecutiveFailures: 2, errorCategory: "network" }
+    }
+  };
+  globalThis.chrome = memoryPolicyStorage(stored);
+  try {
+    const live = (await loadPolicySnapshots())[oldSnapshot.key];
+    assert.equal(await rebaselinePolicySnapshot(live, fresh), true);
+    const replaced = stored.policySnapshots[oldSnapshot.key];
+    assert.equal(replaced.rulesVersion, POLICY_RULES_VERSION);
+    assert.equal(replaced.capturedAt, fresh.capturedAt);
+    assert.deepEqual(replaced.riskSummary.riskIds, ["behavioral_ads"]);
+    assert.equal(stored.notifiedPolicyChanges[oldSnapshot.key], undefined);
+    assert.equal(stored[POLICY_CHECK_HEALTH_KEY][oldSnapshot.key], undefined);
+
+    // The check that re-baselined records a normal success for the new baseline.
+    const health = await recordPolicyCheckResults(
+      [{ snapshotKey: oldSnapshot.key, ok: true, baselineCapturedAt: fresh.capturedAt }],
+      "2026-12-06T00:00:00.000Z"
+    );
+    assert.deepEqual(health[oldSnapshot.key], {
+      lastAttemptAt: "2026-12-06T00:00:00.000Z",
+      lastSuccessAt: "2026-12-06T00:00:00.000Z",
+      consecutiveFailures: 0,
+      errorCategory: ""
+    });
+
+    // A baseline the user re-saved or deleted meanwhile is left alone.
+    assert.equal(await rebaselinePolicySnapshot(live, { ...fresh, capturedAt: "2026-12-07T00:00:00.000Z" }), false);
+    assert.equal(stored.policySnapshots[oldSnapshot.key].capturedAt, fresh.capturedAt);
+    await deletePolicySnapshot(oldSnapshot.key);
+    assert.equal(await rebaselinePolicySnapshot(replaced, fresh), false);
+    assert.equal(stored.policySnapshots[oldSnapshot.key], undefined);
+  } finally {
+    delete globalThis.chrome;
+  }
 });

@@ -9,6 +9,7 @@ import {
   shouldNotifyPolicyChange
 } from "../src/policyMonitor.js";
 import { normalizePolicyText } from "../src/policySnapshots.js";
+import { policySectionTitle, riskTitle } from "../src/analyzer.js";
 
 test("extracts readable policy text from html", () => {
   const text = extractPolicyTextFromHtml(`
@@ -167,7 +168,7 @@ test("builds notification message and dedupe key", () => {
     textHash: "abc"
   };
   const change = {
-    sectionChanges: [{ id: "cookies_tracking", label: "쿠키/행태정보", changeType: "added" }],
+    sectionChanges: [{ id: "cookies_tracking", changeType: "added" }],
     riskChanges: { added: ["behavioral_ads"] }
   };
 
@@ -175,7 +176,62 @@ test("builds notification message and dedupe key", () => {
   const key = buildPolicyChangeDedupeKey(snapshot.origin, change, snapshot);
 
   assert.match(notification.message, /example.com/);
-  assert.match(notification.message, /쿠키\/행태정보/);
   assert.match(key, /^[a-f0-9]{16}$/);
   assert.equal(key, buildPolicyChangeDedupeKey(snapshot.origin, change, snapshot));
+});
+
+async function translatorFor(locale) {
+  const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+  moduleUrl.searchParams.set("notification", `${locale}-${Math.random()}`);
+  const i18n = await import(moduleUrl.href);
+  await i18n.setLocalePreference(locale);
+  // Each module instance keeps its own language, so this t stays in `locale`.
+  return i18n.t;
+}
+
+test("a policy-change notification names new risks and changed parts in words, in the chosen language", async () => {
+  const snapshot = { origin: "https://example.com", url: "https://example.com/privacy", textHash: "abc", kind: "privacy" };
+  const change = {
+    hasPrevious: true,
+    changed: true,
+    // A removed section carries no stored label: its name comes from its id now.
+    sectionChanges: [
+      { id: "third_party", changeType: "removed", label: "제3자 제공" },
+      { id: "retention", changeType: "modified" }
+    ],
+    riskChanges: { added: ["behavioral_ads"], removed: [] }
+  };
+
+  const en = buildPolicyChangeNotification(snapshot, change, {
+    t: await translatorFor("en"),
+    riskTitle: (id) => riskTitle(id, "en"),
+    sectionLabel: (id) => policySectionTitle(id, "en")
+  });
+  assert.match(en.message, /personalized/i, en.message);
+  assert.doesNotMatch(`${en.title} ${en.message}`, /behavioral_ads|third_party|[가-힣]/, en.message);
+  assert.match(en.message, /example\.com/);
+  assert.match(en.title, /privacy policy/i);
+
+  const ko = buildPolicyChangeNotification(snapshot, change, {
+    t: await translatorFor("ko"),
+    riskTitle: (id) => riskTitle(id, "ko"),
+    sectionLabel: (id) => policySectionTitle(id, "ko")
+  });
+  assert.equal(ko.title, "저장한 처리방침이 바뀌었어요");
+  assert.match(ko.message, /새로 생긴 내용: 맞춤형 광고/, ko.message);
+  assert.doesNotMatch(ko.message, /behavioral_ads|third_party|제3자 제공/, ko.message);
+
+  const terms = buildPolicyChangeNotification({ ...snapshot, kind: "terms" }, change, { t: await translatorFor("ko") });
+  assert.equal(terms.title, "저장한 약관이 바뀌었어요");
+});
+
+test("a risk id without a title is never shown raw", async () => {
+  const t = await translatorFor("en");
+  const notification = buildPolicyChangeNotification(
+    { origin: "https://example.com", url: "https://example.com/privacy" },
+    { sectionChanges: [], riskChanges: { added: ["broad_data_sharing", "children"] } },
+    { t, riskTitle: (id) => riskTitle(id, "en") }
+  );
+  assert.doesNotMatch(notification.message, /broad_data_sharing|children/);
+  assert.match(notification.message, /example\.com/);
 });

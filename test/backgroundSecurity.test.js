@@ -1302,3 +1302,19 @@ test("consent-record cookie names are fixed vendor names and are kept as they ar
   }
   assert.equal(minimizeDynamicIdentifier("euconsent-v2_alice"), "consent__identifier__");
 });
+
+test("a saved observation state names its label by key, never by stored text", () => {
+  const runtimeId = "extension-id";
+  const sender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const context = {
+    type: "SAVE_OBSERVATION_SNAPSHOT",
+    tabId: 9,
+    documentId: "current-document",
+    documentFingerprint: documentUrlFingerprint("https://example.com/privacy")
+  };
+  assert.equal(validateRuntimeMessage({ ...context, labelKey: "snapshotLabelUser" }, sender, runtimeId).ok, true);
+  assert.equal(validateRuntimeMessage({ ...context, labelKey: "snapshotLabelBaseline" }, sender, runtimeId).ok, true);
+  for (const labelKey of ["사용자 기준", "statusBaselineSaved", "", 7, null]) {
+    assert.equal(validateRuntimeMessage({ ...context, labelKey }, sender, runtimeId).ok, false, String(labelKey));
+  }
+});

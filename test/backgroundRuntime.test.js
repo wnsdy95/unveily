@@ -5,6 +5,7 @@ import { documentUrlFingerprint } from "../src/backgroundSecurity.js";
 import { ANALYSIS_MODE_PREFERENCE_KEY } from "../src/analysisModePreference.js";
 import {
   POLICY_CHECK_HEALTH_KEY,
+  POLICY_RULES_VERSION,
   POLICY_SNAPSHOTS_KEY,
   createPolicySnapshot,
   normalizePolicyUrl
@@ -761,10 +762,15 @@ test("background isolates same-route navigations and rejects stale-document requ
   assert.equal(companionMessage.message.state.level, "medium");
   assert.equal(companionMessage.message.state.score, 40);
   assert.equal(companionMessage.message.state.source, "page-analysis");
+  // Besides the state, only the badge's words travel: no page address, title
+  // or document identity.
+  const { labels, ...stateMessage } = companionMessage.message;
   assert.doesNotMatch(
-    JSON.stringify(companionMessage.message),
+    JSON.stringify(stateMessage),
     /https?:|url|title|label|document|fingerprint/i
   );
+  assert.deepEqual(Object.keys(labels).sort(), ["ariaLabel", "levelText", "title"]);
+  assert.doesNotMatch(Object.values(labels).join(" "), /https?:|example|document|fingerprint/i);
   const invalidOverlayRequest = await sendRuntimeMessageFromSender(
     onMessage,
     { type: "GET_COMPANION_OVERLAY_STATE", tabId: 7 },
@@ -1411,12 +1417,32 @@ async function verifySiteDocumentFetching(mock, onMessage) {
   }
 }
 
+// One worker for the badge and language tests: every query-string copy of
+// background.js counts as a separate file in the coverage totals.
+let sharedWorker = null;
+async function sharedBackground() {
+  if (!sharedWorker) {
+    const mock = createChromeMock();
+    // Chrome itself is in Korean; the language tests pick English inside unveily.
+    mock.chrome.i18n.getUILanguage = () => "ko";
+    mock.chrome.i18n.getMessage = (key) => ({ companionHighRisk: "높은 위험", companionUnknown: "알 수 없음" })[key] || "";
+    mock.notifications = [];
+    mock.chrome.notifications.create = async (id, options) => {
+      mock.notifications.push({ id, ...options });
+    };
+    mock.localData.observationSettings = { enabled: true, excludedOrigins: [] };
+    mock.localData.companionOverlayEnabled = true;
+    globalThis.chrome = mock.chrome;
+    await import(`../src/background.js?shared-test=${Date.now()}`);
+    await flushBackgroundWork();
+    sharedWorker = { mock, onMessage: mock.channels.message.listeners[0] };
+  }
+  globalThis.chrome = sharedWorker.mock.chrome;
+  return sharedWorker;
+}
+
 test("the toolbar badge shows one word and colour per verdict level, and nothing before one", async () => {
-  const mock = createChromeMock();
-  globalThis.chrome = mock.chrome;
-  await import(`../src/background.js?badge-test=${Date.now()}`);
-  await flushBackgroundWork();
-  const onMessage = mock.channels.message.listeners[0];
+  const { mock, onMessage } = await sharedBackground();
   const url = mock.tabs.get(7).url;
   const scores = { low: 15, medium: 50, high: 85, unknown: null };
   for (const [level, text, color] of [
@@ -1447,5 +1473,129 @@ test("the toolbar badge shows one word and colour per verdict level, and nothing
       { tabId: 7, color }
     ], level);
     for (const earlier of mock.badges.slice(0, -2)) assert.equal(earlier.text, "", level);
+  }
+});
+
+function changeLanguage(mock, locale) {
+  for (const listener of mock.chrome.storage.onChanged.listeners) {
+    listener({ uiLocaleOverride: { newValue: locale } }, "local");
+  }
+}
+
+test("background language: the badge labels, notifications and old saved documents follow the chosen language and today's rules", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const notifications = mock.notifications;
+  const url = mock.tabs.get(7).url;
+
+  try {
+    // The on-page badge: labels come from the worker in the chosen language.
+    mock.tabMessages.length = 0;
+    changeLanguage(mock, "en");
+    await flushBackgroundWork();
+    await flushBackgroundWork();
+    const englishBroadcast = mock.tabMessages.find(
+      (entry) => entry.tabId === 7 && entry.message.type === "COMPANION_OVERLAY_VISIBILITY"
+    );
+    assert.ok(englishBroadcast, "a language change re-sends the badge text to open pages");
+    assert.deepEqual(Object.keys(englishBroadcast.message.labels).sort(), ["ariaLabel", "levelText", "title"]);
+    assert.doesNotMatch(JSON.stringify(englishBroadcast.message.labels), /[가-힣]/);
+
+    const published = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId: 7,
+      indicator: {
+        level: "high",
+        score: 84,
+        source: "popup-page",
+        url,
+        documentFingerprint: documentUrlFingerprint(url),
+        documentId: "document-one"
+      }
+    });
+    assert.equal(published.ok, true, JSON.stringify(published));
+    await flushBackgroundWork();
+    const stateMessage = mock.tabMessages.findLast(
+      (entry) => entry.tabId === 7 && entry.message.type === "COMPANION_OVERLAY_STATE"
+    );
+    assert.equal(stateMessage.message.state.score, 84);
+    assert.match(stateMessage.message.labels.ariaLabel, /High.*84\/100/);
+    assert.doesNotMatch(stateMessage.message.labels.ariaLabel, /[가-힣]/);
+    // Labels carry words only: nothing that identifies the page.
+    assert.doesNotMatch(Object.values(stateMessage.message.labels).join(" "), /https?:|example|document/i);
+
+    const englishState = await readCompanionState(mock, onMessage, 7);
+    assert.equal(englishState.ok, true);
+    assert.match(englishState.labels.ariaLabel, /High/);
+
+    mock.tabMessages.length = 0;
+    changeLanguage(mock, "ko");
+    await flushBackgroundWork();
+    await flushBackgroundWork();
+    const koreanBroadcast = mock.tabMessages.find(
+      (entry) => entry.tabId === 7 && entry.message.type === "COMPANION_OVERLAY_VISIBILITY"
+    );
+    assert.match(koreanBroadcast.message.labels.ariaLabel, /높음.*84\/100/);
+
+    // Saved documents: a new risk is named in words, in the chosen language.
+    changeLanguage(mock, "en");
+    await flushBackgroundWork();
+    const savedText = ["Privacy Policy", "We collect your email address to provide the service.", "We keep it for 30 days."].join("\n");
+    const changedText = ["Privacy Policy", "We collect your email address to provide the service.", "We use your activity to personalize the ads you see."].join("\n");
+    const currentUrl = "https://example.com/privacy-current";
+    const oldUrl = "https://example.com/privacy-old-rules";
+    const current = await createPolicySnapshot({
+      title: "Privacy",
+      url: currentUrl,
+      text: savedText,
+      policyAnalysis: analyzePolicy(savedText)
+    });
+    // Saved by an earlier version: old rule ids and no rules version.
+    const old = await createPolicySnapshot({
+      title: "Privacy",
+      url: oldUrl,
+      text: savedText,
+      policyAnalysis: analyzePolicy(savedText)
+    });
+    delete old.rulesVersion;
+    old.riskSummary.riskIds = ["broad_data_sharing", "children", "policy_change"];
+    mock.localData[POLICY_SNAPSHOTS_KEY] = { [current.key]: current, [old.key]: old };
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () =>
+      new Response(changedText, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+    let result;
+    try {
+      result = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.checked, 2);
+    assert.equal(result.failed, 0);
+
+    assert.equal(notifications.length, 1, JSON.stringify(notifications));
+    assert.equal(notifications[0].title, "A privacy policy you saved has changed");
+    assert.match(notifications[0].message, /personalized/i);
+    assert.doesNotMatch(`${notifications[0].title} ${notifications[0].message}`, /behavioral_ads|[가-힣]/);
+
+    // Ruling R8: the old-rules snapshot is re-baselined without an alert and
+    // its check counts as a normal success.
+    const rebaselined = mock.localData[POLICY_SNAPSHOTS_KEY][old.key];
+    assert.equal(rebaselined.rulesVersion, POLICY_RULES_VERSION);
+    assert.deepEqual(rebaselined.riskSummary.riskIds, ["behavioral_ads"]);
+    assert.notEqual(rebaselined.capturedAt, old.capturedAt);
+    const oldResult = result.results.find((entry) => entry.snapshotKey === old.key);
+    assert.equal(oldResult.ok, true);
+    assert.equal(oldResult.changed, false);
+    assert.equal(oldResult.notified, false);
+    assert.equal(oldResult.rebaselined, true);
+    const health = mock.localData[POLICY_CHECK_HEALTH_KEY][old.key];
+    assert.equal(health.consecutiveFailures, 0);
+    assert.equal(health.lastSuccessAt, health.lastAttemptAt);
+    // The current-rules snapshot is still compared against what the user saved.
+    assert.equal(mock.localData[POLICY_SNAPSHOTS_KEY][current.key].capturedAt, current.capturedAt);
+  } finally {
+    changeLanguage(mock, "auto");
+    await flushBackgroundWork();
   }
 });

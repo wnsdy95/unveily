@@ -332,6 +332,90 @@ export function renderArea(area, { t, tA, expanded = false } = {}) {
 </li>`;
 }
 
+// The verdict in words, for saved results (report.js): the same sentences the
+// popup shows, next to the ids, levels and params they come from. Plain
+// strings, not HTML; the caller escapes for its own format.
+export function describeVerdict(verdict, { t, tA } = {}) {
+  const level = normalizeLevel(verdict?.overall?.level);
+  const areas = (Array.isArray(verdict?.areas) ? verdict.areas : []).filter((area) => AREA_IDS.has(area?.id));
+  const pending = areas.some((area) => area.state === "loading");
+  const partial =
+    !pending &&
+    level !== "unknown" &&
+    areas.some((area) => DOCUMENT_AREA_IDS.has(area.id) && ["unreadable", "not_found", "not_policy"].includes(area.state));
+  return {
+    overall: {
+      level,
+      levelLabel: levelWord(level, t),
+      headline: headline(verdict || {}, t),
+      areaId: verdict?.overall?.areaId ?? null,
+      findingId: verdict?.overall?.findingId ?? null,
+      note: pending ? t("verdictPending") : partial ? t("verdictPartial") : ""
+    },
+    areas: areas.map((area) => describeArea(area, { t, tA })),
+    actions: (Array.isArray(verdict?.actions) ? verdict.actions : [])
+      .filter((action) => ACTION_IDS.has(action?.id))
+      .map((action) => ({ id: action.id, params: action.params || {}, text: t(`verdictAction_${action.id}`) }))
+  };
+}
+
+function describeArea(area, { t, tA }) {
+  const state = AREA_STATES.has(area.state) ? area.state : "not_found";
+  const ready = state === "ready";
+  const level = ready ? normalizeLevel(area.level) : "unknown";
+  const code = typeof area.code === "string" ? area.code : "";
+  const facts = [];
+  if (ready && area.id === "behavior" && JURISDICTIONS.has(area.jurisdiction)) {
+    facts.push({ key: "jurisdiction", params: { jurisdiction: area.jurisdiction }, text: t(`behaviorJurisdiction_${area.jurisdiction}`) });
+  }
+  if (ready) {
+    for (const fact of area.facts || []) {
+      const text = factText(fact, { t, tA });
+      if (text) facts.push({ key: fact.key, params: fact.params || {}, text });
+    }
+  }
+  const url = DOCUMENT_AREA_IDS.has(area.id) ? safeDocumentUrl(area.url) : "";
+  return {
+    id: area.id,
+    title: t(`verdictArea_${area.id}`),
+    state,
+    stateLabel: ready ? "" : stateText({ ...area, state }, t),
+    reason:
+      state === "unreadable" ? t(UNREADABLE_REASONS.has(code) ? `verdictUnreadable_${code}` : "verdictUnreadable_other") : "",
+    level,
+    levelLabel: levelWord(level, t),
+    summary: ready ? (area.id === "behavior" ? behaviorSummary(area, t) : documentSummary(area, t)) : "",
+    ...(url ? { url } : {}),
+    ...(code ? { code } : {}),
+    findings: ready
+      ? bySeverity(area.findings)
+          .map((finding) => {
+            const text = findingText(area.id, finding, t);
+            if (!text) return null;
+            const severity = SEVERITY_RANK[finding.severity] ? finding.severity : "low";
+            return {
+              id: String(finding.id || ""),
+              severity,
+              severityLabel: levelWord(severity, t),
+              params: finding.params || {},
+              title: text.title,
+              detail: text.detail,
+              advice: text.advice,
+              evidence: text.sentence,
+              hosts: text.hosts
+            };
+          })
+          .filter(Boolean)
+      : [],
+    positives: ready
+      ? (Array.isArray(area.positives) ? area.positives : [])
+          .filter((item) => item?.title)
+          .map((item) => ({ id: String(item.id || ""), title: String(item.title) }))
+      : [],
+    facts
+  };
+}
+
 export function renderActions(verdict, { t } = {}) {
   const actions = (Array.isArray(verdict?.actions) ? verdict.actions : []).filter((action) => ACTION_IDS.has(action?.id));
   if (actions.length === 0) return "";

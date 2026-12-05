@@ -394,3 +394,40 @@ test("a newer preference broadcast cancels queued deliveries from the prior visi
     [{ tabId: 2, enabled: true }]
   );
 });
+
+test("state and visibility messages carry the worker's labels for the state they send", async () => {
+  let enabled = true;
+  const sent = [];
+  const runtime = createCompanionOverlayRuntime({
+    chrome: {
+      runtime: { lastError: null },
+      tabs: {
+        async query() {
+          return [{ id: 1 }];
+        },
+        sendMessage(tabId, message, options, callback) {
+          sent.push(structuredClone(message));
+          callback?.();
+        }
+      }
+    },
+    getCurrentTopDocument: async () => ({ documentId: "document-one" }),
+    getState: async () => ({ status: "ready", level: "high", score: 84 }),
+    createUnknownState: () => ({ status: "unknown", score: null }),
+    getLabels: (state) => ({ title: "unveily", levelText: state.status, ariaLabel: `label for ${state.status}` }),
+    isEnabled: () => enabled,
+    generationReady: Promise.resolve(3)
+  });
+
+  const snapshot = await runtime.snapshot(1);
+  assert.deepEqual(snapshot.labels, { title: "unveily", levelText: "ready", ariaLabel: "label for ready" });
+  await runtime.refresh(1);
+  assert.deepEqual(sent.at(-1).labels, { title: "unveily", levelText: "ready", ariaLabel: "label for ready" });
+  await runtime.broadcast();
+  assert.equal(sent.at(-1).type, "COMPANION_OVERLAY_VISIBILITY");
+  assert.equal(sent.at(-1).labels.ariaLabel, "label for ready");
+  enabled = false;
+  await runtime.broadcast();
+  assert.equal(sent.at(-1).enabled, false);
+  assert.equal(sent.at(-1).labels.ariaLabel, "label for unknown");
+});

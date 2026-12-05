@@ -11,7 +11,9 @@ import {
   analyzeObservationDelta,
   analyzePolicy,
   detectJurisdiction,
-  MAX_POLICY_ANALYSIS_CHARS
+  MAX_POLICY_ANALYSIS_CHARS,
+  policySectionTitle,
+  riskTitle
 } from "../src/analyzer.js";
 import { classifyVendorHost } from "../src/vendorRules.js";
 import { setLocalePreference } from "../src/i18n.js";
@@ -1671,4 +1673,52 @@ test("keeps policy-change matching local while preserving normal clause detectio
   assert.equal(localClause.risks.some((risk) => risk.id === "change_without_notice"), true);
   assert.equal(distantTokens.risks.some((risk) => risk.id === "change_without_notice"), false);
   assert.equal(withNotice.risks.some((risk) => risk.id === "change_without_notice"), false);
+});
+
+// Ruling R1: notifications name a risk by its short localized title, never its id.
+test("every privacy and terms risk id has a short title in both languages", () => {
+  const ids = [
+    "sells_data", "ad_partner_sharing", "biometric_or_keystroke", "indefinite_retention",
+    "change_without_notice", "behavioral_ads", "affiliate_marketing_sharing", "retention_vague",
+    "ai_training", "sensitive_health_location", "forced_arbitration", "company_seat_venue",
+    "terms_change_without_notice", "termination_forfeiture", "short_notice_change",
+    "broad_liability_exclusion", "perpetual_content_license", "terms_ai_training"
+  ];
+  for (const id of ids) {
+    const ko = riskTitle(id, "ko");
+    const en = riskTitle(id, "en");
+    assert.ok(ko && en, id);
+    assert.notEqual(ko, id);
+    assert.match(ko, /[가-힣]/, `${id}: ${ko}`);
+    assert.doesNotMatch(en, /[가-힣]|_/, `${id}: ${en}`);
+    assert.ok(ko.length <= 30 && en.length <= 60, `${id} should be short: ${ko} / ${en}`);
+  }
+  assert.equal(riskTitle("behavioral_ads", "ko"), "맞춤형 광고");
+  assert.match(riskTitle("behavioral_ads", "en"), /personalized/i);
+  // Old rule ids from saved snapshots have no title; callers drop them.
+  assert.equal(riskTitle("broad_data_sharing", "en"), "");
+  assert.equal(riskTitle("children", "ko"), "");
+  assert.equal(riskTitle("toString", "en"), "");
+});
+
+test("every policy section id has a plain name in both languages", () => {
+  const ids = [
+    "collected_data", "purpose", "legal_basis", "retention", "third_party", "processors",
+    "overseas_transfer", "automated_decision", "cookies_tracking", "user_rights", "security",
+    "children", "dispute_liability"
+  ];
+  for (const id of ids) {
+    const ko = policySectionTitle(id, "ko");
+    const en = policySectionTitle(id, "en");
+    assert.match(ko, /[가-힣]/, id);
+    assert.doesNotMatch(en, /[가-힣]|_/, id);
+    assert.doesNotMatch(ko, /처리위탁|행태정보|국외 이전|법적 근거/, `${id}: ${ko}`);
+  }
+  assert.equal(policySectionTitle("not_a_section", "en"), "");
+});
+
+test("a saved baseline is described by a label key, not stored text", () => {
+  const delta = analyzeObservationDelta({ labelKey: "snapshotLabelUser", label: "사용자 기준", createdAt: 1 }, [], []);
+  assert.equal(delta.snapshotLabelKey, "snapshotLabelUser");
+  assert.equal("snapshotLabel" in delta, false);
 });

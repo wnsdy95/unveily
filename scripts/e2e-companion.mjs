@@ -992,6 +992,27 @@ async function run() {
     assert.match(mountedOverlay.snapshot?.ariaValueText || "", new RegExp(`${completedAnalysis.score}/100`));
     step("enabled the overlay in the real popup and reflected analysis in one closed 56px bottom-left host");
 
+    // The page badge speaks the language chosen in unveily, whatever Chrome's
+    // own language is: the worker sends its words on every language switch.
+    for (const [locale, korean] of [["en", false], ["ko", true]]) {
+      await setPopupLanguage(popup, locale);
+      const spoken = await waitForOverlay(
+        worker,
+        policyTab.id,
+        (state) => {
+          const text = state.snapshot?.ariaValueText || "";
+          return state.ownedHostCount === 1 &&
+            state.snapshot?.score === completedAnalysis.score &&
+            text.includes("unveily") &&
+            /[가-힣]/.test(text) === korean;
+        },
+        `the page badge in ${locale}`
+      );
+      assert.match(spoken.snapshot.ariaValueText, new RegExp(`${completedAnalysis.score}/100`));
+    }
+    await setPopupLanguage(popup, "auto");
+    step("switched the language and the page badge followed (English, then Korean)");
+
     let previousColorStamp = overlayStamp(mountedOverlay.snapshot);
     for (const [score, expected] of EXPECTED_COLORS) {
       const response = await publishSyntheticRisk(popup, policyUrl, score);

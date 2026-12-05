@@ -41,3 +41,20 @@ test("shows privacy-minimized automatic policy check health for each saved URL",
   assert.match(optionsSource, /class="snapshot-health/);
   assert.doesNotMatch(optionsSource, /health\.error\b/);
 });
+
+test("settings dates, levels and rule kinds follow the chosen language instead of raw values", () => {
+  // Dates use the language chosen in unveily (i18n formatDateTime), never
+  // Chrome's default locale or the stored ISO text.
+  assert.match(optionsSource, /formatDateTime/);
+  assert.doesNotMatch(optionsSource, /Intl\.DateTimeFormat\(undefined/);
+  assert.doesNotMatch(optionsSource, /escapeHtml\(snapshot\.capturedAt/);
+  assert.match(optionsSource, /formatDateTime\(snapshot\.capturedAt\)/);
+  // Levels go through the level words (낮음/주의/높음/판단 보류).
+  assert.doesNotMatch(optionsSource, /snapshot\.riskSummary\?\.level \|\|/);
+  assert.match(optionsSource, /verdictLevel_/);
+  // Saved rules show their kind and role in words, not enum values.
+  assert.doesNotMatch(optionsSource, /escapeHtml\(rule\.category\)/);
+  assert.doesNotMatch(optionsSource, /escapeHtml\(rule\.risk\)/);
+  assert.match(optionsSource, /vendorCategoryLabelKey\(rule\.category\)/);
+  assert.match(optionsSource, /vendorRoleLabelKey\(rule\.risk\)/);
+});

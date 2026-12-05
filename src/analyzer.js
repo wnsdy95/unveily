@@ -58,92 +58,110 @@ const ANALYZER_TEXT = {
     riskRuleTexts: {
       sells_data: {
         title: "개인정보를 판매할 수 있다고 적혀 있어요",
+        short: "개인정보 판매",
         detail: "내 정보를 데이터 브로커 같은 다른 회사에 팔 수 있다는 문장이 있어요. 내 정보가 내가 모르는 곳으로 퍼질 수 있어요.",
         advice: "이 사이트에 꼭 필요한 정보만 입력하고, 처리방침의 거부·삭제 방법을 확인해 두세요."
       },
       ad_partner_sharing: {
         title: "광고 회사에 내 정보를 넘긴다고 적혀 있어요",
+        short: "광고 회사에 내 정보 제공",
         detail: "광고주나 광고 파트너가 내 정보를 자기 광고에 쓸 수 있어요. 다른 사이트에서도 나를 따라다니는 광고가 보일 수 있어요.",
         advice: "사이트에 광고 맞춤 설정이 있으면 끄고, '판매·공유 거부' 메뉴가 있으면 거부를 신청하세요. 브라우저의 추적 방지 기능도 도움이 돼요."
       },
       biometric_or_keystroke: {
         title: "얼굴·목소리·지문 같은 생체정보나 키 입력을 수집해요",
+        short: "생체정보·키 입력 수집",
         detail: "생체정보는 비밀번호처럼 바꿀 수 없어서 한 번 새어 나가면 되돌리기 어려워요. 키보드 입력 습관도 나를 알아보는 데 쓰일 수 있어요.",
         advice: "얼굴·음성 인식이나 지문 기능은 꼭 필요할 때만 쓰고, 앱의 카메라·마이크 권한은 꺼 두세요."
       },
       indefinite_retention: {
         title: "내 정보를 기한 없이 보관한다고 적혀 있어요",
+        short: "기한 없이 보관",
         detail: "탈퇴하거나 더 이상 쓰지 않아도 내 정보가 계속 남아 있을 수 있어요. 오래 남아 있을수록 유출될 위험도 커져요.",
         advice: "처음부터 꼭 필요한 정보만 입력하고, 탈퇴할 때 개인정보 삭제를 따로 요청하세요."
       },
       change_without_notice: {
         title: "알리지 않고 처리방침을 바꿀 수 있다고 적혀 있어요",
+        short: "알리지 않고 처리방침 변경",
         detail: "내가 모르는 사이에 내 정보를 다루는 방식이 바뀔 수 있어요. 처음 동의한 내용과 달라져도 알아차리기 어려워요.",
         advice: "처리방침 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 알 수 있어요."
       },
       behavioral_ads: {
         title: "이용 기록으로 맞춤형 광고를 보여 줘요",
+        short: "맞춤형 광고",
         detail: "무엇을 보고 검색했는지 같은 이용 기록을 모아 내 관심사에 맞춘 광고를 보여 줘요.",
         advice: "원하지 않으면 사이트나 앱 설정에서 맞춤형 광고를 끄고, 휴대폰의 광고 ID도 재설정하거나 꺼 두세요."
       },
       affiliate_marketing_sharing: {
         title: "제휴사에 마케팅 목적으로 정보를 넘길 수 있어요",
+        short: "제휴사 마케팅에 정보 제공",
         detail: "계열사나 제휴사가 내 정보로 광고 문자·전화·이메일을 보낼 수 있어요.",
         advice: "가입할 때 마케팅 관련 선택 동의는 체크하지 않아도 돼요. 이미 동의했다면 설정에서 철회할 수 있어요."
       },
       retention_vague: {
         title: "언제까지 보관하는지 정해져 있지 않아요",
+        short: "보관 기간이 정해지지 않음",
         detail: "'필요한 기간 동안'처럼만 적혀 있어서 내 정보가 언제 지워지는지 알 수 없어요.",
         advice: "더 이상 쓰지 않는 계정은 탈퇴하고, 개인정보 삭제를 직접 요청해 보세요."
       },
       ai_training: {
         title: "내 정보나 콘텐츠를 AI 학습에 쓸 수 있어요",
+        short: "AI 학습에 내 정보 사용",
         detail: "내가 남긴 글·대화·이용 기록이 AI 모델을 학습시키는 데 쓰일 수 있어요. 한 번 학습에 쓰이면 되돌리기 어려워요.",
         advice: "민감한 내용은 올리지 말고, 설정에 AI 학습 거부 옵션이 있으면 켜 두세요."
       },
       sensitive_health_location: {
         title: "정확한 위치나 건강 정보를 광고 같은 다른 목적에 쓸 수 있어요",
+        short: "위치·건강 정보를 다른 목적에 사용",
         detail: "내가 어디에 있는지, 건강 상태가 어떤지는 아주 민감한 정보예요. 서비스에 꼭 필요하지 않은 목적에도 쓰일 수 있어요.",
         advice: "앱의 위치 권한은 '앱 사용 중에만'이나 '허용 안 함'으로 두고, 건강 정보는 꼭 필요할 때만 입력하세요."
       },
       forced_arbitration: {
         title: "분쟁이 생기면 소송 대신 중재로만 해결해야 해요",
+        short: "소송 대신 중재로만 해결",
         detail: "분쟁이 생겨도 법원 소송이나 집단소송 대신 회사가 정한 중재로만 해결해야 해요. 다른 피해자와 함께 소송을 낼 수 없어서 작은 피해는 다투기 어려워져요.",
         advice: "결제 내역과 회사와 주고받은 메일·메시지를 보관해 두세요. 문제가 생기면 먼저 고객센터에 글로 이의를 남겨 두는 게 좋아요.",
         adviceOptOut: "이 약관에는 중재를 거부할 수 있는 기간이 있어요. 기간이 지나기 전에 약관에 적힌 방법(보통 이메일이나 서면)으로 거부 의사를 보내면 법원에서 다툴 권리를 지킬 수 있어요."
       },
       company_seat_venue: {
         title: "소송은 회사가 있는 곳의 법원에서만 할 수 있다고 적혀 있어요",
+        short: "회사가 있는 곳의 법원에서만 소송",
         detail: "분쟁이 생기면 내가 사는 곳이 아니라 회사가 있는 곳의 법원까지 가야 해요. 멀리 사는 이용자는 소송 비용과 시간이 크게 늘어요.",
         advice: "소비자에게 불리한 관할 조항은 약관규제법에 따라 효력이 없을 수 있어요. 분쟁이 생기면 소비자상담센터(1372)에 먼저 상담해 보세요."
       },
       terms_change_without_notice: {
         title: "알리지 않고 약관을 바꿀 수 있다고 적혀 있어요",
+        short: "알리지 않고 약관 변경",
         detail: "약관이 바뀌어도 미리 알려 주지 않아서, 나도 모르는 사이에 더 불리한 조건으로 서비스를 쓰게 될 수 있어요.",
         advice: "약관 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 알 수 있어요."
       },
       termination_forfeiture: {
         title: "회사가 언제든 계정을 없애고 남은 금액이나 산 것을 돌려주지 않을 수 있어요",
+        short: "계정을 없애고 남은 금액을 돌려주지 않음",
         detail: "회사가 특별한 이유 없이 언제든 계정을 정지하거나 해지할 수 있고, 그때 남은 잔액·포인트·구매한 콘텐츠를 잃을 수 있어요.",
         advice: "충전금이나 포인트는 많이 쌓아 두지 말고 필요한 만큼만 충전하세요. 결제 영수증도 보관해 두세요."
       },
       short_notice_change: {
         title: "약관을 언제든, 또는 짧은 예고만으로 바꿀 수 있어요",
+        short: "짧은 예고만으로 약관 변경",
         detail: "바뀐 약관이 7일도 안 돼 적용될 수 있어서, 마음에 들지 않아도 대응할 시간이 거의 없어요.",
         advice: "약관 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 바로 알 수 있어요. 바뀐 조건이 싫으면 탈퇴하거나 구독을 해지할 수 있어요."
       },
       broad_liability_exclusion: {
         title: "서비스로 생긴 손해를 거의 책임지지 않는다고 적혀 있어요",
+        short: "손해를 거의 책임지지 않음",
         detail: "천재지변이나 내 잘못 같은 경우뿐 아니라 회사 잘못으로 생긴 손해까지 책임지지 않겠다고 해요. 문제가 생겨도 보상받기 어려울 수 있어요.",
         advice: "중요한 자료는 따로 백업해 두세요. 이런 조항은 법적으로 효력이 없을 수도 있으니, 피해가 생기면 소비자상담센터(1372)에 상담해 보세요."
       },
       perpetual_content_license: {
         title: "내가 올린 콘텐츠를 회사가 기한 없이 쓸 수 있어요",
+        short: "내 콘텐츠를 기한 없이 사용",
         detail: "글·사진·영상 같은 내 콘텐츠를 서비스 운영을 넘어 광고나 판매 같은 목적에도 기한 없이 쓸 수 있고, 탈퇴해도 되돌릴 수 없어요.",
         advice: "광고에 쓰이거나 다른 곳에 팔리면 곤란한 사진이나 글은 올리지 마세요."
       },
       terms_ai_training: {
         title: "내가 올린 콘텐츠를 AI 학습에 쓸 수 있어요",
+        short: "내 콘텐츠를 AI 학습에 사용",
         detail: "내가 올린 글·사진·대화가 AI 모델을 학습시키는 데 쓰일 수 있어요. 한 번 학습에 쓰이면 되돌리기 어려워요.",
         advice: "민감한 내용은 올리지 말고, 설정에 AI 학습 거부 옵션이 있으면 켜 두세요."
       }
@@ -191,19 +209,19 @@ const ANALYZER_TEXT = {
       device: "기기 및 접속 정보"
     },
     policySectionLabels: {
-      collected_data: "수집 항목",
-      purpose: "수집 목적",
-      legal_basis: "처리 법적 근거",
-      retention: "보유 기간",
-      third_party: "제3자 제공",
-      processors: "처리위탁",
-      overseas_transfer: "국외 이전",
-      automated_decision: "자동화 의사결정/프로파일링",
-      cookies_tracking: "쿠키/행태정보",
-      user_rights: "이용자 권리",
-      security: "보안 조치",
-      children: "아동/청소년",
-      dispute_liability: "분쟁/책임 제한"
+      collected_data: "모으는 정보",
+      purpose: "정보를 쓰는 목적",
+      legal_basis: "정보를 쓸 수 있는 근거",
+      retention: "보관 기간",
+      third_party: "다른 회사에 주는 정보",
+      processors: "일을 맡긴 회사",
+      overseas_transfer: "해외로 보내는 정보",
+      automated_decision: "자동으로 내리는 결정",
+      cookies_tracking: "쿠키와 광고 추적",
+      user_rights: "내 정보에 대한 권리",
+      security: "정보를 지키는 방법",
+      children: "아동·청소년 정보",
+      dispute_liability: "분쟁과 책임"
     },
     jurisdictionLabels: {
       KR: "한국",
@@ -405,92 +423,110 @@ const ANALYZER_TEXT = {
     riskRuleTexts: {
       sells_data: {
         title: "Says it may sell your personal data",
+        short: "Selling your personal data",
         detail: "The policy says your information can be sold to other companies, such as data brokers, so it can spread to places you don't know about.",
         advice: "Enter only the information this site really needs, and note how the policy lets you opt out or ask for deletion."
       },
       ad_partner_sharing: {
         title: "Says it passes your data to advertisers",
+        short: "Passing your data to advertisers",
         detail: "Advertisers or ad partners can use your information for their own ads, so ads may follow you around other sites.",
         advice: "Turn off ad personalization or use the site's 'do not sell or share' option if it has one. Your browser's tracking protection also helps."
       },
       biometric_or_keystroke: {
         title: "Collects face, voice or fingerprint data, or your keystrokes",
+        short: "Collecting biometric data or keystrokes",
         detail: "Biometric data can't be changed like a password, so a leak is hard to undo. How you type can also be used to recognize you.",
         advice: "Use face, voice or fingerprint features only when you need them, and turn off the app's camera and microphone permissions."
       },
       indefinite_retention: {
         title: "Says it keeps your data with no end date",
+        short: "Keeping your data with no end date",
         detail: "Your information may stay on file even after you close your account or stop using the service. The longer it is kept, the longer it can leak.",
         advice: "Give only the information the service really needs, and ask for your data to be deleted when you leave."
       },
       change_without_notice: {
         title: "Says it can change the policy without telling you",
+        short: "Changing the policy without telling you",
         detail: "How your data is handled can change without you knowing, even if it no longer matches what you agreed to.",
         advice: "With the policy page open, choose “Tell me when this document changes” in unveily's ⋯ menu to find out when it changes."
       },
       behavioral_ads: {
         title: "Shows you ads based on your activity",
+        short: "Personalized ads",
         detail: "It collects what you view and search for to show ads matched to your interests.",
         advice: "If you don't want this, turn off personalized ads in the site or app settings and reset or turn off your phone's advertising ID."
       },
       affiliate_marketing_sharing: {
         title: "May pass your data to partners for marketing",
+        short: "Passing your data to partners for marketing",
         detail: "Affiliates or partners may use your information to send you marketing messages, calls or emails.",
         advice: "You can leave optional marketing consent boxes unticked when you sign up, and withdraw consent later in your settings."
       },
       retention_vague: {
         title: "Doesn't say how long it keeps your data",
+        short: "No set time for deleting your data",
         detail: "It only says something like 'as long as necessary', so you can't tell when your information will be deleted.",
         advice: "Close accounts you no longer use and ask the company to delete your data."
       },
       ai_training: {
         title: "May use your data or content to train AI",
+        short: "Using your data to train AI",
         detail: "What you post, say or do on the service may be used to train AI models, which is hard to undo.",
         advice: "Avoid posting sensitive content, and turn on the AI-training opt-out in the settings if there is one."
       },
       sensitive_health_location: {
         title: "May use your precise location or health data for other purposes such as ads",
+        short: "Using location or health data for other purposes",
         detail: "Where you are and your health are very sensitive. Here they may be used for things the service doesn't need.",
         advice: "Set the app's location permission to 'while using' or 'never', and enter health details only when you must."
       },
       forced_arbitration: {
         title: "Disputes must go to arbitration instead of court",
+        short: "Arbitration instead of court",
         detail: "If something goes wrong, you can't take the company to court or join a class action; you have to use the arbitration process the company chose. That makes small claims hard to pursue.",
         advice: "Keep receipts and copies of your messages with the company. If a problem comes up, raise it with customer support in writing first.",
         adviceOptOut: "These terms let you opt out of arbitration within a set window. Send the opt-out notice the terms describe (usually by email or letter) before the window closes to keep your right to go to court."
       },
       company_seat_venue: {
         title: "Lawsuits can only be brought where the company is based",
+        short: "Lawsuits only where the company is based",
         detail: "If there's a dispute, you'd have to go to court where the company is based rather than where you live, which makes it costly and slow.",
         advice: "Clauses like this are often unenforceable against consumers. If a dispute comes up, ask your local consumer protection agency first."
       },
       terms_change_without_notice: {
         title: "Says it can change these terms without telling you",
+        short: "Changing the terms without telling you",
         detail: "The terms can change without warning, so you could end up using the service on worse conditions without knowing.",
         advice: "With the terms page open, choose “Tell me when this document changes” in unveily's ⋯ menu to find out when they change."
       },
       termination_forfeiture: {
         title: "Can close your account at will and keep what you paid for",
+        short: "Closing your account and keeping what you paid",
         detail: "The company can suspend or close your account at any time for any reason, and you may lose remaining credit, balance or content you bought.",
         advice: "Don't keep large balances or credits on the account; top up only what you need, and keep your receipts."
       },
       short_notice_change: {
         title: "Can change these terms at any time or on short notice",
+        short: "Changing the terms on short notice",
         detail: "Changes can take effect in less than a week, leaving you little time to react if you don't agree.",
         advice: "With the terms page open, choose “Tell me when this document changes” in unveily's ⋯ menu to hear about changes right away. If you don't like the new terms, you can close your account or cancel your subscription."
       },
       broad_liability_exclusion: {
         title: "Says it takes almost no responsibility for harm the service causes",
+        short: "Taking almost no responsibility for harm",
         detail: "It refuses liability even for harm the company itself causes, not just for events beyond its control or your own mistakes, so getting compensation may be hard.",
         advice: "Back up anything important yourself. Clauses like this are often unenforceable, so if you suffer a loss, ask a consumer protection agency."
       },
       perpetual_content_license: {
         title: "Gets a permanent license to the content you post",
+        short: "A permanent license to your content",
         detail: "The company can use your posts, photos or videos beyond running the service, for example in marketing or by selling them, with no end date, even after you leave.",
         advice: "Don't upload photos or writing you wouldn't want used in ads or sold."
       },
       terms_ai_training: {
         title: "May use the content you post to train AI",
+        short: "Using your content to train AI",
         detail: "Your posts, photos or conversations may be used to train AI models, which is hard to undo.",
         advice: "Avoid posting sensitive content, and turn on the AI-training opt-out in the settings if there is one."
       }
@@ -538,19 +574,19 @@ const ANALYZER_TEXT = {
       device: "Device/Access"
     },
     policySectionLabels: {
-      collected_data: "Collected Data",
-      purpose: "Purpose of Use",
-      legal_basis: "Legal Basis",
-      retention: "Retention",
-      third_party: "Third-Party Disclosure",
-      processors: "Processors",
-      overseas_transfer: "Overseas Transfer",
-      automated_decision: "Automated Decision / Profiling",
-      cookies_tracking: "Cookies/Tracking",
-      user_rights: "User Rights",
-      security: "Security Measures",
-      children: "Children",
-      dispute_liability: "Disputes/Liability"
+      collected_data: "What it collects",
+      purpose: "Why it uses your data",
+      legal_basis: "What allows it to use your data",
+      retention: "How long it keeps your data",
+      third_party: "Sharing with other companies",
+      processors: "Companies that handle your data for it",
+      overseas_transfer: "Sending your data abroad",
+      automated_decision: "Automated decisions",
+      cookies_tracking: "Cookies and ad tracking",
+      user_rights: "Your rights over your data",
+      security: "How it protects your data",
+      children: "Children's data",
+      dispute_liability: "Disputes and liability"
     },
     jurisdictionLabels: {
       KR: "Korea",
@@ -746,6 +782,36 @@ export function analyzerText(path, params = []) {
 
 function riskLevelLabel(level) {
   return tA(`riskLevels.${level}`);
+}
+
+function requestedLocale(locale) {
+  return locale === "ko" || locale === "en" ? locale : analyzerLocale();
+}
+
+// Built on first use: the rule tables are defined further down.
+let riskRuleIds = null;
+function riskRuleIdSet() {
+  riskRuleIds ||= new Set([...PRIVACY_RISK_RULES, ...TERMS_RISK_RULES].map((rule) => rule.id));
+  return riskRuleIds;
+}
+
+// Ruling R1: the short name of a privacy or terms risk ("맞춤형 광고" /
+// "Personalized ads") in `locale` (default: the chosen language), for
+// surfaces that list risks by id, such as saved-document notifications.
+// Ids that are not rules of this version (older snapshots) have no name: "".
+export function riskTitle(id, locale) {
+  const key = String(id ?? "");
+  if (!riskRuleIdSet().has(key)) return "";
+  const language = requestedLocale(locale);
+  return tA(`riskRuleTexts.${key}.short`, [], language) || tA(`riskRuleTexts.${key}.title`, [], language);
+}
+
+// The plain name of a policy section id in `locale` (default: the chosen
+// language); "" for an id that is not a section.
+export function policySectionTitle(id, locale) {
+  const key = String(id ?? "");
+  if (!POLICY_SECTION_RULES.some((rule) => rule.id === key)) return "";
+  return tA(`policySectionLabels.${key}`, [], requestedLocale(locale));
 }
 
 function dataCategoryLabel(id) {
@@ -3171,7 +3237,9 @@ export function analyzeObservationDelta(snapshot = null, requests = [], cookies 
 
   return {
     hasSnapshot: true,
-    snapshotLabel: snapshot.label,
+    // The renderer names the baseline with t(snapshotLabelKey); stored text
+    // would replay the language it was saved in.
+    snapshotLabelKey: typeof snapshot.labelKey === "string" ? snapshot.labelKey : "",
     snapshotCreatedAt: snapshot.createdAt,
     requestDelta: Math.max(0, (Array.isArray(requests) ? requests.length : 0) - (snapshot.requestCount || 0)),
     cookieDelta: Math.max(

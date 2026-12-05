@@ -1,9 +1,17 @@
+import { analyzerText } from "./analyzer.js";
 import { sanitizeNetworkUrl } from "./backgroundSecurity.js";
+import { formatDateTime, localeCode, t as translate } from "./i18n.js";
+import { describeVerdict } from "./popupView.js";
 
-export function buildReportPayload(input) {
+// Saved results, in the language chosen when saving (design §6). The JSON
+// keeps ids, levels and params for machines, with the shown words next to
+// them; the Markdown is the same verdict for people.
+export function buildReportPayload(input, { t = translate, tA = analyzerText, locale = localeCode() } = {}) {
   return {
     generatedAt: new Date().toISOString(),
+    language: locale === "ko" ? "ko" : "en",
     source: normalizeReportSource(input.source),
+    verdict: input.verdict ? sanitizeVerdictReport(describeVerdict(input.verdict, { t, tA })) : null,
     analysis: {
       policy: input.policyAnalysis || null,
       network: sanitizeNetworkReport(input.networkAnalysis),
@@ -22,63 +30,22 @@ export function buildJsonReport(payload) {
   return JSON.stringify(payload, null, 2);
 }
 
-export function buildMarkdownReport(payload) {
+// Headings and labels come from t(); everything taken from the page or the
+// analysis goes through markdownInline.
+export function buildMarkdownReport(payload, { t = translate, locale = payload?.language || localeCode() } = {}) {
   const source = payload.source || {};
-  const analysis = payload.analysis || {};
-  const policy = analysis.policy || {};
-  const network = analysis.network || {};
-  const jurisdiction = analysis.jurisdiction || {};
-  const alignment = analysis.alignment || {};
-  const policyChange = analysis.policyChange || {};
-
-  return [
-    "# unveily Report",
+  const lines = [
+    `# ${t("reportTitle")}`,
     "",
-    `- Generated: ${payload.generatedAt}`,
-    `- Source: ${markdownInline(source.title || "Untitled")}`,
-    `- URL: ${markdownInline(source.url || "N/A")}`,
-    "",
-    "## Summary",
-    "",
-    `- Risk level: ${markdownInline(policy.level || "N/A")}`,
-    `- Risk score: ${markdownInline(policy.score ?? "N/A")}`,
-    `- Behavior-policy alignment: ${markdownInline(alignment.score ?? "N/A")}${alignment.score === undefined ? "" : "%"}`,
-    `- Applied jurisdiction: ${markdownInline(jurisdiction.jurisdiction?.label || "N/A")}`,
-    "",
-    markdownInline(policy.summary || ""),
-    "",
-    "## Key Risks",
-    "",
-    markdownFindings(policy.risks, "No key policy risks detected."),
-    "",
-    "## Jurisdiction Findings",
-    "",
-    markdownFindings(jurisdiction.findings, "No jurisdiction-specific findings detected."),
-    "",
-    "## Behavior Alignment Findings",
-    "",
-    markdownFindings(alignment.findings, "Observed behavior appears aligned with policy evidence."),
-    "",
-    "## Policy Change Findings",
-    "",
-    markdownFindings(policyChange.findings, "No saved policy change findings detected."),
-    "",
-    "## Policy Section Diffs",
-    "",
-    markdownSectionDiffs(policyChange.sectionChanges),
-    "",
-    "## Network Vendors",
-    "",
-    markdownVendors(network.vendorSummary),
-    "",
-    "## Policy Evidence Sections",
-    "",
-    markdownPolicySections(policy.policySections),
-    "",
-    "## Notes",
-    "",
-    "This is a rule-based first-pass review. It is not legal advice or a complete security audit."
-  ].join("\n");
+    `- ${t("reportSavedAt")}: ${markdownInline(formatDateTime(payload.generatedAt, locale))}`,
+    `- ${t("reportPage")}: ${markdownInline(source.title || t("notAvailable"))}`,
+    ...(source.url ? [`- ${t("reportAddress")}: ${markdownInline(source.url)}`] : []),
+    ""
+  ];
+  if (payload.verdict) lines.push(...markdownVerdict(payload.verdict, t));
+  else if (payload.analysis?.policy) lines.push(...markdownPolicy(payload.analysis.policy, t));
+  lines.push("---", "", markdownInline(t("reportNote")));
+  return lines.join("\n");
 }
 
 export function buildReportFileName(source, extension, date = new Date()) {
@@ -97,52 +64,149 @@ export function downloadTextFile(content, fileName, mimeType) {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
-function markdownFindings(findings, emptyMessage) {
-  if (!Array.isArray(findings) || findings.length === 0) return `- ${emptyMessage}`;
+const REPORT_LEVELS = new Set(["low", "medium", "high", "unknown"]);
+const MAX_REPORT_TEXT = 2_000;
 
-  return findings
-    .map((finding) => {
-      const severity = finding.severity ? ` (${finding.severity})` : "";
-      const detail = finding.detail || finding.evidence || "";
-      const evidence = finding.detail && finding.evidence ? `\n  - Evidence: ${markdownInline(finding.evidence)}` : "";
-      const advice = finding.advice ? `\n  - Advice: ${markdownInline(finding.advice)}` : "";
-      return `- ${markdownInline(finding.title || finding.id)}${markdownInline(severity)}\n  - Detail: ${markdownInline(detail)}${evidence}${advice}`;
-    })
-    .join("\n");
+function levelLabel(level, t) {
+  return t(`verdictLevel_${REPORT_LEVELS.has(level) ? level : "unknown"}`);
 }
 
-function markdownVendors(vendors) {
-  if (!Array.isArray(vendors) || vendors.length === 0) return "- No third-party vendors classified.";
-
-  return vendors
-    .map(
-      (vendor) =>
-        `- ${markdownInline(vendor.vendor)} (${markdownInline(vendor.category)})\n  - Host: ${markdownInline(vendor.host)}\n  - Missing policy sections: ${
-          markdownInline(vendor.missingPolicySections?.join(", ") || "None")
-        }`
-    )
-    .join("\n");
+function markdownVerdict(verdict, t) {
+  const overall = verdict.overall || {};
+  const lines = [
+    `## ${t("reportVerdictTitle")}`,
+    "",
+    `**${markdownInline(overall.levelLabel)}**${overall.headline ? ` · ${markdownInline(overall.headline)}` : ""}`,
+    ""
+  ];
+  if (overall.note) lines.push(markdownInline(overall.note), "");
+  for (const area of verdict.areas || []) {
+    if (area.state === "ready") {
+      lines.push(`## ${area.title} · ${area.levelLabel}`, "");
+      if (area.summary) lines.push(markdownInline(area.summary), "");
+      lines.push(...markdownFindings(area.findings, t));
+      if (area.positives?.length) {
+        lines.push(`**${t("positivesTitle")}**`, "", ...area.positives.map((item) => `- ${markdownInline(item.title)}`), "");
+      }
+      if (area.facts?.length) {
+        lines.push(`**${t("factsTitle")}**`, "", ...area.facts.map((fact) => `- ${markdownInline(fact.text)}`), "");
+      }
+      if (area.url) lines.push(`${t("reportAddress")}: ${markdownInline(area.url)}`, "");
+    } else {
+      lines.push(`## ${area.title}`, "", markdownInline(area.stateLabel), "");
+      if (area.reason) lines.push(markdownInline(area.reason), "");
+      if (area.url) lines.push(`${t("reportAddress")}: ${markdownInline(area.url)}`, "");
+    }
+  }
+  if (verdict.actions?.length) {
+    lines.push(`## ${t("actionsTitle")}`, "", ...verdict.actions.map((action) => `- ${markdownInline(action.text)}`), "");
+  }
+  return lines;
 }
 
-function markdownPolicySections(sections) {
-  if (!Array.isArray(sections) || sections.length === 0) return "- No policy sections extracted.";
-
-  return sections
-    .filter((section) => section.found)
-    .map((section) => `- ${markdownInline(section.label)}\n  - ${markdownInline(section.evidence?.[0]?.excerpt || "")}`)
-    .join("\n");
+// A document analysed on its own (no verdict): its level, findings and good points.
+function markdownPolicy(policy, t) {
+  const area = t(policy.kind === "terms" ? "verdictArea_terms" : "verdictArea_policy");
+  const findings = (Array.isArray(policy.risks) ? policy.risks : []).map((risk) => ({
+    title: String(risk?.title || ""),
+    severityLabel: levelLabel(risk?.severity, t),
+    detail: String(risk?.detail || ""),
+    advice: String(risk?.advice || ""),
+    evidence: typeof risk?.evidence === "string" ? risk.evidence : "",
+    hosts: []
+  }));
+  const positives = (Array.isArray(policy.positives) ? policy.positives : []).filter((item) => item?.title);
+  return [
+    `## ${area} · ${levelLabel(policy.level, t)}`,
+    "",
+    ...(policy.summary ? [markdownInline(policy.summary), ""] : []),
+    ...markdownFindings(findings, t),
+    ...(positives.length
+      ? [`**${t("positivesTitle")}**`, "", ...positives.map((item) => `- ${markdownInline(item.title)}`), ""]
+      : [])
+  ];
 }
 
-function markdownSectionDiffs(sectionChanges) {
-  if (!Array.isArray(sectionChanges) || sectionChanges.length === 0) return "- No section-level diffs available.";
+function markdownFindings(findings, t) {
+  if (!Array.isArray(findings) || findings.length === 0) return [];
+  return [
+    ...findings.map((finding) => {
+      const lines = [`- **${markdownInline(finding.title)}** (${markdownInline(finding.severityLabel)})`];
+      if (finding.evidence) lines.push(`  - ${t("evidenceLabel")}: ${markdownInline(finding.evidence)}`);
+      else if (finding.hosts?.length) lines.push(`  - ${t("evidenceHostsLabel")}: ${markdownInline(finding.hosts.join(", "))}`);
+      if (finding.detail) lines.push(`  - ${t("meaningLabel")}: ${markdownInline(finding.detail)}`);
+      if (finding.advice) lines.push(`  - ${t("adviceLabel")}: ${markdownInline(finding.advice)}`);
+      return lines.join("\n");
+    }),
+    ""
+  ];
+}
 
-  return sectionChanges
-    .map((change) => {
-      const before = change.before ? `\n  - Before: ${markdownInline(change.before)}` : "";
-      const after = change.after ? `\n  - After: ${markdownInline(change.after)}` : "";
-      return `- ${markdownInline(change.label)} (${markdownInline(change.changeType)})${before}${after}`;
-    })
-    .join("\n");
+// Bounds what a saved verdict can carry; ids and levels stay machine-readable.
+function sanitizeVerdictReport(described) {
+  const text = (value, max = MAX_REPORT_TEXT) => String(value ?? "").slice(0, max);
+  const overall = described.overall || {};
+  return {
+    overall: {
+      level: text(overall.level, 40),
+      levelLabel: text(overall.levelLabel, 120),
+      headline: text(overall.headline),
+      areaId: overall.areaId === null ? null : text(overall.areaId, 40),
+      findingId: overall.findingId === null ? null : text(overall.findingId, 160),
+      note: text(overall.note)
+    },
+    areas: (described.areas || []).slice(0, 3).map((area) => ({
+      id: text(area.id, 40),
+      title: text(area.title, 200),
+      state: text(area.state, 40),
+      stateLabel: text(area.stateLabel),
+      reason: text(area.reason),
+      level: text(area.level, 40),
+      levelLabel: text(area.levelLabel, 120),
+      summary: text(area.summary),
+      ...(area.url ? { url: text(area.url, 2_048) } : {}),
+      ...(area.code ? { code: text(area.code, 40) } : {}),
+      findings: (area.findings || []).slice(0, 50).map((finding) => ({
+        id: text(finding.id, 160),
+        severity: text(finding.severity, 40),
+        severityLabel: text(finding.severityLabel, 120),
+        params: boundedParams(finding.params),
+        title: text(finding.title),
+        detail: text(finding.detail),
+        advice: text(finding.advice),
+        evidence: text(finding.evidence),
+        hosts: boundedStrings(finding.hosts, 20, 255)
+      })),
+      positives: (area.positives || []).slice(0, 20).map((item) => ({ id: text(item.id, 160), title: text(item.title) })),
+      facts: (area.facts || []).slice(0, 20).map((fact) => ({
+        key: text(fact.key, 160),
+        params: boundedParams(fact.params),
+        text: text(fact.text)
+      }))
+    })),
+    actions: (described.actions || []).slice(0, 20).map((action) => ({
+      id: text(action.id, 160),
+      params: boundedParams(action.params),
+      text: text(action.text)
+    }))
+  };
+}
+
+// Params are ids, counts and short name lists; anything else is dropped.
+function boundedParams(value, depth = 0) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "boolean" || value === null) return value;
+  if (typeof value === "string") return value.slice(0, 300);
+  if (depth >= 3) return null;
+  if (Array.isArray(value)) return value.slice(0, 50).map((item) => boundedParams(item, depth + 1));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .slice(0, 20)
+        .map(([key, item]) => [String(key).slice(0, 80), boundedParams(item, depth + 1)])
+    );
+  }
+  return null;
 }
 
 function hostFromUrl(url) {

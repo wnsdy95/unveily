@@ -267,3 +267,32 @@ test("classifies session-replay, ad-exchange and identity-sync hosts for behavio
   assert.equal(classifyVendorHost("www.pinterest.com").vendor, "Unknown");
   assert.equal(classifyVendorHost("www.daangn.com").vendor, "Unknown");
 });
+
+test("vendor categories and roles are shown through label keys, never as raw values", async () => {
+  const { vendorCategoryLabelKey, vendorRoleLabelKey } = await import("../src/vendorRules.js");
+  for (const rule of VENDOR_RULES) {
+    assert.equal(vendorCategoryLabelKey(rule.category), `vendorCategory_${rule.category}`, rule.vendor);
+    assert.equal(vendorRoleLabelKey(rule.risk), `vendorRole_${rule.risk}`, rule.vendor);
+  }
+  assert.equal(vendorCategoryLabelKey("Unknown"), "vendorCategory_unknown");
+  assert.equal(vendorCategoryLabelKey("<img>"), "vendorCategory_unknown");
+  assert.equal(vendorCategoryLabelKey(classifyVendorHost("unlisted.example").category), "vendorCategory_unknown");
+  assert.equal(vendorRoleLabelKey(undefined), "vendorRole_unknown");
+
+  const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+  moduleUrl.searchParams.set("vendor-labels", `${Math.random()}`);
+  const { setLocalePreference, t } = await import(moduleUrl.href);
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const rule of VENDOR_RULES) {
+      for (const key of [vendorCategoryLabelKey(rule.category), vendorRoleLabelKey(rule.risk)]) {
+        const label = t(key);
+        assert.notEqual(label, key, `${locale}:${key}`);
+        assert.doesNotMatch(label, /_/, `${locale}:${key}`);
+        if (locale === "en") assert.doesNotMatch(label, /[가-힣]/);
+        else assert.match(label, /[가-힣]/);
+      }
+    }
+  }
+  await setLocalePreference("auto");
+});
