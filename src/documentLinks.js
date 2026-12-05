@@ -8,7 +8,7 @@
 // no regular expression with nested or overlapping quantifiers.
 
 import { validatePolicyFetchUrl } from "./backgroundSecurity.js";
-import { registrableDomain } from "./publicSuffixRules.js";
+import { isSameSiteFamily } from "./siteFamilies.js";
 
 export const MAX_DOCUMENT_LINK_CANDIDATES = 200;
 export const MAX_DOCUMENT_LINK_TEXT_LENGTH = 200;
@@ -234,14 +234,6 @@ function hrefKinds(words) {
   };
 }
 
-function siteOf(url) {
-  try {
-    return registrableDomain(new URL(url).hostname);
-  } catch {
-    return "";
-  }
-}
-
 // Ruling R25: an http link is read over https (same host, path and query)
 // rather than dropped; the https fetch rules then apply unchanged.
 function safeDocumentUrl(href) {
@@ -255,7 +247,7 @@ function safeDocumentUrl(href) {
 }
 
 // Ranks one candidate for each kind it names. Lower tuples rank first.
-function judgeCandidate(link, index, pageSite) {
+function judgeCandidate(link, index, pageUrl) {
   if (!link || typeof link !== "object") return [];
   const { href, text } = link;
   if (typeof href !== "string" || typeof text !== "string") return [];
@@ -285,7 +277,9 @@ function judgeCandidate(link, index, pageSite) {
   if (cues.cookie && !label.privacy) return [];
 
   const both = kinds.privacy && kinds.terms;
-  const sameSite = Boolean(pageSite) && registrableDomain(url.hostname) === pageSite;
+  // The page's own domain or a sister domain (src/siteFamilies.js): the
+  // documents the service worker may fetch (ruling R37) rank first.
+  const sameSite = Boolean(pageUrl) && isSameSiteFamily(pageUrl, url.href);
   const judged = [];
   for (const kind of ["privacy", "terms"]) {
     if (!kinds[kind]) continue;
@@ -316,10 +310,10 @@ function compareRanks(left, right) {
 
 export function rankDocumentLinks(links, pageUrl = "") {
   const candidates = Array.isArray(links) ? links.slice(0, MAX_DOCUMENT_LINK_CANDIDATES) : [];
-  const pageSite = typeof pageUrl === "string" && pageUrl.length <= MAX_DOCUMENT_LINK_HREF_LENGTH ? siteOf(pageUrl) : "";
+  const page = typeof pageUrl === "string" && pageUrl.length <= MAX_DOCUMENT_LINK_HREF_LENGTH ? pageUrl : "";
   const best = { privacy: new Map(), terms: new Map() };
   candidates.forEach((link, index) => {
-    for (const judged of judgeCandidate(link, index, pageSite)) {
+    for (const judged of judgeCandidate(link, index, page)) {
       const current = best[judged.kind].get(judged.url);
       if (!current || compareRanks(judged.rank, current) < 0) best[judged.kind].set(judged.url, judged.rank);
     }

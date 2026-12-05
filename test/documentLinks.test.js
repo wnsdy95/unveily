@@ -77,6 +77,27 @@ test("a policy subdomain counts as the same site and ranks above another site", 
   ]);
 });
 
+// R38a (final review): a sister domain (ruling R37: fetched like the site's
+// own) ranks with the site's own links, above other sites, even when the
+// other site's link comes first or sits in the footer.
+test("a sister-domain link ranks with the site's own links, above another site", () => {
+  const links = [
+    footer("https://www.partner.example.net/privacy", "Privacy Policy"),
+    body("https://policies.google.com/privacy", "Privacy Policy"),
+    footer("https://www.partner.example.net/terms", "Terms of Service"),
+    body("https://www.google.com/intl/en/policies/terms/", "Terms of Service")
+  ];
+  const ranked = rankDocumentLinks(links, "https://www.youtube.com/watch");
+  assert.deepEqual(ranked.privacy, ["https://policies.google.com/privacy", "https://www.partner.example.net/privacy"]);
+  assert.deepEqual(ranked.terms, ["https://www.google.com/intl/en/policies/terms/", "https://www.partner.example.net/terms"]);
+  // The site's own domain and its sister domain are ranked by the rest of the tuple.
+  const own = rankDocumentLinks(
+    [body("https://www.naver.com/privacy", "개인정보처리방침"), footer("https://policy.pstatic.net/privacy", "개인정보처리방침")],
+    "https://www.naver.com/"
+  );
+  assert.deepEqual(own.privacy, ["https://policy.pstatic.net/privacy", "https://www.naver.com/privacy"]);
+});
+
 // Ruling R25: an http link is read over https (same host, path and query)
 // instead of being dropped; the fetch rules are unchanged.
 test("http links are upgraded to https, not dropped", () => {

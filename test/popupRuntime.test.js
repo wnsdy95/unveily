@@ -698,3 +698,26 @@ test("saved results keep document addresses without their query or fragment", as
   assert.equal(parsed.analysis.policy.url, "https://www.example.com/privacy");
   await setLocalePreference("auto");
 });
+
+// R38a (final review): a sister domain is fetched like the site's own (R37),
+// so its link must rank above another site's: the popup reads the first link.
+test("a sister-domain document is read even when another site's link comes first on the page", async () => {
+  const PAGE = "https://www.youtube.com/watch?v=abc";
+  const OTHER = "https://legal.other-site.org/privacy";
+  const SISTER = "https://policies.google.com/privacy";
+  const popup = await startPopup({
+    locale: "en",
+    page: {
+      url: PAGE,
+      documentLinkCandidates: [
+        { href: OTHER, text: "Privacy Policy", inFooter: true },
+        { href: SISTER, text: "Privacy Policy", inFooter: false }
+      ]
+    },
+    fetchSiteDocument: async (message) => fetched(message.url, "privacy", PRIVACY_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready", "the sister-domain policy");
+  assert.deepEqual(popup.state.fetches, [SISTER]);
+  assert.equal(documentUrlShown(popup, "policy"), SISTER);
+  await setLocalePreference("auto");
+});
