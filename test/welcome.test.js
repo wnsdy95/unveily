@@ -9,7 +9,8 @@ import { setLocalePreference, t as realT } from "../src/i18n.js";
 
 const welcomeHtml = await readFile(new URL("../src/welcome.html", import.meta.url), "utf8");
 const welcomeCss = await readFile(new URL("../src/welcome.css", import.meta.url), "utf8");
-const welcomeSource = await readFile(new URL("../src/welcome.js", import.meta.url), "utf8");
+const WELCOME_URL = new URL("../src/welcome.js", import.meta.url);
+const welcomeSource = await readFile(WELCOME_URL, "utf8");
 
 function escapeText(value) {
   return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -182,8 +183,12 @@ test("the welcome page fits phones and wide screens and follows the popup's look
 // --- welcome.js in a fake page ----------------------------------------------
 
 const BODY_MARKER = "const languageSelect";
-const welcomeBody = welcomeSource.slice(welcomeSource.indexOf(BODY_MARKER));
 assert.ok(welcomeSource.includes(BODY_MARKER), "welcome.js state should start with the language select");
+// The import lines (bound below instead) are blanked to spaces, so the body
+// keeps the file's own offsets and runs under the file's own address: what
+// these tests execute is measured as src/welcome.js in the coverage report.
+const welcomeBodyStart = welcomeSource.indexOf(BODY_MARKER);
+const welcomeBody = welcomeSource.slice(0, welcomeBodyStart).replace(/[^\n]/g, " ") + welcomeSource.slice(welcomeBodyStart);
 const welcomeImports = {};
 for (const [, names, file] of welcomeSource.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/([^"]+)";/g)) {
   const module = await import(`../src/${file}`);
@@ -276,7 +281,7 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage 
   await setLocalePreference("auto");
   // Only what welcome.js itself does with storage counts.
   state.operations.length = 0;
-  vm.runInNewContext(welcomeBody, { ...welcomeImports, chrome: fakeChrome, document: fakeDocument, console }, { filename: "welcome-runtime.js" });
+  vm.runInNewContext(welcomeBody, { ...welcomeImports, chrome: fakeChrome, document: fakeDocument, console }, { filename: WELCOME_URL.href });
   for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
   return { element, fakeDocument, state, storageData, translated };
 }

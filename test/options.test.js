@@ -10,7 +10,8 @@ import { setLocalePreference, t as realT } from "../src/i18n.js";
 import { renderMoreMenu } from "../src/popupView.js";
 
 const optionsHtml = await readFile(new URL("../src/options.html", import.meta.url), "utf8");
-const optionsSource = await readFile(new URL("../src/options.js", import.meta.url), "utf8");
+const OPTIONS_URL = new URL("../src/options.js", import.meta.url);
+const optionsSource = await readFile(OPTIONS_URL, "utf8");
 const popupHtml = await readFile(new URL("../src/popup.html", import.meta.url), "utf8");
 
 const AUDIT_URL_KO = "https://unveily-audit-trial.onrender.com/";
@@ -93,8 +94,12 @@ function tagWithId(html, id) {
 // --- options.js in a fake page ----------------------------------------------
 
 const BODY_MARKER = "const ruleForm";
-const optionsBody = optionsSource.slice(optionsSource.indexOf(BODY_MARKER));
 assert.ok(optionsSource.includes(BODY_MARKER), "options.js state should start with the form lookup");
+// The import lines (bound below instead) are blanked to spaces, so the body
+// keeps the file's own offsets and runs under the file's own address: what
+// these tests execute is measured as src/options.js in the coverage report.
+const optionsBodyStart = optionsSource.indexOf(BODY_MARKER);
+const optionsBody = optionsSource.slice(0, optionsBodyStart).replace(/[^\n]/g, " ") + optionsSource.slice(optionsBodyStart);
 const optionsImports = {};
 for (const [, names, file] of optionsSource.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/([^"]+)";/g)) {
   const module = await import(`../src/${file}`);
@@ -245,7 +250,7 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
       setTimeout,
       clearTimeout
     },
-    { filename: "options-runtime.js" }
+    { filename: OPTIONS_URL.href }
   );
   await settle();
   return { element, sectionInputs, state, storageData };

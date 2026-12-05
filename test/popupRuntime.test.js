@@ -14,10 +14,15 @@ import vm from "node:vm";
 import { setLocalePreference } from "../src/i18n.js";
 import { levelScore } from "../src/verdict.js";
 
-const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
+const POPUP_URL = new URL("../src/popup.js", import.meta.url);
+const popupSource = await readFile(POPUP_URL, "utf8");
 const POPUP_BODY_MARKER = "let analysisGeneration = 0;";
-const popupBody = popupSource.slice(popupSource.indexOf(POPUP_BODY_MARKER));
 assert.ok(popupSource.includes(POPUP_BODY_MARKER), "popup.js state should start with the generation counter");
+// The import lines (bound below instead) are blanked to spaces, so the body
+// keeps the file's own offsets and runs under the file's own address: what
+// these tests execute is measured as src/popup.js in the coverage report.
+const popupBodyStart = popupSource.indexOf(POPUP_BODY_MARKER);
+const popupBody = popupSource.slice(0, popupBodyStart).replace(/[^\n]/g, " ") + popupSource.slice(popupBodyStart);
 
 // Every name popup.js imports, bound to the real module export, parsed from
 // its import statements so a new import cannot be left out of the harness.
@@ -285,7 +290,7 @@ async function startPopup({
       setTimeout,
       clearTimeout
     },
-    { filename: "popup-runtime.js" }
+    { filename: POPUP_URL.href }
   );
   return { element, state, documentListeners };
 }
