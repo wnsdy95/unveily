@@ -714,9 +714,11 @@ function knownFrameDocumentIds(tabId) {
   ]);
 }
 
+// A first install opens the welcome page (how to use unveily and what it
+// looks at); an update or a reload opens nothing.
 chrome.runtime.onInstalled.addListener((details) => {
   if (details?.reason === "install") {
-    const opening = chrome.runtime.openOptionsPage?.();
+    const opening = chrome.tabs.create?.({ url: chrome.runtime.getURL("src/welcome.html") });
     opening?.catch?.(() => {});
   }
   void reconcilePolicyCheckSchedule();

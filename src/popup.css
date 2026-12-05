@@ -203,28 +203,6 @@ ul {
   color: var(--unknown);
 }
 
-.menu-switch {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.switch-state {
-  flex: 0 0 auto;
-  border-radius: 999px;
-  background: var(--unknown-tint);
-  padding: 2px 8px;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-weight: 700;
-}
-
-.menu-switch[aria-pressed="true"] .switch-state {
-  background: var(--low-tint);
-  color: var(--low-text);
-}
-
 .menu-language {
   display: flex;
   align-items: center;

@@ -1518,7 +1518,8 @@ test("background language: the badge labels, notifications and old saved documen
       (entry) => entry.tabId === 7 && entry.message.type === "COMPANION_OVERLAY_STATE"
     );
     assert.equal(stateMessage.message.state.score, 84);
-    assert.match(stateMessage.message.labels.ariaLabel, /High.*84\/100/);
+    assert.match(stateMessage.message.labels.ariaLabel, /High/);
+    assert.doesNotMatch(stateMessage.message.labels.ariaLabel, /84|\/100/, "no score is spoken (R29)");
     assert.doesNotMatch(stateMessage.message.labels.ariaLabel, /[가-힣]/);
     // Labels carry words only: nothing that identifies the page.
     assert.doesNotMatch(Object.values(stateMessage.message.labels).join(" "), /https?:|example|document/i);
@@ -1534,7 +1535,8 @@ test("background language: the badge labels, notifications and old saved documen
     const koreanBroadcast = mock.tabMessages.find(
       (entry) => entry.tabId === 7 && entry.message.type === "COMPANION_OVERLAY_VISIBILITY"
     );
-    assert.match(koreanBroadcast.message.labels.ariaLabel, /높음.*84\/100/);
+    assert.match(koreanBroadcast.message.labels.ariaLabel, /높음/);
+    assert.doesNotMatch(koreanBroadcast.message.labels.ariaLabel, /84|\/100/);
 
     // Saved documents: a new risk is named in words, in the chosen language.
     changeLanguage(mock, "en");

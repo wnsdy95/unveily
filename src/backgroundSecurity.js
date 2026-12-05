@@ -967,7 +967,6 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
   }
 
   if (POPUP_MESSAGE_TYPES.has(message.type)) {
-    if (isContent) return { ok: false, error: "Message requires an extension-page sender" };
     const tablessMessage = [
       "CHECK_SAVED_POLICIES_NOW",
       "GET_COMPANION_OVERLAY_PREFERENCE",
@@ -975,6 +974,13 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
       "GET_ANALYSIS_MODE_PREFERENCE",
       "SET_ANALYSIS_MODE_PREFERENCE"
     ].includes(message.type);
+    // The settings page is opened in a tab, so Chrome reports a tab for it as
+    // it does for a content script; its address (this extension's own page)
+    // tells them apart. It may send only the messages that act on no tab.
+    const tabbedExtensionPage = tablessMessage && isTrustedExtensionPageSender(sender, runtimeId);
+    if (isContent && !tabbedExtensionPage) {
+      return { ok: false, error: "Message requires an extension-page sender" };
+    }
     if (!tablessMessage && (!Number.isInteger(message.tabId) || message.tabId < 0)) {
       return { ok: false, error: "Invalid tab id" };
     }

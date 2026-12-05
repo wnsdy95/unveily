@@ -248,8 +248,7 @@ test("the more menu carries every tool as a data-action", () => {
     canWatchPolicy: false,
     canExport: true,
     storageAvailable: true,
-    locale: "en",
-    overlay: { enabled: true, available: true }
+    locale: "en"
   });
   for (const action of [
     "paste",
@@ -260,21 +259,21 @@ test("the more menu carries every tool as a data-action", () => {
     "check-policies",
     "save-baseline",
     "reset-observation",
-    "language",
-    "overlay"
+    "language"
   ]) {
     assert.match(html, new RegExp(`data-action="${action}"`), action);
   }
+  // The page-badge switch moved to settings (Task 11).
+  assert.doesNotMatch(html, /data-action="overlay"|companionOverlayToggleButton|menuOverlay/);
   assert.match(html, /<button[^>]*data-action="watch-policy"[^>]*disabled/);
   assert.match(html, /<button[^>]*data-action="stop-watching"[^>]*disabled/);
   assert.doesNotMatch(html, /<button[^>]*data-action="export-json"[^>]*disabled/);
-  assert.match(html, /id="companionOverlayToggleButton"[^>]*aria-pressed="true"/);
   assert.match(html, /<option value="en" selected>/);
   assert.match(html, /menuWatchPolicyUnavailable\|/);
 
-  const locked = renderMoreMenu({ t, canWatchPolicy: true, canExport: false, storageAvailable: false, locale: "auto", overlay: { enabled: false, available: false } });
+  const locked = renderMoreMenu({ t, canWatchPolicy: true, canExport: false, storageAvailable: false, locale: "auto" });
   assert.match(locked, /<button[^>]*data-action="export-markdown"[^>]*disabled/);
-  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation", "overlay"]) {
+  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation"]) {
     assert.match(locked, new RegExp(`<button[^>]*data-action="${action}"[^>]*disabled`), action);
   }
   assert.match(locked, /<select[^>]*data-action="language"[^>]*disabled/);
@@ -323,7 +322,7 @@ test("every string the popup view shows exists in Korean and English", async () 
       renderVerdict({ overall: { level: "unknown", areaId: null, findingId: null }, areas: [], actions: [] }, { t: realT, tA: analyzerText }),
       renderActions(verdict, { t: realT }),
       renderActions({ ...verdict, actions: [{ id: "nothing_needed", params: {} }] }, { t: realT }),
-      renderMoreMenu({ t: realT, canWatchPolicy: false, canExport: true, storageAvailable: true, locale: "auto", overlay: { enabled: false, available: true } })
+      renderMoreMenu({ t: realT, canWatchPolicy: false, canExport: true, storageAvailable: true, locale: "auto" })
     ].join("\n");
     assert.doesNotMatch(html, keyPattern, `${locale}: a raw message key is shown`);
     assert.doesNotMatch(html, /tA:|undefined|\[object Object\]/);
@@ -454,7 +453,7 @@ function everyMainScreen() {
     ].map(([title, detail]) => renderMessage({ title: realT(title), detail: realT(detail) })),
     ...[true, false].flatMap((stored) =>
       [true, false].map((canWatchPolicy) =>
-        renderMoreMenu({ t: realT, canWatchPolicy, canExport: true, storageAvailable: stored, locale: "auto", overlay: { enabled: stored, available: true } })
+        renderMoreMenu({ t: realT, canWatchPolicy, canExport: true, storageAvailable: stored, locale: "auto" })
       )
     )
   ].map(visibleText);

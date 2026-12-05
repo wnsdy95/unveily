@@ -54,7 +54,10 @@ const EXTENSION_FILES = Object.freeze([
   "src/siteFamilies.js",
   "src/trustedLocalStorage.js",
   "src/vendorRules.js",
-  "src/verdict.js"
+  "src/verdict.js",
+  "src/welcome.css",
+  "src/welcome.html",
+  "src/welcome.js"
 ].sort());
 
 const CRC_TABLE = (() => {

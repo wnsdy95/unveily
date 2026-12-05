@@ -428,19 +428,17 @@ function menuButton(action, label, { enabled = true, hint = "", extra = "" } = {
 }
 
 // The ⋯ menu: secondary tools in plain words. Tools that read or write stored
-// data are disabled when trusted local storage is unavailable.
+// data are disabled when trusted local storage is unavailable. The page-badge
+// switch lives on the settings page.
 export function renderMoreMenu({
   t,
   canWatchPolicy = false,
   canExport = false,
   storageAvailable = false,
-  locale = "auto",
-  overlay = {}
+  locale = "auto"
 } = {}) {
   const stored = storageAvailable === true;
   const watch = stored && canWatchPolicy === true;
-  const overlayOn = overlay?.enabled === true;
-  const overlayReady = stored && overlay?.available === true;
   const selected = ["auto", "ko", "en"].includes(locale) ? locale : "auto";
   const option = (value, key) =>
     `<option value="${value}"${value === selected ? " selected" : ""}>${escapeHtml(t(key))}</option>`;
@@ -462,7 +460,6 @@ export function renderMoreMenu({
   ${menuButton("reset-observation", t("menuResetObservation"), { enabled: stored })}
 </div>
 <div class="menu-group">
-  <button type="button" id="companionOverlayToggleButton" class="menu-item menu-switch" data-action="overlay" aria-pressed="${overlayOn}"${overlayReady ? "" : " disabled"}>${escapeHtml(t("menuOverlay"))}<span class="switch-state">${escapeHtml(t(overlayOn ? "menuOverlayOn" : "menuOverlayOff"))}</span></button>
   <label class="menu-language"><span>${escapeHtml(t("languageLabel"))}</span><select id="uiLanguageSelect" data-action="language"${stored ? "" : " disabled"}>${option("auto", "languageAuto")}${option("ko", "languageKorean")}${option("en", "languageEnglish")}</select></label>
 </div>`;
 }

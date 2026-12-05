@@ -20,6 +20,7 @@ import {
   applyI18nWithoutStorage,
   formatDateTime,
   getLocalePreference,
+  localeCode,
   setLocalePreference,
   t
 } from "./i18n.js";
@@ -40,10 +41,17 @@ const languageSelect = document.querySelector("#uiLanguageSelect");
 const observationEnabled = document.querySelector("#observationEnabled");
 const excludedOrigins = document.querySelector("#excludedOrigins");
 const saveObservationSettingsButton = document.querySelector("#saveObservationSettingsButton");
+const overlayToggle = document.querySelector("#companionOverlayEnabled");
+const checkPoliciesButton = document.querySelector("#checkPoliciesButton");
+const siteAuditLink = document.querySelector("#siteAuditLink");
 
 let rules = [];
 let snapshots = {};
 let policyCheckHealth = {};
+// The watching settings last saved, so flipping the switch never saves an
+// unfinished edit of the excluded-site list.
+let savedObservationSettings = { enabled: true, excludedOrigins: [] };
+let overlayBusy = false;
 
 const RISK_LEVELS = new Set(["low", "medium", "high", "unknown"]);
 // Policy sections a custom rule can expect, named by this page's own labels.
@@ -68,6 +76,13 @@ const POLICY_HEALTH_ERROR_MESSAGE_KEYS = {
   unknown: "policyCheckErrorUnknown"
 };
 
+// The self-serve site audit for site operators, in this page's language.
+// Nothing is added to these addresses.
+const SITE_AUDIT_URLS = Object.freeze({
+  ko: "https://unveily-audit-trial.onrender.com/",
+  en: "https://unveily-audit-trial.onrender.com/?hl=en"
+});
+
 function setStatus(message, isError = false) {
   statusEl.textContent = message;
   statusEl.classList.toggle("error", isError);
@@ -77,6 +92,10 @@ function setOptionsControlsEnabled(enabled) {
   document.querySelectorAll("input, textarea, select, button").forEach((control) => {
     control.disabled = !enabled;
   });
+}
+
+function updateSiteAuditLink() {
+  siteAuditLink.setAttribute("href", SITE_AUDIT_URLS[localeCode()] || SITE_AUDIT_URLS.ko);
 }
 
 function getSelectedSections() {
@@ -95,31 +114,6 @@ function resetForm() {
   setSelectedSections(["processors", "purpose", "security"]);
 }
 
-function renderRules() {
-  if (rules.length === 0) {
-    ruleList.innerHTML = `<p class="empty">${t("noSavedRules")}</p>`;
-    return;
-  }
-
-  ruleList.innerHTML = rules
-    .map(
-      (rule) => `
-        <article class="rule-item">
-          <div>
-            <strong>${escapeHtml(rule.vendor)}</strong>
-            <p>${escapeHtml(rule.patterns.join(", "))}</p>
-            <span>${escapeHtml(t(vendorCategoryLabelKey(rule.category)))} · ${escapeHtml(t(vendorRoleLabelKey(rule.risk)))} · ${escapeHtml(sectionNames(rule.expectedPolicySections))}</span>
-          </div>
-          <div class="rule-actions">
-            <button type="button" data-action="edit" data-id="${escapeHtml(rule.id)}" class="secondary">${t("edit")}</button>
-            <button type="button" data-action="delete" data-id="${escapeHtml(rule.id)}" class="secondary danger">${t("delete")}</button>
-          </div>
-        </article>
-      `
-    )
-    .join("");
-}
-
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, "&amp;")
@@ -133,14 +127,52 @@ function sectionNames(sections) {
   return sections.map((section) => (SECTION_LABEL_KEYS[section] ? t(SECTION_LABEL_KEYS[section]) : "")).filter(Boolean).join(", ");
 }
 
+// --- Companies you added ------------------------------------------------------
+
+function renderRules() {
+  if (rules.length === 0) {
+    ruleList.innerHTML = `<p class="empty">${escapeHtml(t("noSavedRules"))}</p>`;
+    return;
+  }
+
+  ruleList.innerHTML = rules
+    .map(
+      (rule) => `
+        <article class="item">
+          <div class="item-text">
+            <strong>${escapeHtml(rule.vendor)}</strong>
+            <p>${escapeHtml(rule.patterns.join(", "))}</p>
+            <span>${escapeHtml(t(vendorCategoryLabelKey(rule.category)))} · ${escapeHtml(t(vendorRoleLabelKey(rule.risk)))}</span>
+            <span>${escapeHtml(t("requiredPolicySections"))}: ${escapeHtml(sectionNames(rule.expectedPolicySections))}</span>
+          </div>
+          <div class="item-actions">
+            <button type="button" data-action="edit" data-id="${escapeHtml(rule.id)}" class="button secondary small">${escapeHtml(t("edit"))}</button>
+            <button type="button" data-action="delete" data-id="${escapeHtml(rule.id)}" class="button secondary small danger">${escapeHtml(t("delete"))}</button>
+          </div>
+        </article>
+      `
+    )
+    .join("");
+}
+
+async function loadRules() {
+  rules = await loadCustomVendorRules();
+  renderRules();
+}
+
+// --- Watched policies ---------------------------------------------------------
+
 // Words for a saved level: 낮음 / 주의 / 높음 / 판단 보류, never the raw value.
 function riskLevelText(level) {
   return RISK_LEVELS.has(level) ? t(`verdictLevel_${level}`) : t("notAvailable");
 }
 
-// Dates follow the language chosen in unveily, not Chrome's default locale.
-function formatPolicyCheckTimestamp(value) {
-  return formatDateTime(value);
+function siteName(snapshot) {
+  try {
+    return new URL(snapshot.url || snapshot.origin).hostname;
+  } catch {
+    return snapshot.origin || "";
+  }
 }
 
 function policyCheckStatus(snapshot) {
@@ -151,7 +183,7 @@ function policyCheckStatus(snapshot) {
     return {
       error: true,
       text: t("policyCheckLastFailed", [
-        formatPolicyCheckTimestamp(health.lastAttemptAt),
+        formatDateTime(health.lastAttemptAt),
         health.consecutiveFailures,
         t(errorMessageKey)
       ])
@@ -159,21 +191,15 @@ function policyCheckStatus(snapshot) {
   }
   return {
     error: false,
-    text: t("policyCheckLastSucceeded", [
-      formatPolicyCheckTimestamp(health.lastSuccessAt || health.lastAttemptAt)
-    ])
+    text: t("policyCheckLastSucceeded", [formatDateTime(health.lastSuccessAt || health.lastAttemptAt)])
   };
-}
-
-async function loadRules() {
-  rules = await loadCustomVendorRules();
-  renderRules();
 }
 
 function renderSnapshots() {
   const items = Object.values(snapshots);
+  checkPoliciesButton.hidden = items.length === 0;
   if (items.length === 0) {
-    snapshotList.innerHTML = `<p class="empty">${t("noSavedSnapshots")}</p>`;
+    snapshotList.innerHTML = `<p class="empty">${escapeHtml(t("noSavedSnapshots"))}</p>`;
     return;
   }
 
@@ -182,16 +208,16 @@ function renderSnapshots() {
     .map((snapshot) => {
       const checkStatus = policyCheckStatus(snapshot);
       return `
-        <article class="rule-item">
-          <div>
-            <strong>${escapeHtml(snapshot.origin)}</strong>
+        <article class="item">
+          <div class="item-text">
+            <strong>${escapeHtml(siteName(snapshot))}</strong>
             <p>${escapeHtml(snapshot.title || snapshot.url)}</p>
             <code class="snapshot-url" title="${escapeHtml(snapshot.url || "")}">${escapeHtml(snapshot.url || "")}</code>
-            <span>${escapeHtml(formatDateTime(snapshot.capturedAt))} · ${t("riskLevelTitle")} ${escapeHtml(riskLevelText(snapshot.riskSummary?.level))}</span>
+            <span>${escapeHtml(t("settingsWatchedSaved", [formatDateTime(snapshot.capturedAt), riskLevelText(snapshot.riskSummary?.level)]))}</span>
             <span class="snapshot-health${checkStatus.error ? " error" : ""}">${escapeHtml(checkStatus.text)}</span>
           </div>
-          <div class="rule-actions">
-            <button type="button" data-action="delete-snapshot" data-key="${escapeHtml(snapshot.key || snapshot.origin)}" class="secondary danger">${t("delete")}</button>
+          <div class="item-actions">
+            <button type="button" data-action="delete-snapshot" data-key="${escapeHtml(snapshot.key || snapshot.origin)}" class="button secondary small danger">${escapeHtml(t("settingsWatchedStop"))}</button>
           </div>
         </article>
       `;
@@ -207,19 +233,74 @@ async function loadSnapshots() {
   renderSnapshots();
 }
 
+async function checkWatchedPoliciesNow() {
+  checkPoliciesButton.disabled = true;
+  setStatus(t("statusCheckingWatched"));
+  try {
+    const result = await chrome.runtime.sendMessage({ type: "CHECK_SAVED_POLICIES_NOW" });
+    if (!result?.ok) throw new Error(result?.error || "Policy check failed");
+    const failed = result.failed || 0;
+    setStatus(
+      t("statusWatchedChecked", [result.checked || 0, result.changed || 0, result.notified || 0, failed]),
+      failed > 0
+    );
+  } catch {
+    setStatus(t("statusWatchedCheckFailed"), true);
+  }
+  checkPoliciesButton.disabled = false;
+  try {
+    await loadSnapshots();
+  } catch {
+    // The list keeps what it showed; the status already says how the check went.
+  }
+}
+
+async function handleSnapshotListClick(event) {
+  const button = event.target.closest("button[data-action='delete-snapshot']");
+  if (!button) return;
+
+  if (!globalThis.confirm(t("confirmDeleteSnapshot"))) return;
+  try {
+    const deleted = await deletePolicySnapshot(button.dataset.key);
+    await loadSnapshots();
+    setStatus(t(deleted ? "statusWatchStopped" : "statusWatchStopFailed"), !deleted);
+  } catch {
+    setStatus(t("statusStorageFailed"), true);
+  }
+}
+
+// --- Language -----------------------------------------------------------------
+
 async function handleLanguageChange(event) {
-  const selectedLocale = event.target.value;
-  await setLocalePreference(selectedLocale);
+  await setLocalePreference(event.target.value);
   await applyI18n();
+  updateSiteAuditLink();
   renderRules();
   renderSnapshots();
   setStatus(t("statusLanguageUpdated"));
 }
 
+// --- Watching site activity ---------------------------------------------------
+
 async function loadObservationControls() {
-  const settings = await loadObservationSettings();
-  observationEnabled.checked = settings.enabled;
-  excludedOrigins.value = settings.excludedOrigins.join("\n");
+  savedObservationSettings = await loadObservationSettings();
+  observationEnabled.checked = savedObservationSettings.enabled;
+  excludedOrigins.value = savedObservationSettings.excludedOrigins.join("\n");
+}
+
+// The switch takes effect at once, with the excluded sites last saved.
+async function handleObservationToggle() {
+  const enabled = observationEnabled.checked === true;
+  try {
+    savedObservationSettings = await saveObservationSettings({
+      enabled,
+      excludedOrigins: savedObservationSettings.excludedOrigins
+    });
+    setStatus(t(enabled ? "statusWatchOn" : "statusWatchOff"));
+  } catch {
+    observationEnabled.checked = !enabled;
+    setStatus(t("statusStorageFailed"), true);
+  }
 }
 
 async function persistObservationControls() {
@@ -237,13 +318,53 @@ async function persistObservationControls() {
     return;
   }
   try {
-    const settings = await saveObservationSettings(validation.settings);
-    excludedOrigins.value = settings.excludedOrigins.join("\n");
+    savedObservationSettings = await saveObservationSettings(validation.settings);
+    excludedOrigins.value = savedObservationSettings.excludedOrigins.join("\n");
     setStatus(t("statusObservationSettingsSaved"));
   } catch {
     setStatus(t("statusStorageFailed"), true);
   }
 }
+
+// --- Page badge -----------------------------------------------------------------
+
+// Off and unavailable until the worker says what is saved.
+async function loadOverlayPreference() {
+  overlayToggle.checked = false;
+  overlayToggle.disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" });
+    if (response?.ok !== true || typeof response.enabled !== "boolean") return;
+    overlayToggle.checked = response.enabled;
+    overlayToggle.disabled = false;
+  } catch {
+    // Left off when the saved preference can't be read safely.
+  }
+}
+
+async function handleOverlayChange() {
+  if (overlayBusy) return;
+  const enabled = overlayToggle.checked === true;
+  overlayBusy = true;
+  overlayToggle.disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({
+      type: "SET_COMPANION_OVERLAY_PREFERENCE",
+      enabled
+    });
+    if (response?.ok !== true || response.enabled !== enabled) {
+      throw new Error("invalid page badge preference response");
+    }
+    setStatus(t(enabled ? "statusPageBadgeOn" : "statusPageBadgeOff"));
+  } catch {
+    overlayToggle.checked = !enabled;
+    setStatus(t("statusPageBadgeFailed"), true);
+  }
+  overlayBusy = false;
+  overlayToggle.disabled = false;
+}
+
+// --- Company rules ----------------------------------------------------------------
 
 async function persistRules(nextRules) {
   rules = await saveCustomVendorRules(nextRules);
@@ -308,21 +429,8 @@ async function handleRuleListClick(event) {
   category.value = selectedRule.category;
   risk.value = selectedRule.risk;
   setSelectedSections(selectedRule.expectedPolicySections);
+  vendor.focus();
   setStatus(t("statusRuleLoaded"));
-}
-
-async function handleSnapshotListClick(event) {
-  const button = event.target.closest("button[data-action='delete-snapshot']");
-  if (!button) return;
-
-  if (!globalThis.confirm(t("confirmDeleteSnapshot"))) return;
-  try {
-    const deleted = await deletePolicySnapshot(button.dataset.key);
-    await loadSnapshots();
-    setStatus(t(deleted ? "statusSnapshotDeleted" : "statusPolicyDeleteFailed"), !deleted);
-  } catch {
-    setStatus(t("statusStorageFailed"), true);
-  }
 }
 
 function handleCancelEdit() {
@@ -330,13 +438,18 @@ function handleCancelEdit() {
   setStatus("");
 }
 
+// --- Start --------------------------------------------------------------------------
+
 function bindOptionsEvents() {
   ruleForm.addEventListener("submit", handleRuleSubmit);
   ruleList.addEventListener("click", handleRuleListClick);
   snapshotList.addEventListener("click", handleSnapshotListClick);
   cancelEditButton.addEventListener("click", handleCancelEdit);
-  languageSelect?.addEventListener("change", handleLanguageChange);
-  saveObservationSettingsButton?.addEventListener("click", persistObservationControls);
+  languageSelect.addEventListener("change", handleLanguageChange);
+  observationEnabled.addEventListener("change", handleObservationToggle);
+  saveObservationSettingsButton.addEventListener("click", persistObservationControls);
+  overlayToggle.addEventListener("change", handleOverlayChange);
+  checkPoliciesButton.addEventListener("click", checkWatchedPoliciesNow);
 }
 
 async function startOptions() {
@@ -344,21 +457,24 @@ async function startOptions() {
   const trustedLocalStorageAvailable = await ensureTrustedLocalStorage();
   if (!trustedLocalStorageAvailable) {
     applyI18nWithoutStorage();
+    updateSiteAuditLink();
     observationEnabled.checked = false;
     excludedOrigins.value = "";
+    overlayToggle.checked = false;
     setStatus(t("statusStorageIsolationUnavailable"), true);
     return;
   }
 
   try {
     await applyI18n();
-    const savedLocale = await getLocalePreference();
-    if (languageSelect) languageSelect.value = savedLocale;
+    updateSiteAuditLink();
+    languageSelect.value = await getLocalePreference();
     await loadObservationControls();
     await loadRules();
     await loadSnapshots();
     setOptionsControlsEnabled(true);
     bindOptionsEvents();
+    await loadOverlayPreference();
   } catch {
     setStatus(t("statusStorageFailed"), true);
   }

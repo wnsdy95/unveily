@@ -8,7 +8,8 @@ const execFileAsync = promisify(execFile);
 
 const ENTRYPOINTS = [
   ["popup", new URL("../src/popup.js", import.meta.url)],
-  ["options", new URL("../src/options.js", import.meta.url)]
+  ["options", new URL("../src/options.js", import.meta.url)],
+  ["welcome", new URL("../src/welcome.js", import.meta.url)]
 ];
 
 const ESM_IMPORT_HARNESS = String.raw`

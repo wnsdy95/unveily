@@ -62,7 +62,12 @@ test("builds a reproducible allowlisted extension ZIP", () => {
     "src/background.js",
     "src/content.js",
     "src/documentLinks.js",
-    "src/popup.html"
+    "src/popup.html",
+    // The welcome page opened on first install (background.js opens it by
+    // URL, so the reference check cannot find it).
+    "src/welcome.html",
+    "src/welcome.css",
+    "src/welcome.js"
   ]) {
     assert.ok(entries.has(required), `missing packaged file ${required}`);
   }

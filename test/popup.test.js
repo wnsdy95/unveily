@@ -186,29 +186,11 @@ test("the ⋯ menu routes every tool through data-action and keeps storage tools
   assert.match(popupSource, /event\.key !== "Escape"/);
 });
 
-test("toggles the global companion overlay only through the trusted preference contract", () => {
-  // Ruling R2: the page badge stays a ⋯ menu item until it moves to settings.
-  assert.match(popupSource, /type:\s*"GET_COMPANION_OVERLAY_PREFERENCE"/);
-  assert.match(
-    popupSource,
-    /type:\s*"SET_COMPANION_OVERLAY_PREFERENCE",\s*\n\s*enabled/
-  );
-  assert.match(popupSource, /typeof response\.enabled !== "boolean"/);
-  assert.match(popupSource, /response\.enabled !== enabled/);
-  assert.match(
-    popupSource,
-    /if \(!trustedLocalStorageAvailable \|\| !companionOverlayPreferenceAvailable \|\| companionOverlayBusy\)/
-  );
-  assert.match(popupSource, /if \(control\.dataset\.action === "overlay"\) \{\s*void toggleCompanionOverlay\(\);/);
+test("the page-badge switch lives in settings, not in the popup", () => {
+  // Ruling R2 ended with Task 11: the ⋯ menu no longer carries the badge switch.
+  assert.doesNotMatch(popupHtml, /data-action="overlay"|companionOverlayToggleButton|companionOverlayEnabled/);
+  assert.doesNotMatch(popupSource, /COMPANION_OVERLAY_PREFERENCE|toggleCompanionOverlay|companionOverlay(?:Enabled|Busy|PreferenceAvailable)/);
   assert.doesNotMatch(popupSource, /chrome\.sidePanel/);
-  assert.match(popupSource, /void loadCompanionOverlayPreference\(\);/);
-  const startup = popupSource.match(/async function startPopup\(\) \{([\s\S]*?)\n\}/);
-  assert.ok(startup);
-  assert.ok(
-    startup[1].indexOf("trustedLocalStorageAvailable = await ensureTrustedLocalStorage()") <
-      startup[1].indexOf("void loadCompanionOverlayPreference()"),
-    "the overlay preference is read only after the storage gate"
-  );
 });
 
 test("opens settings from the ⚙ button without touching stored data", () => {

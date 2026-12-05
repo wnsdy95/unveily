@@ -687,6 +687,42 @@ test("request sequence remains authoritative while document IDs reject prior-pag
   );
 });
 
+test("the settings page, an extension page in a tab, may send only the messages that act on no tab", () => {
+  const runtimeId = "extension-id";
+  // Chrome reports a tab for an extension page opened in a tab, as it does
+  // for a content script; the sender's address tells them apart.
+  const settingsSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 12 },
+    url: `chrome-extension://${runtimeId}/src/options.html`
+  };
+  for (const message of [
+    { type: "CHECK_SAVED_POLICIES_NOW" },
+    { type: "GET_COMPANION_OVERLAY_PREFERENCE" },
+    { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true }
+  ]) {
+    assert.equal(validateRuntimeMessage(message, settingsSender, runtimeId).ok, true, message.type);
+  }
+  // Messages about a tab stay with the popup.
+  assert.equal(validateRuntimeMessage({ type: "GET_NETWORK_ACTIVITY", tabId: 9 }, settingsSender, runtimeId).ok, false);
+  assert.equal(
+    validateRuntimeMessage({ type: "FETCH_SITE_DOCUMENT", tabId: 9, documentId: "d", url: "https://example.com/privacy" }, settingsSender, runtimeId).ok,
+    false
+  );
+  // A web page's content script, another extension's page, or a page with
+  // credentials in its address is not the settings page.
+  for (const sender of [
+    { ...settingsSender, url: "https://example.com/options.html" },
+    { ...settingsSender, url: "chrome-extension://another-extension/src/options.html" },
+    { ...settingsSender, url: `chrome-extension://user:pass@${runtimeId}/src/options.html` },
+    { ...settingsSender, id: "another-extension" }
+  ]) {
+    assert.equal(validateRuntimeMessage({ type: "CHECK_SAVED_POLICIES_NOW" }, sender, runtimeId).ok, false, sender.url);
+    assert.equal(validateRuntimeMessage({ type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true }, sender, runtimeId).ok, false, sender.url);
+  }
+});
+
 test("runtime message validation separates content and extension-page authority", () => {
   const runtimeId = "extension-id";
   const contentSender = {

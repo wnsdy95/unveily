@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title data-i18n="welcomeTitle">unveily 시작하기</title>
+    <link rel="stylesheet" href="./welcome.css">
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <div class="brand">
+          <img class="brand-icon" src="../icons/icon-48.png" alt="" width="28" height="28">
+          <span>unveily</span>
+        </div>
+        <label class="language-field">
+          <span data-i18n="languageLabel">언어</span>
+          <select id="uiLanguageSelect">
+            <option value="auto" data-i18n="languageAuto">자동</option>
+            <option value="ko" data-i18n="languageKorean">한국어</option>
+            <option value="en" data-i18n="languageEnglish">English</option>
+          </select>
+        </label>
+      </header>
+
+      <section class="hero">
+        <h1 data-i18n="welcomeHeading">unveily를 설치했어요</h1>
+        <p id="welcomePurpose" class="purpose" data-i18n="welcomePurpose">지금 보고 있는 사이트가 내 정보를 어떻게 다루는지 한눈에 알려 드려요.</p>
+      </section>
+
+      <section aria-labelledby="stepsTitle">
+        <h2 id="stepsTitle" class="section-title" data-i18n="welcomeStepsTitle">이렇게 써요</h2>
+        <ol id="steps" class="steps">
+          <li class="step">
+            <div class="illustration" aria-hidden="true">
+              <div class="mock-browser">
+                <div class="mock-toolbar">
+                  <span class="mock-address"></span>
+                  <span class="mock-button puzzle-button">
+                    <svg class="mock-icon puzzle" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4.7 7.3h3.6a2.6 2.6 0 1 1 4.8 0h3.6v3.6a2.6 2.6 0 1 1 0 4.8v3.6H4.7z" fill="currentColor"/></svg>
+                  </span>
+                </div>
+                <div class="mock-menu">
+                  <span class="mock-menu-row">
+                    <img src="../icons/icon-16.png" alt="" width="16" height="16">
+                    <span class="mock-name">unveily</span>
+                    <span class="mock-button pin-button">
+                      <svg class="mock-icon pin" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M9 3h6l-1 6 3 3v2h-4v6l-1 1-1-1v-6H7v-2l3-3z" fill="currentColor"/></svg>
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+            <span class="step-number" aria-hidden="true">1</span>
+            <h3 data-i18n="welcomeStep1Title">unveily 아이콘을 고정하세요</h3>
+            <p data-i18n="welcomeStep1Detail">주소창 오른쪽의 퍼즐 조각 아이콘을 누르고, unveily 옆의 핀을 누르세요. 아이콘이 도구 모음에 늘 보여요.</p>
+          </li>
+          <li class="step">
+            <div class="illustration" aria-hidden="true">
+              <div class="mock-browser">
+                <div class="mock-toolbar">
+                  <span class="mock-address"></span>
+                  <span class="mock-button unveily-button">
+                    <img src="../icons/icon-32.png" alt="" width="18" height="18">
+                  </span>
+                  <svg class="mock-cursor" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M5 3l13 8.2-5.6 1.3 3.3 6.6-2.7 1.3-3.3-6.6L5 18z" fill="#17202a" stroke="#ffffff" stroke-width="1.4" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="mock-page">
+                  <span class="mock-line wide"></span>
+                  <span class="mock-line"></span>
+                  <span class="mock-line short"></span>
+                </div>
+              </div>
+            </div>
+            <span class="step-number" aria-hidden="true">2</span>
+            <h3 data-i18n="welcomeStep2Title">아무 사이트에서나 아이콘을 누르세요</h3>
+            <p data-i18n="welcomeStep2Detail">그 사이트가 하는 일과 개인정보 처리방침, 이용약관을 바로 살펴봐요.</p>
+          </li>
+          <li class="step">
+            <div class="illustration" aria-hidden="true">
+              <div class="mock-verdict">
+                <svg class="mock-dot" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="6" fill="#b26a00"/></svg>
+                <span class="mock-verdict-lines">
+                  <span class="mock-line medium-word"></span>
+                  <span class="mock-line"></span>
+                </span>
+              </div>
+            </div>
+            <span class="step-number" aria-hidden="true">3</span>
+            <h3 data-i18n="welcomeStep3Title">맨 위의 답을 읽으세요</h3>
+            <p data-i18n="welcomeStep3Detail">답은 네 가지 중 하나예요. 누르면 이유와 할 수 있는 일을 볼 수 있어요.</p>
+            <ul class="levels">
+              <li><span class="level-pill level-low" data-i18n="verdictLevel_low">낮음</span><span data-i18n="welcomeLevelMeaning_low">걱정할 점을 찾지 못했어요</span></li>
+              <li><span class="level-pill level-medium" data-i18n="verdictLevel_medium">주의</span><span data-i18n="welcomeLevelMeaning_medium">확인해 볼 점이 있어요</span></li>
+              <li><span class="level-pill level-high" data-i18n="verdictLevel_high">높음</span><span data-i18n="welcomeLevelMeaning_high">조심해야 할 점이 있어요</span></li>
+              <li><span class="level-pill level-unknown" data-i18n="verdictLevel_unknown">판단 보류</span><span data-i18n="welcomeLevelMeaning_unknown">안전하다는 뜻은 아니에요</span></li>
+            </ul>
+          </li>
+        </ol>
+      </section>
+
+      <div class="columns">
+        <section class="card" aria-labelledby="badgeTitle">
+          <h2 id="badgeTitle" class="card-title" data-i18n="welcomeBadgeTitle">도구 모음 아이콘의 표시</h2>
+          <p class="card-text" data-i18n="welcomeBadgeIntro">unveily가 살펴본 페이지에서는 아이콘 위에 결과가 작게 떠요.</p>
+          <ul id="badgeLegend" class="legend">
+            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-low">OK</span></span><span data-i18n="verdictLevel_low">낮음</span></li>
+            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-medium">!</span></span><span data-i18n="verdictLevel_medium">주의</span></li>
+            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-high">!!</span></span><span data-i18n="verdictLevel_high">높음</span></li>
+            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-unknown">?</span></span><span data-i18n="verdictLevel_unknown">판단 보류</span></li>
+          </ul>
+        </section>
+
+        <section class="card" aria-labelledby="privacyTitle">
+          <h2 id="privacyTitle" class="card-title" data-i18n="welcomePrivacyTitle">내 정보는 내 브라우저 안에</h2>
+          <ul id="privacyPromise" class="promise">
+            <li><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><rect x="3" y="4" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 21h8M12 17v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="welcomePrivacyLocal">모든 분석은 이 브라우저 안에서 해요. 살펴본 내용은 어디에도 보내지 않아요.</span></li>
+            <li><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg><span data-i18n="welcomePrivacyWhat">기본으로 사이트가 어떤 회사와 연결하는지와 쿠키 이름을 살펴봐요. 입력한 내용이나 쿠키 안에 든 값은 보지 않아요.</span></li>
+            <li><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M9 12h6M9 16h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span data-i18n="welcomePrivacyFetch">팝업을 열면 그 사이트의 개인정보 처리방침과 이용약관 페이지를 한 번씩, 쿠키 없이 불러올 수 있어요.</span></li>
+            <li><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><rect x="2" y="7" width="20" height="10" rx="5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7" cy="12" r="2.5" fill="currentColor"/></svg><span data-i18n="welcomePrivacyControl">설정에서 사이트 활동 살펴보기를 끄거나 특정 사이트를 뺄 수 있어요.</span></li>
+          </ul>
+        </section>
+      </div>
+
+      <div class="next">
+        <button id="openSettingsButton" type="button" class="button" data-i18n="welcomeSettingsButton">설정 열기</button>
+        <p id="status" class="status" role="status"></p>
+      </div>
+
+      <footer class="page-footer">
+        <p data-i18n="popupFooter">모든 분석은 내 브라우저 안에서만 해요 · 법률 자문이 아니에요</p>
+      </footer>
+    </main>
+    <script type="module" src="./welcome.js"></script>
+  </body>
+</html>

@@ -8,15 +8,15 @@
   globalThis.__unveilyCompanionOverlayOwnedHosts = ownedHosts;
 
   const FALLBACK_MESSAGES = Object.freeze({
-    companionUnknown: "아직 완료된 분석 결과가 없습니다. 알 수 없음은 안전 판정이 아닙니다.",
-    companionAnalyzing: "현재 페이지를 분석하는 중입니다.",
-    companionPaused: "상시 관찰이 일시 중지되었습니다.",
-    companionExcluded: "현재 사이트가 관찰 제외 목록에 있습니다.",
-    companionUnsupported: "이 페이지 형식은 분석할 수 없습니다.",
-    companionUnavailable: "컴패니언 상태를 불러올 수 없습니다.",
-    companionLowRisk: "낮은 위험",
-    companionCautionRisk: "주의 위험",
-    companionHighRisk: "높은 위험"
+    companionUnknown: "아직 이 페이지의 결과가 없어요. 결과가 없다고 안전하다는 뜻은 아니에요",
+    companionAnalyzing: "이 페이지를 살펴보는 중이에요",
+    companionPaused: "사이트 활동 살펴보기가 꺼져 있어요",
+    companionExcluded: "이 사이트는 살펴보지 않도록 설정했어요",
+    companionUnsupported: "이 페이지는 살펴볼 수 없어요",
+    companionUnavailable: "지금은 결과를 불러올 수 없어요",
+    companionLowRisk: "unveily 위험도 낮음",
+    companionCautionRisk: "unveily 위험도 주의",
+    companionHighRisk: "unveily 위험도 높음"
   });
   const STATUS_MESSAGES = Object.freeze({
     unknown: "companionUnknown",
@@ -26,19 +26,22 @@
     unsupported: "companionUnsupported",
     unavailable: "companionUnavailable"
   });
+  // "!" is the Caution level, so a result that can't be loaded reads "?".
   const STATUS_SYMBOLS = Object.freeze({
     unknown: "?",
     analyzing: "…",
     paused: "Ⅱ",
     excluded: "×",
     unsupported: "—",
-    unavailable: "!"
+    unavailable: "?"
   });
-  const RISK_COLOR_STOPS = Object.freeze([
-    Object.freeze({ score: 0, rgb: Object.freeze([3, 152, 85]) }),
-    Object.freeze({ score: 50, rgb: Object.freeze([220, 104, 3]) }),
-    Object.freeze({ score: 100, rgb: Object.freeze([217, 45, 32]) })
-  ]);
+  // The same word and colour as the toolbar badge (background.js
+  // BADGE_BY_LEVEL). No score is shown (ruling R29).
+  const LEVEL_BADGES = Object.freeze({
+    low: Object.freeze({ text: "OK", color: "#039855", messageKey: "companionLowRisk" }),
+    medium: Object.freeze({ text: "!", color: "#dc6803", messageKey: "companionCautionRisk" }),
+    high: Object.freeze({ text: "!!", color: "#d92d20", messageKey: "companionHighRisk" })
+  });
   const AVAILABLE_STATUSES = new Set(["ready", "available", "complete"]);
   const KNOWN_STATUSES = new Set(Object.keys(STATUS_MESSAGES));
   const KNOWN_SOURCES = new Set([
@@ -54,20 +57,23 @@
   let host = null;
   let shadow = null;
   let indicator = null;
-  let currentSnapshot = Object.freeze({
+  // `score` stays in this isolated-world snapshot for the E2E's bookkeeping;
+  // it is never shown or spoken.
+  const HIDDEN_SNAPSHOT = Object.freeze({
     enabled: false,
     mounted: false,
     status: "unknown",
+    level: "unknown",
     score: null,
     source: "none",
     color: NEUTRAL_COLOR,
     text: "?",
     role: "status",
-    ariaValueNow: null,
-    ariaValueText: "",
+    ariaLabel: "",
     title: "",
     levelText: ""
   });
+  let currentSnapshot = HIDDEN_SNAPSHOT;
   let latestGeneration = -1;
   let latestRevision = -1;
   let protocolFailedClosed = false;
@@ -100,28 +106,14 @@
     return Math.max(0, Math.min(100, value));
   }
 
-  function channelHex(channel) {
-    return channel.toString(16).padStart(2, "0").toUpperCase();
-  }
-
-  function riskColorForScore(value) {
-    const score = normalizedScore(value);
-    if (score === null) return NEUTRAL_COLOR;
-    const upperIndex = score <= 50 ? 1 : 2;
-    const lower = RISK_COLOR_STOPS[upperIndex - 1];
-    const upper = RISK_COLOR_STOPS[upperIndex];
-    const progress = (score - lower.score) / (upper.score - lower.score);
-    const rgb = lower.rgb.map((channel, index) =>
-      Math.round(channel + (upper.rgb[index] - channel) * progress)
-    );
-    return `#${rgb.map(channelHex).join("")}`;
-  }
-
-  function riskMessageKey(level, score) {
+  // The level the worker sent; an older worker's score falls back to the
+  // same bands the toolbar uses.
+  function readyLevel(level, score) {
     const normalizedLevel = typeof level === "string" ? level.toLowerCase() : "";
-    if (normalizedLevel === "high" || score >= 67) return "companionHighRisk";
-    if (normalizedLevel === "medium" || score >= 34) return "companionCautionRisk";
-    return "companionLowRisk";
+    if (Object.hasOwn(LEVEL_BADGES, normalizedLevel)) return normalizedLevel;
+    if (score >= 67) return "high";
+    if (score >= 34) return "medium";
+    return "low";
   }
 
   function contrastColor(hexColor) {
@@ -176,8 +168,7 @@
         box-sizing: border-box;
         display: flex;
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        font-size: 16px;
-        font-variant-numeric: tabular-nums;
+        font-size: 18px;
         font-weight: 800;
         height: 56px;
         justify-content: center;
@@ -225,21 +216,17 @@
     indicator.style.color = contrastColor(NEUTRAL_COLOR);
     indicator.setAttribute("role", "status");
     indicator.setAttribute("aria-label", message);
-    indicator.removeAttribute("aria-valuemin");
-    indicator.removeAttribute("aria-valuemax");
-    indicator.removeAttribute("aria-valuenow");
-    indicator.removeAttribute("aria-valuetext");
     currentSnapshot = Object.freeze({
       enabled,
       mounted: host.isConnected,
       status: normalizedStatus,
+      level: "unknown",
       score: null,
       source: "none",
       color: NEUTRAL_COLOR,
       text: symbol,
       role: "status",
-      ariaValueNow: null,
-      ariaValueText: message,
+      ariaLabel: message,
       title: labels?.title || "",
       levelText: labels?.levelText || message
     });
@@ -256,33 +243,29 @@
     }
     if (!mount() || !indicator) return;
 
-    const displayedScore = Math.round(score);
-    const color = riskColorForScore(score);
+    const level = readyLevel(state?.level, score);
+    const badge = LEVEL_BADGES[level];
     const source = KNOWN_SOURCES.has(state?.source) ? state.source : "none";
-    const riskDescription = labels?.levelText || t(riskMessageKey(state?.level, score));
-    const valueText = labels?.ariaLabel || `${riskDescription}, ${displayedScore}/100`;
-    indicator.textContent = String(displayedScore);
-    indicator.style.backgroundColor = color;
-    indicator.style.color = contrastColor(color);
-    indicator.setAttribute("role", "meter");
-    indicator.setAttribute("aria-label", valueText);
-    indicator.setAttribute("aria-valuemin", "0");
-    indicator.setAttribute("aria-valuemax", "100");
-    indicator.setAttribute("aria-valuenow", String(score));
-    indicator.setAttribute("aria-valuetext", valueText);
+    const builtInText = t(badge.messageKey);
+    const ariaLabel = labels?.ariaLabel || builtInText;
+    indicator.textContent = badge.text;
+    indicator.style.backgroundColor = badge.color;
+    indicator.style.color = contrastColor(badge.color);
+    indicator.setAttribute("role", "status");
+    indicator.setAttribute("aria-label", ariaLabel);
     currentSnapshot = Object.freeze({
       enabled,
       mounted: host.isConnected,
       status: "ready",
+      level,
       score,
       source,
-      color,
-      text: String(displayedScore),
-      role: "meter",
-      ariaValueNow: String(score),
-      ariaValueText: valueText,
+      color: badge.color,
+      text: badge.text,
+      role: "status",
+      ariaLabel,
       title: labels?.title || "",
-      levelText: riskDescription
+      levelText: labels?.levelText || builtInText
     });
   }
 
@@ -290,20 +273,7 @@
     enabled = nextEnabled === true;
     if (!enabled) {
       unmount();
-      currentSnapshot = Object.freeze({
-        enabled: false,
-        mounted: false,
-        status: "unknown",
-        score: null,
-        source: "none",
-        color: NEUTRAL_COLOR,
-        text: "?",
-        role: "status",
-        ariaValueNow: null,
-        ariaValueText: "",
-        title: "",
-        levelText: ""
-      });
+      currentSnapshot = HIDDEN_SNAPSHOT;
       return;
     }
     renderState(state, labels);

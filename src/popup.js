@@ -51,9 +51,6 @@ let viewMode = "site";
 let pasteAnalysisOk = false;
 let pastedAnalysisTimer = null;
 let trustedLocalStorageAvailable = false;
-let companionOverlayEnabled = false;
-let companionOverlayPreferenceAvailable = false;
-let companionOverlayBusy = false;
 let localePreference = "auto";
 const expandedAreas = new Set();
 
@@ -174,11 +171,7 @@ function renderMenu() {
     canWatchPolicy: viewMode === "site" && Boolean(latestPolicySaveContext),
     canExport: viewMode === "paste" ? pasteAnalysisOk : Boolean(lastInputs),
     storageAvailable: trustedLocalStorageAvailable,
-    locale: localePreference,
-    overlay: {
-      enabled: companionOverlayEnabled,
-      available: companionOverlayPreferenceAvailable && !companionOverlayBusy
-    }
+    locale: localePreference
   });
   // Re-rendering an open menu would close a language list the user is in.
   if (html === lastMenuHtml) return;
@@ -1308,56 +1301,6 @@ async function getActiveTab() {
   return tab;
 }
 
-// --- Page badge (companion overlay) ------------------------------------------
-// Ruling R2: kept as a ⋯ menu item until it moves to the settings page.
-
-function renderCompanionOverlayPreference() {
-  renderMenu();
-}
-
-async function loadCompanionOverlayPreference() {
-  companionOverlayEnabled = false;
-  companionOverlayPreferenceAvailable = false;
-  renderCompanionOverlayPreference();
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: "GET_COMPANION_OVERLAY_PREFERENCE"
-    });
-    if (response?.ok !== true || typeof response.enabled !== "boolean") return;
-    companionOverlayEnabled = response.enabled;
-    companionOverlayPreferenceAvailable = true;
-  } catch {
-    // Keep the persisted overlay setting unavailable when it cannot be read safely.
-  }
-  renderCompanionOverlayPreference();
-}
-
-async function toggleCompanionOverlay() {
-  if (!trustedLocalStorageAvailable || !companionOverlayPreferenceAvailable || companionOverlayBusy) {
-    return;
-  }
-
-  const enabled = !companionOverlayEnabled;
-  companionOverlayBusy = true;
-  renderCompanionOverlayPreference();
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: "SET_COMPANION_OVERLAY_PREFERENCE",
-      enabled
-    });
-    if (response?.ok !== true || response.enabled !== enabled) {
-      throw new Error("invalid companion overlay preference response");
-    }
-    companionOverlayEnabled = enabled;
-    setStatus(t(enabled ? "statusPageBadgeOn" : "statusPageBadgeOff"));
-  } catch {
-    companionOverlayPreferenceAvailable = false;
-    setStatus(t("statusPageBadgeFailed"), true);
-  }
-  companionOverlayBusy = false;
-  renderCompanionOverlayPreference();
-}
-
 async function openSettings() {
   try {
     await chrome.runtime.openOptionsPage();
@@ -1844,7 +1787,7 @@ function setMoreMenuOpen(open) {
 }
 
 function handleMenuAction(action) {
-  if (action === "language" || action === "overlay") return false;
+  if (action === "language") return false;
   setMoreMenuOpen(false);
   // The chosen item is now hidden; keep keyboard focus on the ⋯ button.
   if (action !== "paste") moreMenuButton.focus();
@@ -1907,10 +1850,6 @@ function bindPopupEvents() {
   moreMenu.addEventListener("click", (event) => {
     const control = actionTarget(event);
     if (!control) return;
-    if (control.dataset.action === "overlay") {
-      void toggleCompanionOverlay();
-      return;
-    }
     handleMenuAction(control.dataset.action);
   });
   moreMenu.addEventListener("change", (event) => {
@@ -1949,7 +1888,6 @@ async function startPopup() {
     await applyI18n();
     const savedLocale = await getLocalePreference();
     localePreference = LOCALE_PREFERENCES.has(savedLocale) ? savedLocale : "auto";
-    void loadCompanionOverlayPreference();
   } else {
     applyI18nWithoutStorage();
     if (storageIsolationWarning) storageIsolationWarning.hidden = false;

@@ -330,7 +330,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
 
   // Tools that read or write stored data are rendered disabled ...
   const menu = elements.get("moreMenu").innerHTML;
-  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation", "overlay"]) {
+  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation"]) {
     assert.match(menu, new RegExp(`<button[^>]*data-action="${action}"[^>]*disabled`), `${action} should stay disabled`);
   }
   assert.match(menu, /<select[^>]*data-action="language"[^>]*disabled/);
@@ -339,7 +339,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
   // ... and do nothing even if a click reaches them.
   const messagesBefore = state.runtimeMessages.length;
   const menuElement = elements.get("moreMenu");
-  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation", "overlay"]) {
+  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation"]) {
     for (const listener of menuElement.listeners.get("click") || []) {
       await listener({ target: { closest: () => ({ dataset: { action }, disabled: false }) } });
     }
@@ -380,7 +380,10 @@ test("options fails closed before local reads and leaves every form control iner
     "uiLanguageSelect",
     "observationEnabled",
     "excludedOrigins",
-    "saveObservationSettingsButton"
+    "saveObservationSettingsButton",
+    "companionOverlayEnabled",
+    "checkPoliciesButton",
+    "siteAuditLink"
   ];
   const sectionInputs = ["processors", "purpose", "security"].map(
     (value) => new MockElement(`section-${value}`, { value, checked: true, type: "checkbox" })
@@ -401,7 +404,9 @@ test("options fails closed before local reads and leaves every form control iner
     elements.get("uiLanguageSelect"),
     elements.get("observationEnabled"),
     elements.get("excludedOrigins"),
-    elements.get("saveObservationSettingsButton")
+    elements.get("saveObservationSettingsButton"),
+    elements.get("companionOverlayEnabled"),
+    elements.get("checkPoliciesButton")
   ];
   const originalQuerySelectorAll = document.querySelectorAll;
   document.querySelectorAll = (selector) => {
@@ -451,6 +456,7 @@ test("options fails closed before local reads and leaves every form control iner
       await local.set({ locale: value });
     },
     t: translated,
+    localeCode: () => "en",
     async loadCustomVendorRules() {
       await local.get("customRules");
       return [];
@@ -508,4 +514,10 @@ test("options fails closed before local reads and leaves every form control iner
   assert.equal(elements.get("cancelEditButton").listenerCount("click"), 0);
   assert.equal(elements.get("uiLanguageSelect").listenerCount("change"), 0);
   assert.equal(elements.get("saveObservationSettingsButton").listenerCount("click"), 0);
+  assert.equal(elements.get("observationEnabled").listenerCount("change"), 0);
+  assert.equal(elements.get("companionOverlayEnabled").listenerCount("change"), 0);
+  assert.equal(elements.get("companionOverlayEnabled").checked, false);
+  assert.equal(elements.get("checkPoliciesButton").listenerCount("click"), 0);
+  // The site-operator link needs no stored data and still follows the language.
+  assert.equal(elements.get("siteAuditLink").getAttribute("href"), "https://unveily-audit-trial.onrender.com/?hl=en");
 });

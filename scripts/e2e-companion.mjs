@@ -23,13 +23,32 @@ const BADGES = Object.freeze({
   medium: { text: "!", rgba: [220, 104, 3, 255] },
   high: { text: "!!", rgba: [217, 45, 32, 255] }
 });
-const EXPECTED_COLORS = new Map([
-  [0, { hex: "#039855", rgba: [3, 152, 85, 255] }],
-  [25, { hex: "#70802C", rgba: [112, 128, 44, 255] }],
-  [50, { hex: "#DC6803", rgba: [220, 104, 3, 255] }],
-  [75, { hex: "#DB4B12", rgba: [219, 75, 18, 255] }],
-  [100, { hex: "#D92D20", rgba: [217, 45, 32, 255] }]
+// The on-page badge shows the same word and colour as the toolbar badge and
+// never a number (ruling R29).
+const PAGE_BADGES = Object.freeze({
+  low: { text: "OK", hex: "#039855" },
+  medium: { text: "!", hex: "#dc6803" },
+  high: { text: "!!", hex: "#d92d20" }
+});
+const SYNTHETIC_SCORES = Object.freeze([0, 25, 50, 75, 100]);
+const SITE_AUDIT_URLS = Object.freeze([
+  "https://unveily-audit-trial.onrender.com/",
+  "https://unveily-audit-trial.onrender.com/?hl=en"
 ]);
+
+function levelForScore(score) {
+  return score >= 67 ? "high" : score >= 34 ? "medium" : "low";
+}
+
+function assertPageBadgeLevel(snapshot, level) {
+  assert.equal(snapshot?.status, "ready");
+  assert.equal(snapshot?.level, level);
+  assert.equal(snapshot?.text, PAGE_BADGES[level].text);
+  assert.equal(snapshot?.color, PAGE_BADGES[level].hex);
+  assert.equal(snapshot?.role, "status");
+  assert.ok((snapshot?.ariaLabel || "").includes("unveily"), JSON.stringify(snapshot));
+  assert.doesNotMatch(snapshot?.ariaLabel || "", /\d/, "the badge speaks no score");
+}
 
 const SAFE_POLICY_TEXT = [
   "Privacy Policy. This notice explains how personal information is handled when an account is created and used.",
@@ -523,14 +542,9 @@ async function openPopup({ browser, extension, extensionId, page }) {
     popup.waitForSelector("#verdict .verdict-card", { timeout: DEFAULT_TIMEOUT_MS }),
     "the popup's verdict card"
   );
-  await labeledWait(
-    popup.waitForSelector("#companionOverlayToggleButton", { timeout: DEFAULT_TIMEOUT_MS }),
-    "the popup's overlay toggle in the ⋯ menu"
-  );
   return popup;
 }
 
-// The page-badge toggle lives in the ⋯ menu (ruling R2).
 async function openMoreMenu(popup) {
   if (await popup.$eval("#moreMenu", (menu) => menu.hidden)) await popup.click("#moreMenuButton");
   await popup.waitForFunction(
@@ -540,22 +554,24 @@ async function openMoreMenu(popup) {
   );
 }
 
-async function waitForPopupToggle(popup, enabled) {
-  await popup.waitForFunction(
+// The page-badge switch lives on the settings page.
+async function waitForSettingsBadgeSwitch(optionsPage, enabled) {
+  await optionsPage.waitForFunction(
     (expected) => {
-      const button = document.querySelector("#companionOverlayToggleButton");
-      return button && !button.disabled && button.getAttribute("aria-pressed") === String(expected);
+      const toggle = document.querySelector("#companionOverlayEnabled");
+      return toggle instanceof HTMLInputElement && !toggle.disabled && toggle.checked === expected;
     },
     { timeout: DEFAULT_TIMEOUT_MS },
     enabled
   );
 }
 
-async function toggleOverlayFromPopup(popup, enabled) {
-  await openMoreMenu(popup);
-  await waitForPopupToggle(popup, !enabled);
-  await popup.click("#companionOverlayToggleButton");
-  await waitForPopupToggle(popup, enabled);
+// Clicked in place: bringing the settings tab forward would hide the page
+// under test, whose scans idle while hidden.
+async function toggleOverlayFromSettings(optionsPage, enabled) {
+  await waitForSettingsBadgeSwitch(optionsPage, !enabled);
+  await optionsPage.$eval("#companionOverlayEnabled", (toggle) => toggle.click());
+  await waitForSettingsBadgeSwitch(optionsPage, enabled);
 }
 
 async function popupAnalysisState(popup) {
@@ -866,13 +882,39 @@ async function run() {
     let worker = initialWorker.worker;
     step(`loaded unpacked extension ${extensionId} in ${chrome.versionText}`);
 
-    const optionsTarget = await browser.waitForTarget(
-      (target) => target.url() === `chrome-extension://${extensionId}/src/options.html`,
+    // A first install opens the welcome page, not settings; its button
+    // opens settings.
+    const optionsUrl = `chrome-extension://${extensionId}/src/options.html`;
+    const welcomeTarget = await browser.waitForTarget(
+      (target) => target.url() === `chrome-extension://${extensionId}/src/welcome.html`,
       { timeout: DEFAULT_TIMEOUT_MS }
     );
-    const extensionPage = await optionsTarget.asPage();
+    const welcomePage = await welcomeTarget.asPage();
+    assert.match(await welcomePage.title(), /unveily/i);
+    assert.equal(browser.targets().some((target) => target.url() === optionsUrl), false, "settings do not open on install");
+    await welcomePage.waitForFunction(
+      () => document.querySelector("#uiLanguageSelect")?.disabled === false &&
+        document.querySelectorAll("#steps > li").length === 3 &&
+        document.querySelectorAll("#badgeLegend .toolbar-badge").length === 4,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    );
+    const optionsTargetPromise = browser.waitForTarget((target) => target.url() === optionsUrl, {
+      timeout: DEFAULT_TIMEOUT_MS
+    });
+    await welcomePage.click("#openSettingsButton");
+    const extensionPage = await (await optionsTargetPromise).asPage();
     assert.match(await extensionPage.title(), /unveily/i);
-    step("verified first-install extension page in a clean temporary profile");
+    await waitForSettingsBadgeSwitch(extensionPage, false);
+    const auditLink = await extensionPage.$eval("#siteAuditLink", (link) => ({
+      href: link.getAttribute("href"),
+      rel: link.getAttribute("rel"),
+      target: link.getAttribute("target")
+    }));
+    assert.ok(SITE_AUDIT_URLS.includes(auditLink.href), JSON.stringify(auditLink));
+    assert.deepEqual([auditLink.rel, auditLink.target], ["noopener noreferrer", "_blank"]);
+    assert.equal(await extensionPage.$eval("#advancedSettings", (details) => details.open), false);
+    await closeTransientPage(welcomePage, "welcome page close");
+    step("verified a clean install opens the welcome page (not settings), whose button opens settings with the badge off");
 
     const policyUrl = `${fixture.baseUrl}/idle-policy`;
     const policyPage = await browser.newPage();
@@ -941,7 +983,7 @@ async function run() {
     step("verified hidden-tab DOM scans idle/resume while value-free network observation continues");
 
     const popup = await openPopup({ browser, extension, extensionId, page: policyPage });
-    await waitForPopupToggle(popup, false);
+    assert.equal(await popup.$("#companionOverlayToggleButton, [data-action='overlay']"), null, "the badge switch is not in the popup");
     const completedAnalysis = await waitForCompletedPopupAnalysis(popup);
     assert.equal(completedAnalysis.oldControls, 0, "the mode buttons and menu toggle are gone");
     assert.equal(completedAnalysis.host, "127.0.0.1");
@@ -984,13 +1026,11 @@ async function run() {
     assert.ok(scroll.after > scroll.before, `popup scrollTop must change: ${JSON.stringify(scroll)}`);
     step("expanded the policy area in place and scrolled the popup");
 
-    await toggleOverlayFromPopup(popup, true);
+    await toggleOverlayFromSettings(extensionPage, true);
     const mountedOverlay = await waitForOverlayScore(worker, policyTab.id, completedAnalysis.score);
     assertMountedOverlayLayout(mountedOverlay);
-    assert.equal(mountedOverlay.snapshot?.role, "meter");
-    assert.equal(mountedOverlay.snapshot?.ariaValueNow, String(completedAnalysis.score));
-    assert.match(mountedOverlay.snapshot?.ariaValueText || "", new RegExp(`${completedAnalysis.score}/100`));
-    step("enabled the overlay in the real popup and reflected analysis in one closed 56px bottom-left host");
+    assertPageBadgeLevel(mountedOverlay.snapshot, completedAnalysis.level);
+    step(`turned the page badge on in settings; it shows the verdict as ${PAGE_BADGES[completedAnalysis.level].text} in one closed 56px bottom-left host`);
 
     // The page badge speaks the language chosen in unveily, whatever Chrome's
     // own language is: the worker sends its words on every language switch.
@@ -1000,7 +1040,7 @@ async function run() {
         worker,
         policyTab.id,
         (state) => {
-          const text = state.snapshot?.ariaValueText || "";
+          const text = state.snapshot?.ariaLabel || "";
           return state.ownedHostCount === 1 &&
             state.snapshot?.score === completedAnalysis.score &&
             text.includes("unveily") &&
@@ -1008,13 +1048,13 @@ async function run() {
         },
         `the page badge in ${locale}`
       );
-      assert.match(spoken.snapshot.ariaValueText, new RegExp(`${completedAnalysis.score}/100`));
+      assertPageBadgeLevel(spoken.snapshot, completedAnalysis.level);
     }
     await setPopupLanguage(popup, "auto");
     step("switched the language and the page badge followed (English, then Korean)");
 
     let previousColorStamp = overlayStamp(mountedOverlay.snapshot);
-    for (const [score, expected] of EXPECTED_COLORS) {
+    for (const score of SYNTHETIC_SCORES) {
       const response = await publishSyntheticRisk(popup, policyUrl, score);
       assert.equal(response?.ok, true, JSON.stringify(response));
       const state = await waitForOverlayScore(worker, policyTab.id, score);
@@ -1024,20 +1064,17 @@ async function run() {
         `overlay stamp must advance: ${JSON.stringify(previousColorStamp)} -> ${JSON.stringify(stamp)}`
       );
       previousColorStamp = stamp;
-      assert.equal(state.snapshot?.color, expected.hex);
-      assert.equal(state.snapshot?.text, String(score));
-      assert.equal(state.snapshot?.role, "meter");
-      assert.equal(state.snapshot?.ariaValueNow, String(score));
-      assert.match(state.snapshot?.ariaValueText || "", new RegExp(`${score}/100`));
+      assertPageBadgeLevel(state.snapshot, levelForScore(score));
       assertMountedOverlayLayout(state);
       const badge = await badgeState(worker, policyTab.id);
-      const expectedBadge = BADGES[score >= 67 ? "high" : score >= 34 ? "medium" : "low"];
+      const expectedBadge = BADGES[levelForScore(score)];
       assert.equal(badge.text, expectedBadge.text);
+      assert.equal(badge.text, state.snapshot.text, "page badge and toolbar badge say the same");
       assert.deepEqual(badge.color, expectedBadge.rgba);
     }
-    step("verified overlay colors and ARIA for 0/25/50/75/100 and the OK/!/!! toolbar badge");
+    step("verified the page badge shows OK/!/!! in the toolbar's colours, with no number, for 0/25/50/75/100, matching the toolbar badge");
 
-    await toggleOverlayFromPopup(popup, false);
+    await toggleOverlayFromSettings(extensionPage, false);
     const removedOverlay = await waitForOverlay(
       worker,
       policyTab.id,
@@ -1049,7 +1086,7 @@ async function run() {
     assert.equal(whileDisabledResponse?.ok, true, JSON.stringify(whileDisabledResponse));
     await delay(200);
     assert.equal((await overlayState(worker, policyTab.id)).ownedHostCount, 0);
-    await toggleOverlayFromPopup(popup, true);
+    await toggleOverlayFromSettings(extensionPage, true);
     const restoredOverlay = await waitForOverlayScore(worker, policyTab.id, 75);
     assertMountedOverlayLayout(restoredOverlay);
     step("verified OFF removes the host and ON restores the latest tab score");
@@ -1296,8 +1333,7 @@ async function run() {
     const strictResponse = await publishSyntheticRisk(staleDestinationPopup, strictCspUrl, 50);
     assert.equal(strictResponse?.ok, true, JSON.stringify(strictResponse));
     const strictReady = await waitForOverlayScore(worker, strictCspTab.id, 50);
-    assert.equal(strictReady.snapshot?.color, EXPECTED_COLORS.get(50).hex);
-    assert.equal(strictReady.snapshot?.role, "meter");
+    assertPageBadgeLevel(strictReady.snapshot, "medium");
     step("verified the isolated overlay lifecycle on a strict-CSP page");
 
     await waitForPersistedRisk(worker, {
@@ -1385,7 +1421,7 @@ async function run() {
       compareOverlayStamps(afterRestartStamp, startupPolicyStamp) > 0,
       `overlay stamp must advance after restart: ${JSON.stringify(startupPolicyStamp)} -> ${JSON.stringify(afterRestartStamp)}`
     );
-    assert.equal(afterRestart.snapshot.color, EXPECTED_COLORS.get(0).hex);
+    assertPageBadgeLevel(afterRestart.snapshot, "low");
     step("verified startup broadcasts and lexicographically monotonic stamps after MV3 worker restart");
     await closeTransientPage(restoredPagePopup, "restored page-mode popup close");
 

@@ -11,7 +11,6 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 
 import { documentUrlFingerprint } from "../src/backgroundSecurity.js";
-import { riskColorForScore } from "../src/riskColor.js";
 
 const REPOSITORY_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MINIMUM_CHROME_VERSION = 140;
@@ -800,29 +799,35 @@ async function waitForPopupAnalysis(popup) {
   }
 }
 
-async function waitForPopupToggle(popup, enabled) {
-  await popup.waitForFunction(
+async function waitForSettingsBadgeSwitch(settingsPage, enabled) {
+  await settingsPage.waitForFunction(
     (expected) => {
-      const button = document.querySelector("#companionOverlayToggleButton");
-      return button && !button.disabled && button.getAttribute("aria-pressed") === String(expected);
+      const toggle = document.querySelector("#companionOverlayEnabled");
+      return toggle instanceof HTMLInputElement && !toggle.disabled && toggle.checked === expected;
     },
     { timeout: DEFAULT_TIMEOUT_MS },
     enabled
   );
 }
 
-async function enableOverlayFromPopup(popup) {
-  // The page-badge toggle lives in the extension popup's ⋯ menu (ruling R2).
-  await popup.click("#moreMenuButton");
-  await waitForPopupToggle(popup, false);
-  await popup.click("#companionOverlayToggleButton");
-  await waitForPopupToggle(popup, true);
-  const preference = await popup.evaluate(async (storageKey) => ({
+// The page-badge switch lives on the settings page. The install's welcome
+// tab is turned into the settings page, used once, and closed before any
+// public site is opened.
+async function enableOverlayFromSettings(settingsPage, extensionId) {
+  await settingsPage.goto(`chrome-extension://${extensionId}/src/options.html`, { waitUntil: "domcontentloaded" });
+  await waitForSettingsBadgeSwitch(settingsPage, false);
+  await settingsPage.$eval("#companionOverlayEnabled", (toggle) => toggle.click());
+  await waitForSettingsBadgeSwitch(settingsPage, true);
+  const preference = await settingsPage.evaluate(async (storageKey) => ({
     stored: (await chrome.storage.local.get(storageKey))?.[storageKey],
     runtime: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
   }), COMPANION_OVERLAY_ENABLED_KEY);
   assert.deepEqual(preference, { stored: true, runtime: { ok: true, enabled: true } });
-  await popup.click("#moreMenuButton");
+  await settingsPage.close();
+}
+
+function levelForScore(score) {
+  return score >= 67 ? "high" : score >= 34 ? "medium" : "low";
 }
 
 async function verifyPopupScrolling(popup) {
@@ -952,7 +957,7 @@ async function waitForOverlayMatchingPopup(worker, tabId, popup) {
         : snapshot?.score === popup.score &&
           snapshot?.source === "page-analysis" &&
           snapshot?.status === "ready" &&
-          snapshot?.color === riskColorForScore(popup.score);
+          snapshot?.color === BADGES[levelForScore(popup.score)].color;
       return snapshot?.enabled === true &&
         snapshot?.mounted === true &&
         state.ownedHostCount === 1 &&
@@ -1011,9 +1016,11 @@ function overlayChecks(state, popup) {
         ? snapshot.score === null && snapshot.status === "unknown" && snapshot.role === "status"
         : snapshot.score === popup.score &&
           snapshot.status === "ready" &&
-          snapshot.role === "meter" &&
-          snapshot.ariaValueNow === String(popup.score) &&
-          snapshot.color === riskColorForScore(popup.score)
+          snapshot.role === "status" &&
+          // The page badge shows the toolbar's word, never a number (R29).
+          snapshot.text === BADGES[levelForScore(popup.score)].text &&
+          snapshot.color === BADGES[levelForScore(popup.score)].color &&
+          !/\d/.test(snapshot.ariaLabel || "")
   };
   return checks;
 }
@@ -1234,10 +1241,11 @@ async function run() {
     report.extensionVersion = extension.version;
     let workerContext = await extensionWorker(browser, extensionId);
 
-    await browser.waitForTarget(
-      (target) => target.url() === `chrome-extension://${extensionId}/src/options.html`,
+    const welcomeTarget = await browser.waitForTarget(
+      (target) => target.url() === `chrome-extension://${extensionId}/src/welcome.html`,
       { timeout: DEFAULT_TIMEOUT_MS }
     );
+    await enableOverlayFromSettings(await welcomeTarget.asPage(), extensionId);
 
     const page = await browser.newPage();
     await installPublicPageApiGuards(page);
@@ -1340,7 +1348,6 @@ async function run() {
     );
     report.safety.unexpectedTargetPreflightVerified = true;
 
-    let overlayEnabled = false;
     const restartScenarioEnabled = targets.length >= 2;
 
     for (const [targetIndex, target] of targets.entries()) {
@@ -1411,16 +1418,11 @@ async function run() {
         const tab = await activatePageTab(workerContext.worker, page);
         record.receiver = await waitForContentReceiver(workerContext.worker, tab.id);
 
-        const beforePopupOverlay = overlayEnabled
-          ? await waitForFreshNavigationOverlay(workerContext.worker, tab.id)
-          : null;
+        // The page badge was turned on in settings before the first site.
+        const beforePopupOverlay = await waitForFreshNavigationOverlay(workerContext.worker, tab.id);
         const popup = await openPopup({ browser, extension, extensionId, page });
         try {
           const analyzed = await waitForPopupAnalysis(popup);
-          if (!overlayEnabled) {
-            await enableOverlayFromPopup(popup);
-            overlayEnabled = true;
-          }
           const scroll = await verifyPopupScrolling(popup);
           record.observation = await observationSummary(
             popup,

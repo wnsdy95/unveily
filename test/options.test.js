@@ -1,17 +1,593 @@
+// The settings page: its sections, its words, and options.js run against a
+// fake DOM and a fake chrome API with the real i18n and storage modules bound
+// to the names it imports (as popupRuntime.test.js does for the popup).
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import vm from "node:vm";
+
+import { setLocalePreference, t as realT } from "../src/i18n.js";
+import { renderMoreMenu } from "../src/popupView.js";
 
 const optionsHtml = await readFile(new URL("../src/options.html", import.meta.url), "utf8");
 const optionsSource = await readFile(new URL("../src/options.js", import.meta.url), "utf8");
+const popupHtml = await readFile(new URL("../src/popup.html", import.meta.url), "utf8");
 
-test("provides global pause and exact-origin observation controls", () => {
-  assert.match(optionsHtml, /상시 관찰은 기본으로 켜져 있습니다/);
-  assert.match(optionsHtml, /값 없는 요청·쿠키 메타데이터/);
-  assert.match(optionsHtml, /사용자 입력·편집 영역을 제외한 제한된 표시 텍스트/);
-  assert.match(optionsHtml, /정책으로 보일 때만 제한된 발췌문이 서비스 워커로 전달/);
-  assert.match(optionsHtml, /관찰 기록이나 원격 서버에는 저장·전송되지 않습니다/);
-  assert.match(optionsHtml, /텍스트 스캔은 아래에서 함께 끄거나 사이트별로 제외/);
+const AUDIT_URL_KO = "https://unveily-audit-trial.onrender.com/";
+const AUDIT_URL_EN = "https://unveily-audit-trial.onrender.com/?hl=en";
+
+// --- The page as a person sees it -------------------------------------------
+
+function escapeText(value) {
+  return String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+// options.html with every data-i18n text, placeholder and label in `t`'s
+// language, as applyI18n leaves it.
+function renderPage(html, t) {
+  const start = html.indexOf("<body");
+  let body = html.slice(start, html.indexOf("</body>")).replace(/<script[\s\S]*?<\/script>/g, "");
+  body = body.replace(
+    /(<([a-z0-9]+)\b[^>]*\bdata-i18n="([^"]+)"[^>]*>)([\s\S]*?)(<\/\2>)/g,
+    (match, open, tag, key, inner, close) => {
+      assert.doesNotMatch(inner, /</, `${key}: a data-i18n element must hold text only`);
+      return `${open}${escapeText(t(key))}${close}`;
+    }
+  );
+  // applyI18n replaces a translated placeholder or label; the HTML's own
+  // (Korean) text is what shows before it runs.
+  body = body.replace(/<[a-z]+\b[^>]*data-i18n-(?:placeholder|aria-label)="[^"]+"[^>]*>/g, (tag) =>
+    tag
+      .replace(/\s(placeholder|aria-label)="[^"]*"(?=[\s\S]*data-i18n-\1=)/g, "")
+      .replace(/data-i18n-(placeholder|aria-label)="([^"]+)"/g, (match, kind, key) => `${kind}-text="${escapeText(t(key))}"`)
+  );
+  return body;
+}
+
+function visibleText(html) {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Placeholders, accessible names and titles are read too.
+function attributeTexts(html) {
+  return [...html.matchAll(/\b(?:placeholder|aria-label|placeholder-text|aria-label-text|title|alt)="([^"]*)"/g)].map((match) => match[1]);
+}
+
+function pageWords(t) {
+  const rendered = renderPage(optionsHtml, t);
+  const titleKey = /<title data-i18n="([^"]+)"/.exec(optionsHtml)?.[1];
+  return [t(titleKey), visibleText(rendered), ...attributeTexts(rendered)];
+}
+
+// The words the user said nobody would understand, formal 합니다체, and raw
+// names from the code (the popup's list plus the settings page's own jargon).
+const BANNED_KO = /관찰|정합도|origin|DOM|메타데이터|스냅샷|컴패니언|오버레이|상시|감시|스크립트|리포트|URL|fragment|벤더|룰|카테고리|서비스 워커|세션|발췌|HTTP|도메인 패턴/i;
+const FORMAL_KO = /습니다|입니다|합니다|됩니다|십시오/;
+const BANNED_EN = /observ|\borigin\b|\bDOM\b|metadata|snapshot|companion|overlay|monitoring|\bscript\b|fragment|\bvendors?\b|service worker|session|excerpt|\banalys(?:e|ed|es|ing)\b|HTTP|domain pattern|\b[a-z]+_[a-z_]+\b/i;
+
+function assertPlain(rawText, locale, where) {
+  // Web addresses are data, not words.
+  const text = String(rawText).replace(/https?:\/\/\S+/g, "");
+  if (locale === "ko") {
+    assert.doesNotMatch(text, BANNED_KO, `ko jargon (${where}): ${text}`);
+    assert.doesNotMatch(text, FORMAL_KO, `ko formal tone (${where}): ${text}`);
+  } else {
+    assert.doesNotMatch(text, BANNED_EN, `en jargon (${where}): ${text}`);
+    // "한국어" is the name of the Korean choice in the language list.
+    assert.doesNotMatch(text.replace(/한국어/g, ""), /[가-힣]/, `en shows Korean (${where}): ${text}`);
+  }
+}
+
+function tagWithId(html, id) {
+  return new RegExp(`<[a-z]+\\b[^>]*\\bid="${id}"[^>]*>`).exec(html)?.[0] || "";
+}
+
+// --- options.js in a fake page ----------------------------------------------
+
+const BODY_MARKER = "const ruleForm";
+const optionsBody = optionsSource.slice(optionsSource.indexOf(BODY_MARKER));
+assert.ok(optionsSource.includes(BODY_MARKER), "options.js state should start with the form lookup");
+const optionsImports = {};
+for (const [, names, file] of optionsSource.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.\/([^"]+)";/g)) {
+  const module = await import(`../src/${file}`);
+  for (const name of names.split(",").map((part) => part.trim()).filter(Boolean)) {
+    assert.ok(name in module, `${file} should export ${name}`);
+    optionsImports[name] = module[name];
+  }
+}
+
+class FakeClassList {
+  constructor() {
+    this.values = new Set();
+  }
+  toggle(name, force) {
+    const on = force === undefined ? !this.values.has(name) : Boolean(force);
+    if (on) this.values.add(name);
+    else this.values.delete(name);
+    return on;
+  }
+  contains(name) {
+    return this.values.has(name);
+  }
+}
+
+class FakeElement {
+  constructor(id = "", { value = "", checked = false, name = "" } = {}) {
+    this.id = id;
+    this.name = name;
+    this.hidden = false;
+    this.disabled = false;
+    this.checked = checked;
+    this.value = value;
+    this.open = false;
+    this.textContent = "";
+    this.innerHTML = "";
+    this.dataset = {};
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.classList = new FakeClassList();
+  }
+  addEventListener(type, listener) {
+    const list = this.listeners.get(type) || [];
+    list.push(listener);
+    this.listeners.set(type, list);
+  }
+  async dispatch(type, event = {}) {
+    for (const listener of this.listeners.get(type) || []) {
+      await listener({ target: this, currentTarget: this, preventDefault() {}, ...event });
+    }
+  }
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+  getAttribute(name) {
+    return this.attributes.has(name) ? this.attributes.get(name) : null;
+  }
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+  reset() {}
+  focus() {}
+  closest() {
+    return null;
+  }
+}
+
+async function settle() {
+  for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: true, enabled: false }, setOverlay, checkResult } = {}) {
+  const elements = new Map();
+  const element = (id) => {
+    if (!elements.has(id)) elements.set(id, new FakeElement(id));
+    return elements.get(id);
+  };
+  const sectionInputs = ["processors", "purpose", "security", "cookies_tracking", "third_party", "overseas_transfer"].map(
+    (value) => new FakeElement(`section-${value}`, { value, name: "section" })
+  );
+  const titleElement = new FakeElement("title");
+  titleElement.dataset.i18n = "optionTitle";
+  const storageData = structuredClone(storage);
+  const state = { messages: [], openedOptions: 0 };
+  const fakeDocument = {
+    documentElement: new FakeElement("html"),
+    title: "",
+    querySelector(selector) {
+      if (selector === "title") return titleElement;
+      if (selector.startsWith("#")) return element(selector.slice(1));
+      return null;
+    },
+    querySelectorAll(selector) {
+      if (selector === "input, textarea, select, button") return [...elements.values(), ...sectionInputs];
+      if (selector === "input[name='section']") return sectionInputs;
+      if (selector === "input[name='section']:checked") return sectionInputs.filter((input) => input.checked);
+      return [];
+    }
+  };
+  const fakeChrome = {
+    i18n: { getUILanguage: () => uiLanguage, getMessage: () => "" },
+    storage: {
+      local: {
+        async setAccessLevel() {},
+        async get(keys) {
+          const list = keys === null || keys === undefined ? Object.keys(storageData) : Array.isArray(keys) ? keys : [keys];
+          return structuredClone(Object.fromEntries(list.filter((key) => key in storageData).map((key) => [key, storageData[key]])));
+        },
+        async set(values) {
+          Object.assign(storageData, structuredClone(values));
+        },
+        async remove(keys) {
+          for (const key of Array.isArray(keys) ? keys : [keys]) delete storageData[key];
+        }
+      }
+    },
+    runtime: {
+      lastError: null,
+      async openOptionsPage() {
+        state.openedOptions += 1;
+      },
+      async sendMessage(message) {
+        state.messages.push(structuredClone(message));
+        if (message.type === "GET_COMPANION_OVERLAY_PREFERENCE") return structuredClone(overlay);
+        if (message.type === "SET_COMPANION_OVERLAY_PREFERENCE") {
+          return setOverlay ? setOverlay(message) : { ok: true, enabled: message.enabled };
+        }
+        if (message.type === "CHECK_SAVED_POLICIES_NOW") {
+          return checkResult || { ok: true, checked: 1, changed: 0, notified: 0, failed: 0 };
+        }
+        return { ok: false };
+      }
+    }
+  };
+
+  // The real i18n and storage modules read the main realm's globals.
+  globalThis.document = fakeDocument;
+  globalThis.chrome = fakeChrome;
+  await setLocalePreference(storageData.uiLocaleOverride || "auto");
+  vm.runInNewContext(
+    optionsBody,
+    {
+      ...optionsImports,
+      chrome: fakeChrome,
+      document: fakeDocument,
+      globalThis: { confirm: () => true },
+      URL,
+      console,
+      setTimeout,
+      clearTimeout
+    },
+    { filename: "options-runtime.js" }
+  );
+  await settle();
+  return { element, sectionInputs, state, storageData };
+}
+
+function closeOptions() {
+  delete globalThis.document;
+  delete globalThis.chrome;
+}
+
+const SAVED_POLICY_URL = "https://shop.example/privacy";
+function savedPolicyStorage() {
+  return {
+    policySnapshots: {
+      [SAVED_POLICY_URL]: {
+        key: SAVED_POLICY_URL,
+        origin: "https://shop.example",
+        title: "Privacy Policy",
+        url: SAVED_POLICY_URL,
+        capturedAt: "2026-12-05T12:39:00.000Z",
+        textHash: "a".repeat(64),
+        hashAlgorithm: "sha256",
+        textLength: 20,
+        normalizedText: "Old privacy policy.",
+        policySections: [],
+        riskSummary: { level: "medium", score: 50, riskIds: [] },
+        rulesVersion: 2,
+        kind: "privacy"
+      }
+    },
+    policyCheckHealth: {
+      [SAVED_POLICY_URL]: {
+        lastAttemptAt: "2026-12-06T01:00:00.000Z",
+        lastSuccessAt: "",
+        consecutiveFailures: 2,
+        errorCategory: "redirect"
+      }
+    },
+    customVendorRules: [
+      {
+        id: "rule-1",
+        vendor: "NICE",
+        patterns: ["niceid.co.kr"],
+        category: "error_monitoring",
+        risk: "infrastructure",
+        expectedPolicySections: ["processors", "overseas_transfer"]
+      }
+    ]
+  };
+}
+
+// --- Sections ---------------------------------------------------------------
+
+test("settings sections come in order: language, watching, page badge, watched policies, then Advanced collapsed", () => {
+  const headings = [...optionsHtml.matchAll(/<(?:h2\b[^>]*|summary>\s*<span\b[^>]*)data-i18n="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(headings, [
+    "settingsLanguageTitle",
+    "settingsWatchTitle",
+    "settingsBadgeTitle",
+    "settingsWatchedTitle",
+    "settingsAdvancedTitle"
+  ]);
+  const controls = ["uiLanguageSelect", "observationEnabled", "excludedOrigins", "companionOverlayEnabled", "snapshotList", "checkPoliciesButton", "advancedSettings", "ruleForm", "ruleList", "siteAuditLink"];
+  const positions = controls.map((id) => optionsHtml.indexOf(`id="${id}"`));
+  assert.ok(positions.every((position) => position > 0), JSON.stringify(Object.fromEntries(controls.map((id, index) => [id, positions[index]]))));
+  assert.deepEqual([...positions].sort((a, b) => a - b), positions, "sections are in the order of the design");
+
+  // Custom company rules sit inside a collapsed <details>.
+  const details = tagWithId(optionsHtml, "advancedSettings");
+  assert.match(details, /^<details\b/);
+  assert.doesNotMatch(details, /\bopen\b/);
+  const detailsEnd = optionsHtml.indexOf("</details>");
+  assert.ok(optionsHtml.indexOf('id="ruleForm"') < detailsEnd && optionsHtml.indexOf('id="ruleList"') < detailsEnd);
+
+  // The Korean text in the HTML (shown before applyI18n runs) is the design's.
+  for (const [key, ko] of [
+    ["settingsLanguageTitle", "언어"],
+    ["settingsWatchTitle", "사이트 활동 살펴보기"],
+    ["settingsBadgeTitle", "페이지에 위험도 배지 표시"],
+    ["settingsWatchedTitle", "변경 알림을 받는 처리방침"],
+    ["settingsAdvancedTitle", "고급"]
+  ]) {
+    assert.match(optionsHtml, new RegExp(`data-i18n="${key}">${ko}<`), `${key} ko fallback in the HTML`);
+  }
+});
+
+test("section titles read the same in both languages as the design names them", async () => {
+  const expected = {
+    ko: ["언어", "사이트 활동 살펴보기", "페이지에 위험도 배지 표시", "변경 알림을 받는 처리방침", "고급"],
+    en: ["Language", "Watch site activity", "Show a risk badge on pages", "Watched policies", "Advanced"]
+  };
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    assert.deepEqual(
+      ["settingsLanguageTitle", "settingsWatchTitle", "settingsBadgeTitle", "settingsWatchedTitle", "settingsAdvancedTitle"].map((key) => realT(key)),
+      expected[locale]
+    );
+  }
+  await setLocalePreference("auto");
+});
+
+test("the page-badge switch is on the settings page, off by default, and gone from the popup", () => {
+  const toggle = tagWithId(optionsHtml, "companionOverlayEnabled");
+  assert.match(toggle, /<input\b[^>]*type="checkbox"/);
+  assert.doesNotMatch(toggle, /\bchecked\b/, "off by default");
+  assert.doesNotMatch(popupHtml, /data-action="overlay"|companionOverlayToggleButton|companionOverlayEnabled/);
+  const menu = renderMoreMenu({ t: realT, canWatchPolicy: true, canExport: true, storageAvailable: true, locale: "auto" });
+  assert.doesNotMatch(menu, /data-action="overlay"|companionOverlayToggleButton/);
+});
+
+test("the footer links site operators to the audit page with no tracking and no opener", () => {
+  const link = tagWithId(optionsHtml, "siteAuditLink");
+  assert.match(link, /^<a\b/);
+  assert.match(link, new RegExp(`href="${AUDIT_URL_KO.replace(/[.?/]/g, "\\$&")}"`));
+  assert.match(link, /target="_blank"/);
+  assert.match(link, /rel="noopener noreferrer"/);
+  // Only in the footer, and nowhere else.
+  assert.ok(optionsHtml.indexOf('id="siteAuditLink"') > optionsHtml.indexOf("<footer"));
+  assert.doesNotMatch(popupHtml, /onrender\.com/);
+  assert.doesNotMatch(optionsSource, /utm_|ref=|source=/);
+});
+
+test("the site-operator link follows the language chosen on the page", async () => {
+  try {
+    const page = await openOptions({ uiLanguage: "ko" });
+    const link = page.element("siteAuditLink");
+    assert.equal(link.getAttribute("href"), AUDIT_URL_KO, "Korean by default");
+
+    page.element("uiLanguageSelect").value = "en";
+    await page.element("uiLanguageSelect").dispatch("change");
+    assert.equal(link.getAttribute("href"), AUDIT_URL_EN, "?hl=en after switching to English");
+    assert.equal(page.storageData.uiLocaleOverride, "en");
+
+    page.element("uiLanguageSelect").value = "ko";
+    await page.element("uiLanguageSelect").dispatch("change");
+    assert.equal(link.getAttribute("href"), AUDIT_URL_KO);
+    closeOptions();
+
+    // Automatic language in an English Chrome is English.
+    const english = await openOptions({ uiLanguage: "en-US" });
+    assert.equal(english.element("siteAuditLink").getAttribute("href"), AUDIT_URL_EN);
+  } finally {
+    closeOptions();
+    await setLocalePreference("auto");
+  }
+});
+
+test("the page-badge switch reads and saves the preference through the worker", async () => {
+  try {
+    const page = await openOptions({ overlay: { ok: true, enabled: false } });
+    const toggle = page.element("companionOverlayEnabled");
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    assert.deepEqual(page.state.messages.map((message) => message.type), ["GET_COMPANION_OVERLAY_PREFERENCE"]);
+
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.deepEqual(page.state.messages.at(-1), { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
+    assert.equal(toggle.checked, true);
+    assert.equal(page.element("status").textContent, realT("statusPageBadgeOn"));
+    closeOptions();
+
+    // A refused save puts the switch back and says so.
+    const refused = await openOptions({
+      overlay: { ok: true, enabled: true },
+      setOverlay: () => ({ ok: false, enabled: true, error: "Preference could not be saved" })
+    });
+    const refusedToggle = refused.element("companionOverlayEnabled");
+    assert.equal(refusedToggle.checked, true);
+    refusedToggle.checked = false;
+    await refusedToggle.dispatch("change");
+    assert.equal(refusedToggle.checked, true);
+    assert.equal(refused.element("status").textContent, realT("statusPageBadgeFailed"));
+    assert.equal(refused.element("status").classList.contains("error"), true);
+    closeOptions();
+
+    // Unreadable preference: the switch stays off and can't be used.
+    const unreadable = await openOptions({ overlay: { ok: false, enabled: false } });
+    assert.equal(unreadable.element("companionOverlayEnabled").checked, false);
+    assert.equal(unreadable.element("companionOverlayEnabled").disabled, true);
+  } finally {
+    closeOptions();
+  }
+});
+
+test("watching turns off as soon as the switch is flipped and keeps the saved exclusions", async () => {
+  try {
+    const page = await openOptions({
+      storage: { observationSettings: { enabled: true, excludedOrigins: ["https://bank.example"] } }
+    });
+    const toggle = page.element("observationEnabled");
+    assert.equal(toggle.checked, true);
+    assert.equal(page.element("excludedOrigins").value, "https://bank.example");
+    // An unsaved, unfinished edit is not saved by the switch.
+    page.element("excludedOrigins").value = "https://bank.example\nnot a site/";
+    toggle.checked = false;
+    await toggle.dispatch("change");
+    assert.deepEqual(page.storageData.observationSettings, { enabled: false, excludedOrigins: ["https://bank.example"] });
+    assert.equal(page.element("status").textContent, realT("statusWatchOff"));
+
+    page.element("excludedOrigins").value = "bank.example\nmail.example";
+    await page.element("saveObservationSettingsButton").dispatch("click");
+    assert.deepEqual(page.storageData.observationSettings, {
+      enabled: false,
+      excludedOrigins: ["https://bank.example", "https://mail.example"]
+    });
+    assert.equal(page.element("status").textContent, realT("statusObservationSettingsSaved"));
+  } finally {
+    closeOptions();
+  }
+});
+
+test("check now asks the worker and shows the result", async () => {
+  try {
+    const page = await openOptions({ storage: savedPolicyStorage(), checkResult: { ok: true, checked: 1, changed: 1, notified: 1, failed: 0 } });
+    await page.element("checkPoliciesButton").dispatch("click");
+    assert.equal(page.state.messages.at(-1).type, "CHECK_SAVED_POLICIES_NOW");
+    assert.equal(page.element("status").textContent, realT("statusWatchedChecked", [1, 1, 1, 0]));
+    assert.match(page.element("snapshotList").innerHTML, /shop\.example/);
+  } finally {
+    closeOptions();
+  }
+});
+
+// --- Words ------------------------------------------------------------------
+
+test("every company kind and role is offered in words, never as its stored value (R31)", async () => {
+  const selectOptions = (id) => {
+    const select = new RegExp(`<select\\b[^>]*id="${id}"[^>]*>([\\s\\S]*?)</select>`).exec(optionsHtml)?.[1] || "";
+    return [...select.matchAll(/<option value="([^"]+)"([^>]*)>([^<]*)<\/option>/g)].map((match) => ({
+      value: match[1],
+      key: /data-i18n="([^"]+)"/.exec(match[2])?.[1] || "",
+      fallback: match[3]
+    }));
+  };
+  const categories = selectOptions("category");
+  const roles = selectOptions("risk");
+  // The stored values do not change.
+  assert.deepEqual(categories.map((option) => option.value), ["authentication", "payment", "analytics", "advertising", "support", "error_monitoring", "cdn_security", "hosting", "security", "unknown"]);
+  assert.deepEqual(roles.map((option) => option.value), ["processor", "tracking", "infrastructure", "unknown"]);
+  const sections = [...optionsHtml.matchAll(/<input type="checkbox" name="section" value="([^"]+)"[^>]*>\s*<span data-i18n="([^"]+)">([^<]*)<\/span>/g)].map((match) => ({
+    value: match[1],
+    key: match[2],
+    fallback: match[3]
+  }));
+  assert.deepEqual(sections.map((section) => section.value), ["processors", "purpose", "security", "cookies_tracking", "third_party", "overseas_transfer"]);
+
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    const rendered = renderPage(optionsHtml, realT);
+    for (const option of [...categories, ...roles, ...sections]) {
+      assert.ok(option.key, `${option.value} has a label key`);
+      const text = realT(option.key);
+      assert.notEqual(text, option.key, `${locale}: ${option.key} is missing`);
+      assert.ok(rendered.includes(`>${escapeText(text)}<`), `${locale}: ${option.value} label rendered`);
+      for (const raw of [option.value, option.value.replace(/_/g, " ")]) {
+        assert.notEqual(text.toLowerCase(), raw.toLowerCase(), `${locale}: ${option.value} is shown as its stored value`);
+      }
+      assert.doesNotMatch(text, /^[a-z_]+$/, `${locale}: ${option.value} reads like code: ${text}`);
+      assertPlain(text, locale, option.value);
+    }
+    // The Korean text in the HTML is a real label too, never the enum.
+    if (locale === "ko") {
+      for (const option of [...categories, ...roles, ...sections]) assert.equal(option.fallback, realT(option.key));
+    }
+  }
+  await setLocalePreference("auto");
+});
+
+test("every word on the settings page reads plainly in both languages", async () => {
+  // Message keys options.js can show: t("…") calls and the keys in its maps.
+  const sourceKeys = new Set(
+    [...optionsSource.matchAll(/["'`]([a-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)["'`]/g)].map((match) => match[1])
+  );
+  for (const level of ["low", "medium", "high", "unknown"]) sourceKeys.add(`verdictLevel_${level}`);
+  for (const id of ["authentication", "payment", "analytics", "advertising", "support", "error_monitoring", "cdn_security", "hosting", "security", "unknown"]) sourceKeys.add(`vendorCategory_${id}`);
+  for (const id of ["processor", "tracking", "infrastructure", "unknown"]) sourceKeys.add(`vendorRole_${id}`);
+  await setLocalePreference("ko");
+  const keys = [...sourceKeys].filter((key) => realT(key) !== key);
+  assert.ok(keys.length >= 40, `settings message keys should be found (${keys.length})`);
+
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const text of pageWords(realT)) assertPlain(text, locale, "options.html");
+    for (const key of keys) {
+      const message = realT(key, ["1", "2", "3", "4"]);
+      assert.notEqual(message, key, `${locale}:${key} is missing`);
+      assertPlain(message, locale, key);
+    }
+  }
+  await setLocalePreference("auto");
+});
+
+test("saved companies and watched policies are listed in plain words in both languages", async () => {
+  try {
+    for (const locale of ["ko", "en"]) {
+      const page = await openOptions({ storage: { ...savedPolicyStorage(), uiLocaleOverride: locale } });
+      const rules = visibleText(page.element("ruleList").innerHTML);
+      const watched = visibleText(page.element("snapshotList").innerHTML);
+      assert.match(rules, /NICE/);
+      assert.match(watched, /shop\.example/);
+      for (const raw of ["error_monitoring", "infrastructure", "overseas_transfer", "processors", "redirect", "medium", "2026-12-05T"]) {
+        assert.ok(!rules.includes(raw) && !watched.includes(raw), `${locale}: raw ${raw} is shown`);
+      }
+      assert.ok(rules.includes(realT("vendorCategory_error_monitoring")));
+      assert.ok(rules.includes(realT("vendorRole_infrastructure")));
+      assert.ok(watched.includes(realT("verdictLevel_medium")));
+      assert.ok(watched.includes(realT("policyCheckErrorRedirect")));
+      assertPlain(rules, locale, "rule list");
+      assertPlain(watched.replace(SAVED_POLICY_URL, ""), locale, "watched list");
+      closeOptions();
+    }
+    const empty = await openOptions({ uiLanguage: "en" });
+    assert.equal(visibleText(empty.element("ruleList").innerHTML), realT("noSavedRules"));
+    assert.equal(visibleText(empty.element("snapshotList").innerHTML), realT("noSavedSnapshots"));
+  } finally {
+    closeOptions();
+    await setLocalePreference("auto");
+  }
+});
+
+// --- Privacy disclosures ----------------------------------------------------
+
+test("watching is explained plainly: on by default, no values, stays in this browser, can be turned off or narrowed", async () => {
+  const expectations = {
+    ko: [/기본으로 켜져/, /어떤 회사와 연결하는지/, /쿠키 이름/, /입력한 내용이나 쿠키 안에 든 값은 보지 않아요/, /입력하는 칸은 읽지 않아요/, /이 브라우저 안에만/, /다른 곳으로 보내지 않아요/],
+    en: [/on by default/, /which companies/, /cookie names/, /never sees what you type or what's inside cookies/, /never reads what you type in forms/i, /stays in this browser/, /isn't sent anywhere/]
+  };
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    const disclosure = ["settingsWatchDescription", "settingsWatchPageText"].map((key) => realT(key)).join(" ");
+    for (const pattern of expectations[locale]) assert.match(disclosure, pattern, `${locale}: ${disclosure}`);
+    // Turning it off and leaving sites out are both on the page, and stop the page-text check too.
+    assert.match(realT("settingsWatchToggle"), locale === "ko" ? /살펴보기/ : /Watch/);
+    assert.match(realT("settingsExcludedLabel"), locale === "ko" ? /살펴보지 않을 사이트/ : /Sites to leave out/);
+    assert.match(realT("settingsExcludedHint"), locale === "ko" ? /바로 지워요/ : /deleted right away/);
+    assert.match(realT("settingsWatchOffNote"), locale === "ko" ? /끄면.*페이지 글도 읽지 않고.*기록도 지워요/ : /off.*page text isn't read either.*deleted/);
+  }
+  await setLocalePreference("auto");
+});
+
+test("keeps the global switch and exact-site exclusion controls and their validation", () => {
   assert.match(optionsHtml, /id="observationEnabled"/);
   assert.match(optionsHtml, /id="excludedOrigins"/);
   assert.match(optionsHtml, /id="saveObservationSettingsButton"/);
@@ -25,8 +601,8 @@ test("provides global pause and exact-origin observation controls", () => {
   assert.match(optionsHtml, /id="excludedOrigins"[^>]*maxlength="50000"/);
 });
 
-test("uses URL-specific snapshot keys in the options list", () => {
-  assert.match(optionsHtml, />저장된 정책 변경 감시<\/h2>/);
+test("uses URL-specific snapshot keys in the watched list", () => {
+  assert.match(optionsHtml, /data-i18n="settingsWatchedTitle">변경 알림을 받는 처리방침<\/h2>/);
   assert.match(optionsSource, /snapshot\.key \|\| snapshot\.origin/);
   assert.match(optionsSource, /deletePolicySnapshot\(button\.dataset\.key\)/);
   assert.match(optionsSource, /class="snapshot-url"/);
@@ -57,4 +633,11 @@ test("settings dates, levels and rule kinds follow the chosen language instead o
   assert.doesNotMatch(optionsSource, /escapeHtml\(rule\.risk\)/);
   assert.match(optionsSource, /vendorCategoryLabelKey\(rule\.category\)/);
   assert.match(optionsSource, /vendorRoleLabelKey\(rule\.risk\)/);
+});
+
+test("the language list is wide enough for its longest choice", async () => {
+  const css = await readFile(new URL("../src/options.css", import.meta.url), "utf8");
+  // "Englis" was cut off when the select shrank inside the header.
+  assert.match(css, /#uiLanguageSelect\s*\{[^}]*min-width:\s*(?:1[6-9]\d|[2-9]\d\d)px/);
+  assert.doesNotMatch(optionsHtml, /href="\.\/popup\.css"/, "the settings page does not inherit the popup's fixed size");
 });
