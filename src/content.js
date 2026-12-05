@@ -447,7 +447,9 @@
     }
     const result = Object.freeze({
       text: normalizeText(chunks.join("")),
-      complete: !node && !textTruncated && domWorkAvailable(context)
+      complete: !node && !textTruncated && domWorkAvailable(context),
+      // The character limit (not the node or time budget) cut the text.
+      truncated: textTruncated || Boolean(node && length >= maxLength)
     });
     rememberTextResult(context, root, maxLength, maxVisited, result);
     return result;
@@ -489,6 +491,10 @@
   }
 
   function getBestReadableText(context = explicitScanContext()) {
+    return getBestReadableTextResult(context).text;
+  }
+
+  function getBestReadableTextResult(context = explicitScanContext()) {
     const candidates = boundedElements(
       document,
       "main, article, section, [role='main'], body",
@@ -502,13 +508,14 @@
 
     const bestCandidate = candidates[0];
     const best = bestCandidate?.element || document.body;
-    if (bestCandidate?.textResult.complete) return bestCandidate.textResult.text;
-    return boundedText(
+    if (bestCandidate?.textResult.complete) return { text: bestCandidate.textResult.text, truncated: false };
+    const result = boundedTextResult(
       best || document.documentElement,
       MAX_POLICY_GATE_TEXT_LENGTH,
       MAX_TEXT_NODES_VISITED,
       context
     );
+    return { text: result.text, truncated: result.truncated === true };
   }
 
   function getLabelText(input, context) {
@@ -1263,11 +1270,12 @@
     const textContext = explicitScanContext();
     const formContext = explicitScanContext();
     const consentContext = consentScanContext();
-    const text = getBestReadableText(textContext);
+    const readable = getBestReadableTextResult(textContext);
     sendResponse({
       title: String(document.title || "").slice(0, 512),
       url: boundedPageUrl(),
-      text: text.slice(0, 120000),
+      text: readable.text.slice(0, 120000),
+      textTruncated: readable.truncated || readable.text.length > 120000,
       forms: {
         fields: getFormFields(formContext)
       },

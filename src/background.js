@@ -2589,6 +2589,12 @@ function boundedFetchedPolicyAnalysisText(text) {
   return String(text || "").slice(0, MAX_POLICY_ANALYSIS_CHARS);
 }
 
+function analyzeFetchedPolicyText(text) {
+  return analyzePolicy(boundedFetchedPolicyAnalysisText(text), {
+    truncated: String(text || "").length > MAX_POLICY_ANALYSIS_CHARS
+  });
+}
+
 async function getMatchingPolicySaveContext(tabId, documentId, policyUrl) {
   const context = await getCurrentTabDocument(tabId);
   if (!context || context.documentId !== documentId) return null;
@@ -2938,7 +2944,7 @@ async function handleRuntimeMessage(message, sender, validation) {
     }
 
     const text = extractFetchedPolicyText(document);
-    const policyAnalysis = analyzePolicy(boundedFetchedPolicyAnalysisText(text));
+    const policyAnalysis = analyzeFetchedPolicyText(text);
     if (!policyAnalysis?.ok) {
       return { ok: false, code: "NOT_POLICY", error: "Fetched document was not recognized as a policy" };
     }
@@ -3169,7 +3175,7 @@ function runSavedPolicyChecks({ force = false } = {}) {
 async function checkSinglePolicy(snapshotKey, previousSnapshot) {
   const document = await fetchPolicyDocument(previousSnapshot.url);
   const text = extractFetchedPolicyText(document);
-  const policyAnalysis = analyzePolicy(boundedFetchedPolicyAnalysisText(text));
+  const policyAnalysis = analyzeFetchedPolicyText(text);
   if (!policyAnalysis?.ok) {
     return {
       snapshotKey,

@@ -126,15 +126,28 @@ test("data categories use Korean word boundaries and do not raise the level", ()
 });
 
 test("text longer than the analysis limit is analysed up to the limit and marked truncated", () => {
-  const sentence = "We collect your email address to provide the service. ";
-  const long = `Privacy Policy\n${sentence.repeat(Math.ceil(130_000 / sentence.length))}`;
-  const short = en();
+  const filler = "We collect your email address to provide the service. ";
+  const head = `Privacy Policy\n${filler.repeat(100)}`;
+  const pad = (text, length) => `${text}${filler.repeat(Math.ceil((length - text.length) / filler.length))}`;
+  const beforeLimit = pad(`${head}We sell personal information to data brokers.\n`, 130_000);
+  const afterLimit = `${pad(head, MAX_POLICY_ANALYSIS_CHARS + 10)}\nWe sell personal information to data brokers.`;
 
-  assert.ok(long.length >= 130_000 && long.length > MAX_POLICY_ANALYSIS_CHARS);
-  const result = analyzePolicy(long);
-  assert.equal(result.ok, true);
-  assert.equal(result.truncated, true);
-  assert.equal(analyzePolicy(short).truncated, false);
+  assert.ok(beforeLimit.length > MAX_POLICY_ANALYSIS_CHARS && afterLimit.length > MAX_POLICY_ANALYSIS_CHARS);
+  const found = analyzePolicy(beforeLimit);
+  const cut = analyzePolicy(afterLimit);
+  assert.equal(found.ok, true);
+  assert.equal(found.truncated, true);
+  assert.ok(ids(found.risks).includes("sells_data"));
+  assert.equal(cut.ok, true);
+  assert.equal(cut.truncated, true);
+  assert.equal(ids(cut.risks).includes("sells_data"), false);
+  assert.equal(analyzePolicy(en()).truncated, false);
+});
+
+test("a caller that already cut the text can mark the analysis truncated", () => {
+  assert.equal(analyzePolicy(en(), { truncated: true }).truncated, true);
+  assert.equal(analyzePolicy(en(), { truncated: false }).truncated, false);
+  assert.equal(analyzePolicy("Welcome to our shop.", { truncated: true }).truncated, true);
 });
 
 test("documents report their kind from the title", () => {
@@ -209,6 +222,8 @@ test("opt-out links and instructions are not no-sale promises", () => {
   const link = analyzePolicy(en("Visit our Do Not Sell My Personal Information page."));
   const signal = analyzePolicy(en("Your browser can tell websites not to sell or share information about your browsing."));
   const promise = analyzePolicy(en("We do not sell your personal information."));
+  const listed = analyzePolicy(en("We do not sell, rent or monetize your personal data or content in any way."));
+  assert.ok(ids(listed.positives).includes("no_sale"));
 
   assert.equal(ids(link.positives).includes("no_sale"), false);
   assert.equal(ids(signal.positives).includes("no_sale"), false);
@@ -239,4 +254,109 @@ test("on-device biometric sign-in is not biometric collection", () => {
 
   assert.deepEqual(touchId.risks, []);
   assert.ok(ids(faceprints.risks).includes("biometric_or_keystroke"));
+});
+
+// Fix round 1: regression sentences from the Task 3 review.
+const hostile = [
+  // 1a. A negated match must not swallow a later affirmative one.
+  [en("We do not sell your personal information, but we share it with advertising partners."), "ad_partner_sharing"],
+  [en("We do not sell your personal information, but we may share it with advertising partners for cross-context behavioral advertising."), "ad_partner_sharing"],
+  [en("We do not sell your data and share it with advertisers."), "ad_partner_sharing"],
+  // 1b. A comma after 않으며/않고 still ends the negated clause.
+  [ko("회사는 이용자의 행태정보를 수집하지 않으며, 개인정보를 데이터 브로커에게 판매합니다."), "sells_data"],
+  [ko("회사는 개인정보를 제3자에게 제공하지 않으며, 맞춤형 광고를 제공합니다."), "behavioral_ads"],
+  // 2. "received from" and identity wording only matter for the recipient / the device.
+  [ko("회사는 이용자로부터 수집한 개인정보를 데이터 브로커에게 판매할 수 있습니다."), "sells_data"],
+  [ko("회사는 회원으로부터 수집한 개인정보를 광고주에게 제공합니다."), "ad_partner_sharing"],
+  [en("Personal information you share with us may be disclosed to advertisers for their own marketing."), "ad_partner_sharing"],
+  [en("We collect a scan of your face geometry to verify your identity and keep it for three years."), "biometric_or_keystroke"],
+  [en("We collect voiceprints to authenticate callers and share them with our partners."), "biometric_or_keystroke"],
+  [ko("회사는 본인 확인을 위해 이용자의 안면 인식 정보를 수집하여 서버에 보관합니다."), "biometric_or_keystroke"],
+  [en("We share hashed email addresses with advertising partners such as Meta so they can show you ads."), "ad_partner_sharing"],
+  // 3. Paraphrases.
+  [en("We may sell, rent, or lease your personal information to third parties."), "sells_data"],
+  [en("We use cookies to show you ads based on your interests and browsing history."), "behavioral_ads"],
+  [en("We use your activity to personalize the ads you see."), "behavioral_ads"],
+  [en("We show you more relevant ads."), "behavioral_ads"],
+  [en("We use your information to build a profile of your interests for advertising."), "behavioral_ads"],
+  // 5. Short list and table lines that state a practice or a retention value.
+  [ko("보관기간: 영구"), "indefinite_retention"],
+  [ko("• 수집한 개인정보는 탈퇴 후에도 영구 보관됨"), "indefinite_retention"],
+  [en("- Your personal information may be sold to data brokers"), "sells_data"]
+];
+
+const lastLine = (text) => text.split("\n").at(-1);
+
+test("review regressions: hostile statements produce their risk", () => {
+  const missed = hostile
+    .map(([text, id]) => [text, id, analyzePolicy(text)])
+    .filter(([, id, result]) => !result.ok || !ids(result.risks).includes(id))
+    .map(([text, id, result]) => `${id} expected for: ${lastLine(text)} → ${JSON.stringify(ids(result.risks))}`);
+  assert.deepEqual(missed, []);
+});
+
+const neutral = [
+  // 1c. Passive Korean negations.
+  [ko("회사는 이용자의 개인정보가 제3자에게 판매되지 않도록 관리하고 있습니다."), "sells_data"],
+  [ko("이용자의 개인정보는 판매되지 않을 것입니다."), "sells_data"],
+  // 4. Neutral text.
+  [en("We may create a unique fingerprint of your browser or device to recognise you."), "biometric_or_keystroke"],
+  [en("Sellers who sell through our platform provide information to buyers."), "sells_data"],
+  [ko("회사는 AI 기반 맞춤 학습 서비스를 제공하기 위해 학습 기록을 수집합니다."), "ai_training"],
+  [en("Our staff are trained in privacy, and we use automated algorithms to detect fraud."), "ai_training"],
+  [en("We use GPS to provide navigation and do not use it for ads."), "sensitive_health_location"]
+];
+
+test("review regressions: protective and neutral sentences do not produce the risk", () => {
+  const wrong = neutral
+    .map(([text, id]) => [text, id, analyzePolicy(text)])
+    .filter(([, id, result]) => !result.ok || ids(result.risks).includes(id))
+    .map(([text, id]) => `${id} not expected for: ${lastLine(text)}`);
+  assert.deepEqual(wrong, []);
+});
+
+test("review regressions: a clause-negated statement only credits what it negates", () => {
+  const result = analyzePolicy(ko("회사는 이용자의 행태정보를 수집하지 않으며, 개인정보를 데이터 브로커에게 판매합니다."));
+  assert.equal(ids(result.positives).includes("no_sale"), false);
+  assert.equal(result.level, "high");
+  const sale = analyzePolicy(ko("회사는 이용자의 개인정보가 제3자에게 판매되지 않도록 관리하고 있습니다."));
+  assert.ok(ids(sale.positives).includes("no_sale"));
+});
+
+test("review regressions: a retention value in a table cell is judged", () => {
+  const forever = analyzePolicy(ko("보관기간: 영구"));
+  const fiveYears = analyzePolicy(ko("보관기간: 5년"));
+  assert.equal(forever.level, "high");
+  assert.ok(ids(fiveYears.positives).includes("concrete_retention"));
+  assert.equal(ids(fiveYears.risks).includes("indefinite_retention"), false);
+});
+
+test("review regressions: ad sharing limited to consent is behavioural advertising, not high", () => {
+  for (const text of [
+    en("With your consent, we may share your personal information with advertising partners."),
+    ko("회사는 이용자가 동의한 경우에 한하여 개인정보를 광고주에게 제공합니다.")
+  ]) {
+    const result = analyzePolicy(text);
+    assert.equal(ids(result.risks).includes("ad_partner_sharing"), false, text);
+    assert.ok(ids(result.risks).includes("behavioral_ads"), text);
+    assert.equal(result.level, "medium", text);
+  }
+});
+
+test("review regressions: Korean advice never tells users to switch an opt-out off", async () => {
+  try {
+    await setLocalePreference("ko");
+    const result = analyzePolicy([
+      probe("hostile-policy-en.txt"),
+      "We share your personal information with advertisers for their own marketing.",
+      "We use your posts to train our AI models."
+    ].join("\n"));
+    assert.ok(ids(result.risks).includes("ad_partner_sharing"));
+    assert.ok(ids(result.risks).includes("ai_training"));
+    for (const risk of result.risks) {
+      assert.doesNotMatch(risk.advice, /(?:거부|제외)[^.]{0,20}꺼/u, risk.id);
+    }
+  } finally {
+    await setLocalePreference("auto");
+  }
 });

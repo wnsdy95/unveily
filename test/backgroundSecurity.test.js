@@ -1099,10 +1099,12 @@ test("background policy checks preserve plain-text angle brackets and enforce sa
     backgroundSource,
     /function boundedFetchedPolicyAnalysisText\(text\)[\s\S]*slice\(0, MAX_POLICY_ANALYSIS_CHARS\)/
   );
-  assert.equal(
-    (backgroundSource.match(/analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\)\)/g) || []).length,
-    2
+  assert.match(
+    backgroundSource,
+    /function analyzeFetchedPolicyText\(text\) \{\s*return analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\), \{\s*truncated: String\(text \|\| ""\)\.length > MAX_POLICY_ANALYSIS_CHARS\s*\}\);\s*\}/
   );
+  assert.equal((backgroundSource.match(/analyzeFetchedPolicyText\(text\)/g) || []).length, 3);
+  assert.equal((backgroundSource.match(/analyzePolicy\(boundedFetchedPolicyAnalysisText/g) || []).length, 1);
   assert.match(backgroundSource, /if \(!policyAnalysis\?\.ok\)/);
   assert.match(
     backgroundSource,

@@ -388,6 +388,21 @@ test("content page reader omits editable and form-control sentinels but keeps va
   );
 });
 
+test("content page reader reports when the page text was cut at the analysis limit", () => {
+  const longHtml = new MockElement("html");
+  const longBody = longHtml.appendChild(new MockElement("body"));
+  longBody.appendChild(new MockText(`Privacy policy. ${"We collect personal data. ".repeat(6_000)}`));
+  const shortHtml = new MockElement("html");
+  const shortBody = shortHtml.appendChild(new MockElement("body"));
+  shortBody.appendChild(new MockText("Privacy policy. We collect personal data."));
+
+  const long = loadContentRuntime(new MockDocument(longHtml, longBody)).readPage();
+  const short = loadContentRuntime(new MockDocument(shortHtml, shortBody)).readPage();
+  assert.ok(long.text.length <= 120000);
+  assert.equal(long.textTruncated, true);
+  assert.equal(short.textTruncated, false);
+});
+
 test("content page reader returns no page text for a design-mode document", () => {
   const html = new MockElement("html");
   const body = html.appendChild(new MockElement("body"));

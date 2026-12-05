@@ -36,10 +36,19 @@ const ENGLISH_STATEMENT = new RegExp(
   "iu"
 );
 const KOREAN_STATEMENT = /^(?:회사는|당사는|회사가)\s.*(?:판매|공유|제공|수집|이용|보관|보유|이전|처리|임대)/u;
+// A data-practice verb in predicate form (…보관됨, …제공합니다, …판매할 수),
+// not the bare noun of a table header ("개인정보의 제3자 제공").
+const KOREAN_PRACTICE_PREDICATE = /(?:판매|공유|제공|수집|이용|보관|보유|보존|저장|이전|처리|파기|삭제|활용|위탁|전송|임대)(?:합니다|함|됨|됩니다|하며|되며|하고|되고|한다|된다|할\s*수|될\s*수|하여|되어|해요|돼요)/u;
+// "… may be sold", "… is shared": a passive or modal data-practice verb.
+const ENGLISH_PRACTICE_PREDICATE = /\b(?:may|will|can|might|could|shall|would|is|are|was|were|be|been|being)\s+(?:[\w'’-]+\s+){0,2}?(?:sold|shared|disclosed|transferred|collected|used|kept|retained|stored|processed|provided|rented|traded|leased)\b/iu;
+// A retention value in a table cell: "보관기간: 영구", "Retention period: 3 years".
+const RETENTION_VALUE = /(?:보관|보유|보존|이용)\s*기간\s*[:：]?\s*(?:영구|무기한|\d)|\bretention(?:\s+period)?\s*[:：]\s*(?:indefinite|permanent|forever|\d)/iu;
 
 function readsAsStatement(text) {
   const body = text.replace(/^(?:\d+(?:\.\d+)*[.)]?|[①-⑳]|[-•·*])\s*/u, "");
-  return ENGLISH_STATEMENT.test(body) || KOREAN_STATEMENT.test(body);
+  if (ENGLISH_STATEMENT.test(body) || KOREAN_STATEMENT.test(body)) return true;
+  if (KOREAN_PRACTICE_PREDICATE.test(body) || RETENTION_VALUE.test(body)) return true;
+  return !isTitleCase(body) && ENGLISH_PRACTICE_PREDICATE.test(body);
 }
 
 export function isHeadingLike(line) {
@@ -63,7 +72,7 @@ export function isHeadingLike(line) {
 
 const NEGATION_PATTERNS = [
   /않습니다|않으며|않는다|않음|않고|않아|않지만|않으나/u,
-  /하지\s*(?:아니|않)/u,
+  /(?:하|되)지\s*(?:아니|않)/u,
   /없습니다|없으며|없음|없으므로|없다/u,
   /일은\s*(?:결코\s*)?없/u,
   /금지/u,
@@ -82,15 +91,17 @@ const NEGATION_PATTERNS = [
 // clause (않고, 않으며, 않지만, 않으나), and the affirmative connectives
 // …하며/…되며/…이며/…있으며 (so "처리하며, … 포함되지 않아요" keeps the first
 // clause affirmative). "없이" is not a negator: "동의 없이 제공합니다" states
-// that data is provided.
+// that data is provided. "and share it" after a negated verb with its own
+// object starts a new predicate ("We do not sell your data and share it").
 const CLAUSE_BOUNDARY = new RegExp([
   "\\s*[;:]\\s*",
   ",\\s*(?=(?:we|you|our|they|it|the|this|these|those|and|but|however|while|whereas)\\b)",
   "\\s+(?:and|or)\\s+(?=(?:we|you|they|it|do|does|will|may|can)\\b)",
+  "\\s+(?:and|but)\\s+(?=(?:also\\s+)?(?:share|shares|sell|sells|disclose|discloses|provide|provides|transfer|transfers|rent|rents|give|gives|send|sends|pass|passes|use|uses)\\s+(?:it|them)\\b)",
   "\\s*\\b(?:but|however|while|whereas)\\b\\s*",
   "\\s*(?:다만|그러나|하지만|반면)\\s*",
-  "(?<=않고|않으며|않지만|않으나)\\s+",
-  "(?<=(?:하|되|이|있으)며)[,，]?\\s+"
+  "(?<=않고|않으며|않지만|않으나)(?:[,，]\\s*|\\s+)",
+  "(?<=(?:하|되|이|있으)며)(?:[,，]\\s*|\\s+)"
 ].join("|"), "giu");
 
 function splitClauses(text) {

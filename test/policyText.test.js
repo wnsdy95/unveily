@@ -128,3 +128,35 @@ test("isNegatedMatch splits Korean affirmative connectives (…하며, …되며
   assert.equal(at(both, "제공"), true);
   assert.equal(at(both, "판매"), true);
 });
+
+test("isNegatedMatch: a comma after 않으며/않고 ends the negated clause", () => {
+  const s = "회사는 이용자의 행태정보를 수집하지 않으며, 개인정보를 데이터 브로커에게 판매합니다.";
+  assert.equal(at(s, "수집"), true);
+  assert.equal(at(s, "판매"), false);
+  assert.equal(at("회사는 개인정보를 제3자에게 제공하지 않고, 맞춤형 광고를 제공합니다.", "맞춤형"), false);
+});
+
+test("isNegatedMatch: Korean passive negation (되지 않…)", () => {
+  assert.equal(at("이용자의 개인정보는 판매되지 않을 것입니다.", "판매"), true);
+  assert.equal(at("회사는 이용자의 개인정보가 제3자에게 판매되지 않도록 관리하고 있습니다.", "판매"), true);
+});
+
+test("isNegatedMatch: 'and <verb> it' starts a new predicate", () => {
+  const s = "We do not sell your data and share it with advertisers.";
+  assert.equal(at(s, "sell"), true);
+  assert.equal(at(s, "share"), false);
+  assert.equal(at("We do not sell or share your data.", "share"), true);
+  assert.equal(at("We do not sell and share personal information.", "share"), true);
+});
+
+test("isHeadingLike keeps short lines that state a practice or a retention value", () => {
+  for (const line of [
+    "보관기간: 영구", "보유 기간 : 5년", "Retention period: indefinite",
+    "• 수집한 개인정보는 탈퇴 후에도 영구 보관됨", "- Your personal information may be sold to data brokers",
+    "- 개인정보를 제휴사에 제공함"
+  ]) assert.equal(isHeadingLike(line), false, line);
+  for (const line of [
+    "개인정보의 제3자 제공", "처리하는 개인정보의 항목", "14세 미만 아동의 개인정보 처리에 관한 사항",
+    "- 상품∙서비스 판매 및 배송∙설치∙제공", "보유기간", "How Information Is Shared", "Information We Collect"
+  ]) assert.equal(isHeadingLike(line), true, line);
+});

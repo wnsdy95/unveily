@@ -181,6 +181,7 @@ test("popup fallback slices a huge text node before joining bounded output", () 
 
   assert.equal(result.text.length, 120_000);
   assert.match(result.text, /^privacy policy /);
+  assert.equal(result.textTruncated, true);
   assert.ok(counter.walkerCalls < 100, `unexpected repeated traversal: ${counter.walkerCalls}`);
 });
 
@@ -233,4 +234,14 @@ test("popup fallback omits all page text in document design mode", () => {
 
   const result = executeFallback(document, counter);
   assert.equal(result.text, "");
+});
+
+test("popup fallback reports untruncated text for a short page", () => {
+  const counter = { walkerCalls: 0, styleReads: 0 };
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  body.appendChild(new MockText("Privacy policy. We collect personal data."));
+  const result = executeFallback(new MockDocument(html, body, counter), counter);
+
+  assert.equal(result.textTruncated, false);
 });

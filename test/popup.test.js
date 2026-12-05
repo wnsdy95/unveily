@@ -584,3 +584,10 @@ test("the risk bar takes the risk level's colour instead of Chrome's default gre
   assert.equal(colourOf("medium"), "#b26a00");
   assert.equal(colourOf("low"), "#2f7a4f");
 });
+
+test("page and cookie analysis tell the analyzer when the page text was cut", () => {
+  assert.equal(
+    (popupSource.match(/analyzePolicy\(response\.text \|\| "", \{ truncated: response\.textTruncated === true \}\)/g) || []).length,
+    2
+  );
+});

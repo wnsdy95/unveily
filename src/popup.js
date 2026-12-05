@@ -1298,7 +1298,9 @@ function extractTextFallbackFromPage() {
     }
     const result = {
       text: normalizeText(chunks.join("")),
-      complete: !node && !textTruncated && fallbackWorkAvailable()
+      complete: !node && !textTruncated && fallbackWorkAvailable(),
+      // The character limit (not the node or time budget) cut the text.
+      truncated: textTruncated || Boolean(node && length >= maxLength)
     };
     rememberFallbackText(root, maxLength, maxVisited, result);
     return result;
@@ -1308,7 +1310,7 @@ function extractTextFallbackFromPage() {
     return boundedTextResult(root, maxLength, maxVisited).text;
   }
 
-  function getBestReadableText() {
+  function getBestReadableTextResult() {
     const candidates = boundedElements(document, "main, article, section, [role='main'], body", MAX_READABLE_CANDIDATES)
       .filter((element) => !BLOCKED_TAGS.has(element.tagName) && isVisible(element))
       .map((element) => {
@@ -1319,8 +1321,9 @@ function extractTextFallbackFromPage() {
 
     const bestCandidate = candidates[0];
     const best = bestCandidate?.element || document.body;
-    if (bestCandidate?.textResult.complete) return bestCandidate.textResult.text;
-    return boundedText(best || document.documentElement, MAX_PAGE_TEXT_LENGTH);
+    if (bestCandidate?.textResult.complete) return { text: bestCandidate.textResult.text, truncated: false };
+    const result = boundedTextResult(best || document.documentElement, MAX_PAGE_TEXT_LENGTH, MAX_TEXT_NODES_VISITED);
+    return { text: result.text, truncated: result.truncated === true };
   }
 
   function getStorageKeys(storage) {
@@ -1493,10 +1496,12 @@ function extractTextFallbackFromPage() {
     pageUrl = "";
   }
 
+  const readable = getBestReadableTextResult();
   return {
     title: String(document.title || "").slice(0, 512),
     url: pageUrl,
-    text: getBestReadableText(),
+    text: readable.text,
+    textTruncated: readable.truncated,
     forms: { fields: getFormFields() },
     storage: getStorageSnapshot(),
     consent: getConsentSnapshot(),
@@ -1718,7 +1723,7 @@ async function analyzeCurrentPage() {
     if (!isCurrentAnalysis(generation)) return;
     const customVendorRules = await loadAnalysisVendorRules();
     if (!isCurrentAnalysis(generation)) return;
-    const policyAnalysis = analyzePolicy(response.text || "");
+    const policyAnalysis = analyzePolicy(response.text || "", { truncated: response.textTruncated === true });
     const networkAnalysis = analyzeNetworkActivity(
       response.text || "",
       network?.requests || [],
@@ -1880,7 +1885,7 @@ async function analyzeCookies() {
       url: sourceUrl,
       type: "page-cookie"
     };
-    const policyAnalysis = analyzePolicy(response.text || "");
+    const policyAnalysis = analyzePolicy(response.text || "", { truncated: response.textTruncated === true });
     const networkAnalysis = analyzeNetworkActivity(
       response.text || "",
       network?.requests || [],
