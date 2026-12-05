@@ -140,7 +140,8 @@ async function startPopup({
   page = {},
   network = {},
   fetchSiteDocument,
-  clearNetwork = () => ({ ok: true })
+  clearNetwork = () => ({ ok: true }),
+  pageTextGate = null
 } = {}) {
   const elements = new Map();
   const element = (id) => {
@@ -246,7 +247,9 @@ async function startPopup({
       },
       sendMessage(_tabId, message, options, callback) {
         if (message.type === "GET_PAGE_TEXT") {
-          callback(structuredClone(pageResponse));
+          const answer = () => callback(structuredClone(pageResponse));
+          if (pageTextGate) pageTextGate.then(answer);
+          else answer();
           return undefined;
         }
         if (typeof callback === "function") callback({ ok: true });
@@ -299,6 +302,19 @@ function areaState(popup, areaId) {
   const html = popup.element("areas").innerHTML;
   const match = new RegExp(`data-area="${areaId}"[^>]*data-state="([a-z_]+)"`).exec(html);
   return match?.[1] || "";
+}
+
+// The rendered <li> of one area.
+function areaHtml(popup, areaId) {
+  return popup.element("areas").innerHTML.split("<li ").find((part) => part.includes(`data-area="${areaId}"`)) || "";
+}
+
+function documentUrlShown(popup, areaId) {
+  return /data-action="open-document" data-url="([^"]+)"/.exec(areaHtml(popup, areaId))?.[1] || "";
+}
+
+function fetched(url, kind, text) {
+  return { ok: true, url, finalUrl: url, title: kind === "terms" ? "Terms of Service" : "Privacy Policy", text, truncated: false, kind };
 }
 
 function lastIndicator(popup) {
@@ -453,5 +469,137 @@ test("the paste panel opens without an error and analyses what is pasted", async
   await popup.element("pastePanel").dispatch("click", { target: control({ action: "close-paste" }) });
   assert.equal(popup.element("pastePanel").hidden, true);
   assert.match(popup.element("areas").innerHTML, /data-area="behavior"/);
+  await setLocalePreference("auto");
+});
+
+// Ruling R28a: a ready document area offers to open the document it judged.
+test("a ready document area carries its document's address", async () => {
+  const popup = await startPopup({
+    locale: "en",
+    fetchSiteDocument: async (message) =>
+      message.url === PRIVACY_URL ? fetched(PRIVACY_URL, "privacy", PRIVACY_TEXT) : fetched(TERMS_URL, "terms", TERMS_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready" && areaState(popup, "terms") === "ready", "both documents");
+  assert.equal(documentUrlShown(popup, "policy"), PRIVACY_URL);
+  assert.equal(documentUrlShown(popup, "terms"), TERMS_URL);
+  await setLocalePreference("auto");
+});
+
+// Ruling R28b: documents are placed by the kind they turn out to be.
+test("a terms link that opens a privacy policy fills the privacy area, not the terms area", async () => {
+  const popup = await startPopup({
+    locale: "en",
+    page: { documentLinkCandidates: [{ href: TERMS_URL, text: "Terms of Service", inFooter: true }] },
+    fetchSiteDocument: async () => fetched(TERMS_URL, "privacy", PRIVACY_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready", "the privacy area");
+  assert.equal(areaState(popup, "terms"), "not_found");
+  assert.equal(documentUrlShown(popup, "policy"), TERMS_URL);
+  assert.match(areaHtml(popup, "policy"), /Shows you ads based on your activity/);
+  await setLocalePreference("auto");
+});
+
+test("when both links lead to privacy policies, the terms area shows none and the privacy link's own document wins", async () => {
+  const privacy = deferred();
+  const terms = deferred();
+  const popup = await startPopup({
+    locale: "en",
+    fetchSiteDocument: (message) => (message.url === PRIVACY_URL ? privacy.promise : terms.promise)
+  });
+  await waitUntil(() => popup.state.fetches.length === 2, "both fetches");
+  // The terms link lands first, with a privacy policy at another address.
+  terms.resolve(fetched(TERMS_URL, "privacy", PRIVACY_TEXT));
+  await waitUntil(() => areaState(popup, "terms") === "not_found", "the terms area to give up its document");
+  assert.equal(areaState(popup, "policy"), "ready");
+  assert.equal(documentUrlShown(popup, "policy"), TERMS_URL);
+  privacy.resolve(fetched(PRIVACY_URL, "privacy", PRIVACY_TEXT));
+  await waitUntil(() => documentUrlShown(popup, "policy") === PRIVACY_URL, "the privacy link's own document");
+  assert.equal(areaState(popup, "terms"), "not_found");
+  await setLocalePreference("auto");
+});
+
+test("swapped links put each document in its own area", async () => {
+  const popup = await startPopup({
+    locale: "en",
+    fetchSiteDocument: async (message) =>
+      message.url === PRIVACY_URL ? fetched(PRIVACY_URL, "terms", TERMS_TEXT) : fetched(TERMS_URL, "privacy", PRIVACY_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready" && areaState(popup, "terms") === "ready", "both areas");
+  assert.equal(documentUrlShown(popup, "policy"), TERMS_URL);
+  assert.equal(documentUrlShown(popup, "terms"), PRIVACY_URL);
+  await setLocalePreference("auto");
+});
+
+test("one page behind both links goes to one area only", async () => {
+  const LEGAL_URL = "https://www.example.com/legal";
+  const popup = await startPopup({
+    locale: "en",
+    page: {
+      documentLinkCandidates: [
+        { href: LEGAL_URL, text: "Privacy Policy", inFooter: true },
+        { href: LEGAL_URL, text: "Terms of Service", inFooter: true }
+      ]
+    },
+    fetchSiteDocument: async () => ({ ...fetched(LEGAL_URL, "unknown", PRIVACY_TEXT), kind: "unknown" })
+  });
+  await waitUntil(
+    () => ["policy", "terms"].every((id) => !["loading", ""].includes(areaState(popup, id))),
+    "both areas to settle"
+  );
+  const states = [areaState(popup, "policy"), areaState(popup, "terms")].sort();
+  assert.deepEqual(states, ["not_found", "ready"]);
+  await setLocalePreference("auto");
+});
+
+test("an open terms page is the terms area; a privacy link that leads back to terms leaves the privacy area empty", async () => {
+  const popup = await startPopup({
+    locale: "en",
+    page: {
+      url: TERMS_URL,
+      title: "Terms of Service",
+      text: TERMS_TEXT,
+      documentLinkCandidates: [{ href: PRIVACY_URL, text: "Privacy Policy", inFooter: true }]
+    },
+    fetchSiteDocument: async () => fetched(PRIVACY_URL, "terms", TERMS_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "terms") === "ready" && areaState(popup, "policy") === "not_found", "the areas");
+  assert.equal(documentUrlShown(popup, "terms"), TERMS_URL, "the open page stays the terms document");
+  await setLocalePreference("auto");
+});
+
+// Ruling R28e: the language switch also reaches the loading card.
+test("switching the language before the page is read re-renders the loading card", async () => {
+  const gate = deferred();
+  const popup = await startPopup({
+    locale: "ko",
+    pageTextGate: gate.promise,
+    page: { documentLinkCandidates: [] },
+    fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+  });
+  await waitUntil(() => /data-level="loading"/.test(popup.element("verdict").innerHTML), "the loading card");
+  assert.match(popup.element("verdict").innerHTML, /살펴보는 중이에요/);
+  await popup.element("moreMenu").dispatch("change", { target: control({ action: "language" }, { value: "en" }) });
+  await waitUntil(() => /Checking this site/.test(popup.element("verdict").innerHTML), "the English loading card");
+  assert.doesNotMatch(popup.element("verdict").innerHTML + popup.element("areas").innerHTML, /[가-힣]/);
+  gate.resolve();
+  await waitUntil(() => areaState(popup, "behavior") === "ready", "the verdict");
+  assert.doesNotMatch(popup.element("verdict").innerHTML, /[가-힣]/);
+  await setLocalePreference("auto");
+});
+
+test("a tab whose load was not watched says so instead of judging cookies alone", async () => {
+  const popup = await startPopup({
+    locale: "ko",
+    page: { documentLinkCandidates: [] },
+    network: {
+      requests: [],
+      cookies: [{ name: "NID", domain: ".example.com", secure: true, sameSite: "lax" }]
+    },
+    fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+  });
+  await waitUntil(() => areaState(popup, "behavior") === "not_found", "the behavior area");
+  assert.match(areaHtml(popup, "behavior"), /아직 살펴본 활동이 없어요/);
+  assert.match(popup.element("verdict").innerHTML, /data-level="unknown"/);
+  assert.doesNotMatch(popup.element("verdict").innerHTML + popup.element("areas").innerHTML, /관찰/);
   await setLocalePreference("auto");
 });

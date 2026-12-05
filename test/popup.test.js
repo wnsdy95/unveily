@@ -85,7 +85,7 @@ test("invalidates stale analysis state and ignores superseded async results", ()
   assert.match(load[1], /type: "FETCH_SITE_DOCUMENT",\s*\n\s*tabId: inputs\.tabId,\s*\n\s*documentId: inputs\.documentId,/);
   assert.match(load[1], /if \(!isCurrentAnalysis\(generation\) \|\| lastInputs !== inputs\) return;/);
   assert.ok(
-    load[1].indexOf("lastInputs !== inputs") < load[1].indexOf("inputs.documents[kind] ="),
+    load[1].indexOf("lastInputs !== inputs") < load[1].indexOf("storeSiteDocument("),
     "a document for a replaced analysis is dropped before it is stored"
   );
 });
@@ -100,7 +100,7 @@ test("keeps only raw inputs and re-runs the analyzers on every render and langua
   assert.doesNotMatch(popupSource, /pageLanguage:\s*navigator/);
   assert.match(compute[1], /buildVerdict\(\{/);
   // Ruling R14: every document is analysed with its own title.
-  assert.match(popupSource, /return analyzePolicy\(entry\.text, \{ title: entry\.title, truncated: entry\.truncated === true \}\);/);
+  assert.match(popupSource, /\.\.\.analyzePolicy\(entry\.text, \{ title: entry\.title, truncated: entry\.truncated === true \}\),\s*\n\s*url: entry\.url/);
   assert.match(popupSource, /const pageAnalysis = analyzePolicy\(pageDocument\.text, \{ title, truncated: pageDocument\.truncated \}\);/);
 
   const language = popupSource.match(/async function handleLanguageChange\(value\) \{([\s\S]*?)\n\}\n/);
@@ -119,10 +119,10 @@ test("publishes the verdict level to the toolbar badge with its canonical score"
 });
 
 test("requires a URL and delegates canonical policy snapshots to the background", () => {
-  assert.match(popupSource, /if \(viewMode === "paste"\) \{\s*setStatus\(t\("statusPolicyRequiresUrl"\), true\)/);
+  assert.match(popupSource, /if \(viewMode === "paste"\) \{\s*setStatus\(t\("statusWatchNeedsUrl"\), true\)/);
   assert.match(popupSource, /const normalizedPolicyUrl = ownKind \? normalizePolicyUrl\(documentUrl\) : "";/);
   assert.match(popupSource, /latestPolicyMonitoringRequiresHttps = Boolean\(ownKind\) && !normalizedPolicyUrl;/);
-  assert.match(popupSource, /if \(latestPolicyMonitoringRequiresHttps\) \{\s*setStatus\(t\("statusPolicyRequiresHttps"\), true\)/);
+  assert.match(popupSource, /if \(latestPolicyMonitoringRequiresHttps\) \{\s*setStatus\(t\("statusWatchNeedsHttps"\), true\)/);
   assert.match(popupSource, /latestPolicySaveContext = ownKind && normalizedPolicyUrl/);
   assert.match(popupSource, /tabId:\s*tab\.id,\s*\n\s*documentId,\s*\n\s*policyUrl:\s*normalizedPolicyUrl/);
   assert.match(popupSource, /type:\s*"SAVE_MONITORED_POLICY_SNAPSHOT"/);
@@ -148,7 +148,7 @@ test("binds observation save and reset actions to the clicked document context",
     assert.match(actionSource, /\n\s*documentFingerprint(?:\s*:\s*documentFingerprint)?,?\s*\n/);
     assert.match(actionSource, /documentId:\s*pageContext\.documentId/);
     assert.match(actionSource, /response\?\.code === "STALE_PAGE"/);
-    assert.match(actionSource, /statusPageChangedDuringAnalysis/);
+    assert.match(actionSource, /popupError_pageChanged/);
   }
   assert.ok(
     resetMatch[1].indexOf('response?.code === "STALE_PAGE"') <
@@ -215,7 +215,7 @@ test("opens settings from the ⚙ button without touching stored data", () => {
   const openSettings = popupSource.match(/async function openSettings\(\) \{([\s\S]*?)\n\}/);
   assert.ok(openSettings, "settings opener should be present");
   assert.match(openSettings[1], /await chrome\.runtime\.openOptionsPage\(\);/);
-  assert.match(openSettings[1], /statusObservationSettingsOpenFailed/);
+  assert.match(openSettings[1], /statusSettingsOpenFailed/);
   assert.doesNotMatch(openSettings[1], /storage|sendMessage|tabs\.|window\.open/);
   assert.match(popupSource, /settingsButton\.addEventListener\("click", openSettings\)/);
 });
@@ -265,9 +265,9 @@ test("the popup fits 400-440px, scrolls as a whole, and keeps a visible focus ri
 
 test("adds page-readability guards for unsupported schemes and content-script failures", () => {
   assert.match(popupSource, /function isHttpOrHttpsTab\(tab\)/);
-  assert.match(popupSource, /statusUnsupportedPageScheme/);
+  assert.match(popupSource, /return "verdictUnsupported_detail";/);
   assert.match(popupSource, /requestPageTextWithRetry/);
-  assert.match(popupSource, /statusPageScriptUnavailable/);
+  assert.match(popupSource, /return "popupError_scriptUnavailable";/);
   assert.match(
     popupSource,
     /files:\s*\["src\/domWorkLimits\.js", "src\/content\.js", "src\/companionOverlay\.js"\]/
@@ -437,7 +437,7 @@ test("discards page and observation results when navigation changes mid-analysis
   assert.match(popupSource, /function validateNetworkContext\(network, pageUrl, documentId\)/);
   assert.match(popupSource, /page\.url !== network\.session\.navigationKey/);
   assert.match(popupSource, /network\.session\.documentId !== documentId/);
-  assert.match(popupSource, /statusPageChangedDuringAnalysis/);
+  assert.match(popupSource, /return "popupError_pageChanged";/);
   const contextChecks =
     popupSource.match(/requireCurrentPageContext\(tab\.id, documentUrl, documentId\)/g) || [];
   assert.ok(contextChecks.length >= 2, "page analysis should re-check the document after awaits");
@@ -456,4 +456,37 @@ test("clears an in-progress page badge after analysis failures", () => {
 
 test("the page tells the analyzer when its text was cut", () => {
   assert.match(popupSource, /truncated: response\.textTruncated === true/);
+});
+
+test("level words, pills and small text meet 4.5:1 contrast on their backgrounds", () => {
+  const tokens = Object.fromEntries(
+    [...popupCss.matchAll(/--([a-z-]+):\s*(#[0-9a-f]{6});/gi)].map(([, name, value]) => [name, value])
+  );
+  const luminance = (hex) => {
+    const [r, g, b] = hex
+      .slice(1)
+      .match(/../g)
+      .map((part) => Number.parseInt(part, 16) / 255)
+      .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a, b) => {
+    const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (light + 0.05) / (dark + 0.05);
+  };
+  for (const level of ["low", "medium", "high", "unknown"]) {
+    const text = tokens[`${level}-text`];
+    const tint = tokens[`${level}-tint`];
+    assert.ok(text && tint, `${level} tokens`);
+    assert.ok(contrast(text, tint) >= 4.5, `${level} text on its tint: ${contrast(text, tint).toFixed(2)}`);
+    assert.ok(contrast(tokens.muted, tint) >= 4.5, `muted text on the ${level} card`);
+    if (level !== "unknown") {
+      assert.match(popupCss, new RegExp(`\\.level-pill\\.level-${level} \\{\\s*color: var\\(--${level}-text\\);`));
+      assert.match(popupCss, new RegExp(`\\.level-${level} \\.level-word \\{\\s*color: var\\(--${level}-text\\);`));
+    }
+  }
+  assert.match(popupCss, /\.level-pill \{[^}]*color: var\(--unknown-text\);/);
+  assert.match(popupCss, /footer p \{\s*color: var\(--muted\);/);
+  assert.ok(contrast(tokens.muted, "#f5f7fa") >= 4.5, "footer text on the page background");
+  assert.ok(contrast(tokens.unknown, "#ffffff") >= 4.5, "an unavailable item's hint");
 });

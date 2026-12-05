@@ -121,12 +121,20 @@ function analyzeDocument(entry) {
   if (!entry) return { state: "not_found" };
   if (entry.state !== "ready") return { state: entry.state, url: entry.url, code: entry.code };
   // Ruling R14: the document's own title helps tell terms from a privacy policy.
-  return analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true });
+  // The address goes along so the area can offer to open the document.
+  return {
+    ...analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true }),
+    url: entry.url
+  };
 }
 
 function computeSiteAnalysis(inputs) {
   const observationOff = inputs.network.observationEnabled === false;
-  const behavior = observationOff
+  // No request seen for this page means its load was not watched (a tab open
+  // before install, or observation just turned on): cookies alone cannot show
+  // who received the visit, so behavior is not judged rather than called low.
+  const watched = !observationOff && inputs.network.requests.length > 0;
+  const behavior = !watched
     ? { level: "unknown" }
     : analyzeBehavior({
         pageUrl: inputs.pageUrl,
@@ -147,7 +155,7 @@ function computeSiteAnalysis(inputs) {
   });
   const behaviorArea = verdict.areas.find((area) => area.id === "behavior");
   if (observationOff && behaviorArea) behaviorArea.observationOff = true;
-  if (!observationOff && behaviorArea?.state === "ready" && inputs.network.snapshot) {
+  if (watched && behaviorArea?.state === "ready" && inputs.network.snapshot) {
     const delta = analyzeObservationDelta(inputs.network.snapshot, inputs.network.requests, inputs.network.cookies);
     if (delta.hasSnapshot) {
       behaviorArea.facts.push({
@@ -198,14 +206,14 @@ function renderSiteMessage() {
   if (!siteMessage || viewMode !== "site") return;
   verdictEl.innerHTML = renderMessage({
     title: t(siteMessage.titleKey),
-    detail: `${t(siteMessage.detailKey)}${siteMessage.hint || ""}`
+    detail: t(siteMessage.detailKey)
   });
   areasEl.innerHTML = "";
   actionsEl.innerHTML = "";
 }
 
-function showSiteMessage(titleKey, detailKey, hint = "") {
-  siteMessage = { titleKey, detailKey, hint };
+function showSiteMessage(titleKey, detailKey) {
+  siteMessage = { titleKey, detailKey };
   renderSiteMessage();
   renderMenu();
 }
@@ -244,6 +252,8 @@ function rerenderInCurrentLanguage() {
   if (viewMode === "paste") renderPaste();
   else if (lastInputs) renderSite();
   else if (siteMessage) renderSiteMessage();
+  // Still reading the page: the loading card follows the switch too.
+  else renderLoadingState();
   renderMenu();
 }
 
@@ -275,11 +285,14 @@ async function loadSiteDocument(kind, generation) {
     response = { ok: false, code: "FETCH_FAILED" };
   }
   if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
-  inputs.documents[kind] =
+  storeSiteDocument(
+    inputs.documents,
+    kind,
     response?.ok === true && typeof response.text === "string"
       ? {
           state: "ready",
           source: "fetched",
+          kind: DOCUMENT_KINDS.includes(response.kind) ? response.kind : "",
           url: safeDocumentUrl(response.finalUrl) || safeDocumentUrl(response.url) || entry.url,
           title: String(response.title || "").slice(0, MAX_DOCUMENT_TITLE_LENGTH),
           text: response.text,
@@ -289,9 +302,32 @@ async function loadSiteDocument(kind, generation) {
           state: "unreadable",
           url: entry.url,
           code: typeof response?.code === "string" ? response.code.slice(0, 40) : "FETCH_FAILED"
-        };
-  if (response?.code === "STALE_PAGE") setStatus(t("statusPageChangedDuringAnalysis"), true);
+        }
+  );
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
   renderAndPublish(generation);
+}
+
+// Ruling R28: a link leads to whatever document it leads to. A document goes
+// to the area its detected kind names (a "terms" link that opens a privacy
+// policy fills the privacy area), the area whose link led elsewhere is left
+// without one, and a document already placed is never replaced by a failure
+// or by a copy of the other area's document.
+function storeSiteDocument(documents, requestedKind, document) {
+  const otherKind = requestedKind === "privacy" ? "terms" : "privacy";
+  if (document.state !== "ready") {
+    if (documents[requestedKind]?.state !== "ready") documents[requestedKind] = document;
+    return;
+  }
+  const sameAsOther =
+    documents[otherKind]?.state === "ready" && documents[otherKind].url === document.url;
+  const kind = document.kind || (sameAsOther ? otherKind : requestedKind);
+  if (kind === requestedKind) {
+    documents[requestedKind] = document;
+    return;
+  }
+  if (documents[kind]?.state !== "ready") documents[kind] = document;
+  if (documents[requestedKind]?.state !== "ready") documents[requestedKind] = { state: "not_found" };
 }
 
 function retrySiteDocument(areaId) {
@@ -312,7 +348,7 @@ async function openDocumentInTab(url) {
     // where the popup reads it directly.
     await chrome.tabs.create({ url: safe });
   } catch {
-    setStatus(t("statusPageReadFailed"), true);
+    setStatus(t("statusOpenFailed"), true);
   }
 }
 
@@ -1249,29 +1285,21 @@ function collectPageDataByScripting(tabId, documentId) {
   });
 }
 
+// The message key that explains why the page could not be read.
 function classifyPageReadFailure(error, tab) {
   const message = String(error?.message || error || "").toLowerCase();
 
-  if (!tab?.id) return "statusNoActiveTab";
-  if (!isHttpOrHttpsTab(tab)) return "statusUnsupportedPageScheme";
-  if (isLoadError(error)) return "statusUnsupportedPageScheme";
-  if (message.includes("page context changed")) return "statusPageChangedDuringAnalysis";
+  if (!tab?.id) return "popupError_noTab";
+  if (!isHttpOrHttpsTab(tab)) return "verdictUnsupported_detail";
+  if (isLoadError(error)) return "verdictUnsupported_detail";
+  if (message.includes("page context changed")) return "popupError_pageChanged";
   if (message.includes("receiving end does not exist") || message.includes("chrome.runtime.lastError")) {
-    return "statusPageScriptUnavailable";
+    return "popupError_scriptUnavailable";
   }
   if (message.includes("no page text response")) {
-    return "statusNoPagePayload";
+    return "popupError_noResponse";
   }
-  return "statusPageReadFailed";
-}
-
-function tabContextLabel(tab) {
-  if (!tab?.url) return "";
-  try {
-    return ` (${new URL(tab.url).hostname})`;
-  } catch {
-    return "";
-  }
+  return "popupError_readFailed";
 }
 
 async function getActiveTab() {
@@ -1320,10 +1348,10 @@ async function toggleCompanionOverlay() {
       throw new Error("invalid companion overlay preference response");
     }
     companionOverlayEnabled = enabled;
-    setStatus(t(enabled ? "statusCompanionOverlayEnabled" : "statusCompanionOverlayDisabled"));
+    setStatus(t(enabled ? "statusPageBadgeOn" : "statusPageBadgeOff"));
   } catch {
     companionOverlayPreferenceAvailable = false;
-    setStatus(t("statusCompanionOverlayUpdateFailed"), true);
+    setStatus(t("statusPageBadgeFailed"), true);
   }
   companionOverlayBusy = false;
   renderCompanionOverlayPreference();
@@ -1333,7 +1361,7 @@ async function openSettings() {
   try {
     await chrome.runtime.openOptionsPage();
   } catch {
-    setStatus(t("statusObservationSettingsOpenFailed"), true);
+    setStatus(t("statusSettingsOpenFailed"), true);
   }
 }
 
@@ -1415,6 +1443,7 @@ async function analyzeCurrentPage() {
     const pageDocument = {
       state: "ready",
       source: "page",
+      kind: "",
       url: documentUrl,
       title,
       text: String(response.text || ""),
@@ -1422,6 +1451,7 @@ async function analyzeCurrentPage() {
     };
     const pageAnalysis = analyzePolicy(pageDocument.text, { title, truncated: pageDocument.truncated });
     const ownKind = pageAnalysis.ok ? (pageAnalysis.kind === "terms" ? "terms" : "privacy") : "";
+    pageDocument.kind = ownKind;
     const links = response.documentLinks || {};
     const documents = {};
     const pending = [];
@@ -1482,12 +1512,12 @@ async function analyzeCurrentPage() {
     });
     if (!isCurrentAnalysis(generation)) return;
     const reason = classifyPageReadFailure(error, tab);
-    if (reason === "statusUnsupportedPageScheme") {
-      showSiteMessage("verdictUnsupported_title", "verdictUnsupported_detail");
-    } else if (reason === "statusPageChangedDuringAnalysis") {
+    if (reason === "verdictUnsupported_detail") {
+      showSiteMessage("verdictUnsupported_title", reason);
+    } else if (reason === "popupError_pageChanged") {
       showSiteMessage("verdictPageChanged_title", reason);
     } else {
-      showSiteMessage("verdictReadFailed_title", reason, tabContextLabel(tab));
+      showSiteMessage("verdictReadFailed_title", reason);
     }
   }
 }
@@ -1496,17 +1526,17 @@ async function analyzeCurrentPage() {
 
 async function saveCurrentPolicySnapshot() {
   if (viewMode === "paste") {
-    setStatus(t("statusPolicyRequiresUrl"), true);
+    setStatus(t("statusWatchNeedsUrl"), true);
     return;
   }
 
   if (latestPolicyMonitoringRequiresHttps) {
-    setStatus(t("statusPolicyRequiresHttps"), true);
+    setStatus(t("statusWatchNeedsHttps"), true);
     return;
   }
 
   if (!latestPolicySaveContext) {
-    setStatus(t(lastInputs ? "statusNeedPolicyAnalysis" : "statusNeedPageAnalysis"), true);
+    setStatus(t("menuWatchPolicyUnavailable"), true);
     return;
   }
 
@@ -1517,47 +1547,47 @@ async function saveCurrentPolicySnapshot() {
     });
     if (!response?.ok) {
       if (response?.code === "STALE_PAGE") {
-        setStatus(t("statusPageChangedDuringAnalysis"), true);
+        setStatus(t("popupError_pageChanged"), true);
       } else if (response?.code === "STORAGE_FAILED") {
-        setStatus(t("statusStorageFailed"), true);
+        setStatus(t("statusSaveFailed"), true);
       } else {
-        setStatus(t("statusPolicyRefetchFailed"), true);
+        setStatus(t("statusWatchFailed"), true);
       }
       return;
     }
-    setStatus(t("statusPolicySaved"));
+    setStatus(t("statusWatchStarted"));
   } catch {
-    setStatus(t("statusPolicyRefetchFailed"), true);
+    setStatus(t("statusWatchFailed"), true);
   }
 }
 
 async function deleteCurrentPolicySnapshot() {
   const snapshotKey = latestPolicySaveContext?.policyUrl;
   if (!snapshotKey) {
-    setStatus(t("statusPolicyDeleteFailed"), true);
+    setStatus(t("statusWatchStopFailed"), true);
     return;
   }
 
   try {
     const deleted = await deletePolicySnapshot(snapshotKey);
-    setStatus(t(deleted ? "statusPolicyDeleted" : "statusPolicyDeleteFailed"), !deleted);
+    setStatus(t(deleted ? "statusWatchStopped" : "statusWatchStopFailed"), !deleted);
   } catch {
-    setStatus(t("statusStorageFailed"), true);
+    setStatus(t("statusSaveFailed"), true);
   }
 }
 
 async function checkSavedPoliciesNow() {
-  setStatus(t("statusCheckingPolicies"));
+  setStatus(t("statusCheckingWatched"));
   try {
     const result = await chrome.runtime.sendMessage({ type: "CHECK_SAVED_POLICIES_NOW" });
     if (!result?.ok) throw new Error(result?.error || "Policy check failed");
     const failed = result.failed || 0;
     setStatus(
-      t("statusPoliciesChecked", [result.checked || 0, result.changed || 0, result.notified || 0, failed]),
+      t("statusWatchedChecked", [result.checked || 0, result.changed || 0, result.notified || 0, failed]),
       failed > 0
     );
   } catch {
-    setStatus(t("statusPoliciesCheckFailed"), true);
+    setStatus(t("statusWatchedCheckFailed"), true);
   }
 }
 
@@ -1586,7 +1616,7 @@ function buildExportPayload() {
 function exportLatestReport(format) {
   const payload = buildExportPayload();
   if (!payload) {
-    setStatus(t("statusNeedPageAnalysis"), true);
+    setStatus(t("statusNothingToSave"), true);
     return;
   }
 
@@ -1594,14 +1624,14 @@ function exportLatestReport(format) {
     const content = buildJsonReport(payload);
     const fileName = buildReportFileName(payload.source, "json");
     downloadTextFile(content, fileName, "application/json;charset=utf-8");
-    setStatus(t("statusJsonSaved"));
+    setStatus(t("statusResultSaved"));
     return;
   }
 
   const content = buildMarkdownReport(payload);
   const fileName = buildReportFileName(payload.source, "md");
   downloadTextFile(content, fileName, "text/markdown;charset=utf-8");
-  setStatus(t("statusMarkdownSaved"));
+  setStatus(t("statusResultSaved"));
 }
 
 // --- Observation baseline ----------------------------------------------------
@@ -1637,7 +1667,7 @@ async function saveObservationSnapshot() {
     });
     if (!isCurrentAnalysis(generation)) return;
     if (response?.code === "STALE_PAGE") {
-      setStatus(t("statusPageChangedDuringAnalysis"), true);
+      setStatus(t("popupError_pageChanged"), true);
       return;
     }
     if (!response?.ok) throw new Error(response?.error || "Snapshot save failed");
@@ -1649,7 +1679,7 @@ async function saveObservationSnapshot() {
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     const stale = String(error?.message || "").includes("page context changed");
-    setStatus(t(stale ? "statusPageChangedDuringAnalysis" : "statusObservationSaveFailed"), true);
+    setStatus(t(stale ? "popupError_pageChanged" : "statusBaselineSaveFailed"), true);
   }
 }
 
@@ -1675,7 +1705,7 @@ async function resetObservation() {
     });
     if (!isCurrentAnalysis(generation)) return;
     if (response?.code === "STALE_PAGE") {
-      setStatus(t("statusPageChangedDuringAnalysis"), true);
+      setStatus(t("popupError_pageChanged"), true);
       return;
     }
     if (!response?.ok) throw new Error(response?.error || "Observation reset failed");
@@ -1689,7 +1719,7 @@ async function resetObservation() {
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     const stale = String(error?.message || "").includes("page context changed");
-    setStatus(t(stale ? "statusPageChangedDuringAnalysis" : "statusObservationResetFailed"), true);
+    setStatus(t(stale ? "popupError_pageChanged" : "statusRecordClearFailed"), true);
   }
 }
 

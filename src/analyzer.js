@@ -28,7 +28,7 @@ const ANALYZER_TEXT = {
       moderate: "보통",
       unknown: "판단 보류"
     },
-    analysisTruncated: "처리방침이 길어 앞부분만 분석했어요",
+    analysisTruncated: "문서가 길어 앞부분만 분석했어요",
     alignmentLevels: {
       aligned: "잘 일치",
       partial: "일부 일치",
@@ -79,7 +79,7 @@ const ANALYZER_TEXT = {
       change_without_notice: {
         title: "알리지 않고 처리방침을 바꿀 수 있다고 적혀 있어요",
         detail: "내가 모르는 사이에 내 정보를 다루는 방식이 바뀔 수 있어요. 처음 동의한 내용과 달라져도 알아차리기 어려워요.",
-        advice: "unveily에서 이 처리방침의 변경 감시를 켜 두면 바뀌었을 때 알 수 있어요."
+        advice: "처리방침 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 알 수 있어요."
       },
       behavioral_ads: {
         title: "이용 기록으로 맞춤형 광고를 보여 줘요",
@@ -120,7 +120,7 @@ const ANALYZER_TEXT = {
       terms_change_without_notice: {
         title: "알리지 않고 약관을 바꿀 수 있다고 적혀 있어요",
         detail: "약관이 바뀌어도 미리 알려 주지 않아서, 나도 모르는 사이에 더 불리한 조건으로 서비스를 쓰게 될 수 있어요.",
-        advice: "unveily에서 이 약관의 변경 감시를 켜 두면 바뀌었을 때 알 수 있어요."
+        advice: "약관 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 알 수 있어요."
       },
       termination_forfeiture: {
         title: "회사가 언제든 계정을 없애고 남은 금액이나 산 것을 돌려주지 않을 수 있어요",
@@ -130,7 +130,7 @@ const ANALYZER_TEXT = {
       short_notice_change: {
         title: "약관을 언제든, 또는 짧은 예고만으로 바꿀 수 있어요",
         detail: "바뀐 약관이 7일도 안 돼 적용될 수 있어서, 마음에 들지 않아도 대응할 시간이 거의 없어요.",
-        advice: "unveily에서 이 약관의 변경 감시를 켜 두면 바뀌었을 때 바로 알 수 있어요. 바뀐 조건이 싫으면 탈퇴하거나 구독을 해지할 수 있어요."
+        advice: "약관 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 바로 알 수 있어요. 바뀐 조건이 싫으면 탈퇴하거나 구독을 해지할 수 있어요."
       },
       broad_liability_exclusion: {
         title: "서비스로 생긴 손해를 거의 책임지지 않는다고 적혀 있어요",
@@ -375,7 +375,7 @@ const ANALYZER_TEXT = {
       moderate: "Moderate",
       unknown: "Not enough information"
     },
-    analysisTruncated: "This policy is long, so only the first part was analysed.",
+    analysisTruncated: "This document is long, so only the first part was analyzed.",
     alignmentLevels: {
       aligned: "Well aligned",
       partial: "Partly aligned",
@@ -411,11 +411,11 @@ const ANALYZER_TEXT = {
       ad_partner_sharing: {
         title: "Says it passes your data to advertisers",
         detail: "Advertisers or ad partners can use your information for their own ads, so ads may follow you around other sites.",
-        advice: "Turn off ad personalisation or use the site's 'do not sell or share' option if it has one. Your browser's tracking protection also helps."
+        advice: "Turn off ad personalization or use the site's 'do not sell or share' option if it has one. Your browser's tracking protection also helps."
       },
       biometric_or_keystroke: {
         title: "Collects face, voice or fingerprint data, or your keystrokes",
-        detail: "Biometric data can't be changed like a password, so a leak is hard to undo. How you type can also be used to recognise you.",
+        detail: "Biometric data can't be changed like a password, so a leak is hard to undo. How you type can also be used to recognize you.",
         advice: "Use face, voice or fingerprint features only when you need them, and turn off the app's camera and microphone permissions."
       },
       indefinite_retention: {
@@ -426,12 +426,12 @@ const ANALYZER_TEXT = {
       change_without_notice: {
         title: "Says it can change the policy without telling you",
         detail: "How your data is handled can change without you knowing, even if it no longer matches what you agreed to.",
-        advice: "Turn on policy monitoring in unveily to find out when this policy changes."
+        advice: "With the policy page open, choose “Tell me when this document changes” in unveily's ⋯ menu to find out when it changes."
       },
       behavioral_ads: {
         title: "Shows you ads based on your activity",
         detail: "It collects what you view and search for to show ads matched to your interests.",
-        advice: "If you don't want this, turn off personalised ads in the site or app settings and reset or turn off your phone's advertising ID."
+        advice: "If you don't want this, turn off personalized ads in the site or app settings and reset or turn off your phone's advertising ID."
       },
       affiliate_marketing_sharing: {
         title: "May pass your data to partners for marketing",
@@ -467,7 +467,7 @@ const ANALYZER_TEXT = {
       terms_change_without_notice: {
         title: "Says it can change these terms without telling you",
         detail: "The terms can change without warning, so you could end up using the service on worse conditions without knowing.",
-        advice: "Turn on policy monitoring in unveily to find out when these terms change."
+        advice: "With the terms page open, choose “Tell me when this document changes” in unveily's ⋯ menu to find out when they change."
       },
       termination_forfeiture: {
         title: "Can close your account at will and keep what you paid for",
@@ -477,7 +477,7 @@ const ANALYZER_TEXT = {
       short_notice_change: {
         title: "Can change these terms at any time or on short notice",
         detail: "Changes can take effect in less than a week, leaving you little time to react if you don't agree.",
-        advice: "Turn on policy monitoring in unveily to hear about changes right away. If you don't like the new terms, you can close your account or cancel your subscription."
+        advice: "With the terms page open, choose “Tell me when this document changes” in unveily's ⋯ menu to hear about changes right away. If you don't like the new terms, you can close your account or cancel your subscription."
       },
       broad_liability_exclusion: {
         title: "Says it takes almost no responsibility for harm the service causes",
@@ -485,7 +485,7 @@ const ANALYZER_TEXT = {
         advice: "Back up anything important yourself. Clauses like this are often unenforceable, so if you suffer a loss, ask a consumer protection agency."
       },
       perpetual_content_license: {
-        title: "Gets a permanent licence to the content you post",
+        title: "Gets a permanent license to the content you post",
         detail: "The company can use your posts, photos or videos beyond running the service, for example in marketing or by selling them, with no end date, even after you leave.",
         advice: "Don't upload photos or writing you wouldn't want used in ads or sold."
       },

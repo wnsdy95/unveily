@@ -18,6 +18,12 @@
   --high-tint: #fbebea;
   --unknown: #667085;
   --unknown-tint: #f0f2f5;
+  /* Darker tones for text on the tints (WCAG ≥ 4.5:1 at 12px bold):
+     low 6.04, medium 5.86, high 5.66, unknown 6.85. */
+  --low-text: #276843;
+  --medium-text: #8a5100;
+  --high-text: #ad2f26;
+  --unknown-text: #475467;
 }
 
 * {
@@ -192,8 +198,9 @@ ul {
   font-size: 11.5px;
 }
 
+/* The hint says why an item is unavailable, so it stays readable. */
 .menu-item:disabled .menu-hint {
-  color: #98a2b3;
+  color: var(--unknown);
 }
 
 .menu-switch {
@@ -215,7 +222,7 @@ ul {
 
 .menu-switch[aria-pressed="true"] .switch-state {
   background: var(--low-tint);
-  color: var(--low);
+  color: var(--low-text);
 }
 
 .menu-language {
@@ -329,19 +336,16 @@ ul {
   background: var(--unknown);
 }
 
-.level-low .level-dot,
 .level-low .level-word {
-  color: var(--low);
+  color: var(--low-text);
 }
 
-.level-medium .level-dot,
 .level-medium .level-word {
-  color: var(--medium);
+  color: var(--medium-text);
 }
 
-.level-high .level-dot,
 .level-high .level-word {
-  color: var(--high);
+  color: var(--high-text);
 }
 
 .level-low .level-dot {
@@ -453,7 +457,7 @@ ul {
   border-radius: 999px;
   background: var(--unknown-tint);
   padding: 3px 9px;
-  color: var(--unknown);
+  color: var(--unknown-text);
   font-size: 12px;
   font-weight: 700;
   white-space: nowrap;
@@ -472,15 +476,15 @@ ul {
 }
 
 .level-pill.level-low {
-  color: var(--low);
+  color: var(--low-text);
 }
 
 .level-pill.level-medium {
-  color: var(--medium);
+  color: var(--medium-text);
 }
 
 .level-pill.level-high {
-  color: var(--high);
+  color: var(--high-text);
 }
 
 .chevron {
@@ -730,7 +734,7 @@ footer {
 }
 
 footer p {
-  color: #7a8696;
+  color: var(--muted);
   font-size: 11.5px;
   line-height: 1.45;
   text-align: center;

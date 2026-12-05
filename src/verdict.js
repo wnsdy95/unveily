@@ -171,6 +171,7 @@ function documentArea(id, input, extra) {
     positives: (input.positives || []).map((item) => ({ id: item.id, title: item.title })),
     facts: []
   };
+  if (typeof input.url === "string" && input.url) area.url = input.url;
   const items = (input.dataCategories || []).filter((item) => item.matched !== false);
   if (items.length) {
     area.facts.push({

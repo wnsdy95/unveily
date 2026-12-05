@@ -286,7 +286,7 @@ function stateText(area, t) {
   if (area.id === "behavior") {
     if (area.state === "loading") return t("verdictLoading");
     if (area.observationOff) return t("verdictState_observation_off");
-    return t("behaviorFact_noObservation");
+    return t("verdictBehavior_noActivity");
   }
   return t(`verdictState_${area.state}`);
 }

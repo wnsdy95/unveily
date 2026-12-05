@@ -202,3 +202,13 @@ test("new strings exist in both locales", () => {
   setLocalePreference("ko");
   assert.equal(t("verdictAction_nothing_needed"), "따로 하실 일은 없어요");
 });
+
+test("a judged document area keeps the address of the document it judged (R28)", () => {
+  const v = buildVerdict({
+    behavior: behavior(),
+    policy: policyResult("low", [], { url: "https://example.com/privacy" }),
+    terms: policyResult("low", [], { kind: "terms" })
+  });
+  assert.equal(v.areas[1].url, "https://example.com/privacy");
+  assert.equal(Object.hasOwn(v.areas[2], "url"), false);
+});

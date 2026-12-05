@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { readFile } from "node:fs/promises";
+
 import { setLocalePreference, t as realT } from "../src/i18n.js";
 import { analyzePolicy, analyzerText } from "../src/analyzer.js";
 import { buildVerdict } from "../src/verdict.js";
 import {
   renderActions,
   renderArea,
+  renderLoading,
+  renderMessage,
   renderMoreMenu,
   renderVerdict
 } from "../src/popupView.js";
@@ -150,7 +154,7 @@ test("a not_found area renders the not-found key and no level", () => {
 
 test("behavior with nothing observed says so instead of a missing document", () => {
   const html = renderArea({ id: "behavior", level: "unknown", state: "not_found", facts: [], findings: [], positives: [] }, { t, tA });
-  assert.match(html, /behaviorFact_noObservation\|/);
+  assert.match(html, /verdictBehavior_noActivity\|/);
   const off = renderArea({ id: "behavior", level: "unknown", state: "not_found", observationOff: true, facts: [], findings: [], positives: [] }, { t, tA });
   assert.match(off, /verdictState_observation_off\|/);
 });
@@ -326,6 +330,148 @@ test("every string the popup view shows exists in Korean and English", async () 
     if (locale === "en") {
       // Vendor names and URLs are Latin, so any Hangul is a missing English string.
       assert.doesNotMatch(html.replace(/<option value="ko"[^<]*<\/option>/, ""), /[가-힣]/, "en: Korean text leaked");
+    }
+  }
+  await setLocalePreference("auto");
+});
+
+// The words the user said nobody would understand, formal 합니다체, and
+// pointers to controls the popup no longer has.
+const BANNED_KO = /관찰|정합도|origin|DOM|메타데이터|스냅샷|컴패니언|오버레이|상시|감시|스크립트|리포트|URL|fragment|다시 실행|현재 페이지 분석|쿠키 분석|붙여넣기 분석|메뉴 (?:접기|열기)|기준 저장/i;
+const FORMAL_KO = /습니다|입니다|합니다|됩니다|십시오/;
+const BANNED_EN = /observ|\borigin\b|\bDOM\b|metadata|snapshot|companion|overlay|monitoring|\bscript\b|fragment|query parameter|run (?:it|the analysis) again|\banalys(?:e|ed|es|ing)\b|personalis|recognis|licence|cookie analysis/i;
+
+function visibleText(html) {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Every analyzer finding and good point the popup can show, by id.
+const analyzerSource = await readFile(new URL("../src/analyzer.js", import.meta.url), "utf8");
+function analyzerBlockIds(name, pattern) {
+  const start = analyzerSource.indexOf(`    ${name}: {`);
+  const end = analyzerSource.indexOf("\n    },", start);
+  return [...analyzerSource.slice(start, end).matchAll(pattern)].map((match) => match[1]);
+}
+const RISK_IDS = analyzerBlockIds("riskRuleTexts", /^      ([a-z_]+): \{/gm);
+const POSITIVE_IDS = analyzerBlockIds("positiveRuleTitles", /^      ([a-z_]+):/gm);
+
+function everyMainScreen() {
+  const behaviorFindings = [
+    { id: "tracking_after_reject", severity: "high", params: { count: 1, vendors: ["Meta Pixel"], cookieCount: 1 }, evidence: ["connect.facebook.net"] },
+    { id: "tracking_after_reject", severity: "high", params: { count: 0, vendors: [], cookieCount: 2 }, evidence: [] },
+    { id: "ads_before_choice_optin", severity: "high", params: { count: 2, vendors: ["Criteo", "Taboola"] }, evidence: ["criteo.com"] },
+    { id: "no_reject_option_optin", severity: "high", params: { count: 0, vendors: [] }, evidence: [] },
+    { id: "many_ad_vendors", severity: "high", params: { count: 5, vendors: ["A", "B", "C", "D", "E"] }, evidence: ["a.example"] },
+    { id: "ad_vendors", severity: "medium", params: { count: 1, vendors: ["Kakao Pixel"] }, evidence: ["kakao.com"] },
+    { id: "session_replay", severity: "medium", params: { count: 1, vendors: ["Hotjar"] }, evidence: ["hotjar.com"] }
+  ];
+  const behavior = (jurisdiction) => ({
+    id: "behavior",
+    level: "high",
+    state: "ready",
+    jurisdiction,
+    findings: behaviorFindings,
+    positives: [],
+    facts: [
+      { key: "behaviorFact_cookies", params: { total: 9, tracking: 2 } },
+      { key: "adVendors", params: { vendors: ["Criteo"] } },
+      { key: "analyticsVendors", params: { vendors: ["Google Analytics"] } },
+      { key: "replayVendors", params: { vendors: ["Hotjar"] } },
+      { key: "behaviorConsent_choice_earlier" },
+      { key: "baselineDelta", params: { requests: 3, cookies: 1 } }
+    ]
+  });
+  const documentFindings = RISK_IDS.map((id) => ({
+    id,
+    severity: "medium",
+    params: {},
+    title: analyzerText(`riskRuleTexts.${id}.title`),
+    detail: analyzerText(`riskRuleTexts.${id}.detail`),
+    advice: [analyzerText(`riskRuleTexts.${id}.advice`), analyzerText(`riskRuleTexts.${id}.adviceOptOut`)].filter(Boolean).join(" "),
+    evidence: "We show ads based on your activity."
+  }));
+  documentFindings.push({ id: "contacted_ad_vendor_unnamed", severity: "medium", params: { unnamed: ["Criteo"] }, evidence: "" });
+  const documentArea = (id) => ({
+    id,
+    level: "medium",
+    state: "ready",
+    url: "https://example.com/doc",
+    findings: documentFindings,
+    positives: POSITIVE_IDS.map((positive) => ({ id: positive, title: analyzerText(`positiveRuleTitles.${positive}`) })),
+    facts: [
+      { key: "dataCategories", params: { count: 4, sensitive: 1 } },
+      { key: "analysisTruncated" },
+      { key: "policyNamesVendors", params: { named: ["Meta Pixel"], unnamed: ["Criteo"] } }
+    ]
+  });
+  const notReady = [
+    { id: "behavior", state: "loading" },
+    { id: "behavior", state: "not_found" },
+    { id: "behavior", state: "not_found", observationOff: true },
+    { id: "policy", state: "loading" },
+    { id: "policy", state: "not_found" },
+    { id: "terms", state: "not_policy" },
+    ...["REDIRECTED", "TOO_LITTLE_TEXT", "NOT_POLICY", "FETCH_FAILED", "STALE_PAGE", "INVALID_URL"].map((code) => ({
+      id: "policy",
+      state: "unreadable",
+      url: "https://example.com/doc",
+      code
+    }))
+  ].map((area) => ({ level: "unknown", facts: [], findings: [], positives: [], ...area }));
+  const areas = [
+    ...["optin", "kr", "other"].map(behavior),
+    documentArea("policy"),
+    documentArea("terms"),
+    ...notReady
+  ];
+  const view = { t: realT, tA: analyzerText };
+  const verdicts = [
+    ...behaviorFindings.map((finding) => ({ overall: { level: "high", areaId: "behavior", findingId: finding.id }, areas })),
+    ...documentFindings.map((finding) => ({ overall: { level: "medium", areaId: "policy", findingId: finding.id }, areas })),
+    { overall: { level: "low", areaId: "behavior", findingId: null }, areas },
+    { overall: { level: "unknown", areaId: null, findingId: null }, areas: [] }
+  ].map((verdict) => ({
+    ...verdict,
+    actions: ["reject_in_banner", "block_third_party_cookies", "turn_off_personalized_ads", "read_terms_clause", "nothing_needed"].map((id) => ({ id, params: {} }))
+  }));
+  return [
+    ...verdicts.map((verdict) => renderVerdict(verdict, view)),
+    renderActions(verdicts[0], view),
+    ...areas.flatMap((area) => [renderArea(area, { ...view, expanded: false }), renderArea(area, { ...view, expanded: true })]),
+    renderLoading(view),
+    ...[
+      ["verdictUnsupported_title", "verdictUnsupported_detail"],
+      ["verdictPageChanged_title", "popupError_pageChanged"],
+      ...["popupError_noTab", "popupError_scriptUnavailable", "popupError_noResponse", "popupError_readFailed"].map((key) => ["verdictReadFailed_title", key])
+    ].map(([title, detail]) => renderMessage({ title: realT(title), detail: realT(detail) })),
+    ...[true, false].flatMap((stored) =>
+      [true, false].map((canWatchPolicy) =>
+        renderMoreMenu({ t: realT, canWatchPolicy, canExport: true, storageAvailable: stored, locale: "auto", overlay: { enabled: stored, available: true } })
+      )
+    )
+  ].map(visibleText);
+}
+
+test("the main screen speaks plainly: no jargon, no 합니다체, no removed controls, in both languages", async () => {
+  assert.ok(RISK_IDS.length >= 15 && POSITIVE_IDS.length >= 5, "analyzer ids should be parsed");
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const text of everyMainScreen()) {
+      if (locale === "ko") {
+        assert.doesNotMatch(text, BANNED_KO, `ko jargon: ${text}`);
+        assert.doesNotMatch(text, FORMAL_KO, `ko formal tone: ${text}`);
+      } else {
+        assert.doesNotMatch(text, BANNED_EN, `en jargon: ${text}`);
+        assert.doesNotMatch(text, /[가-힣]/, `en shows Korean: ${text}`);
+      }
     }
   }
   await setLocalePreference("auto");

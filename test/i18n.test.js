@@ -325,3 +325,42 @@ test("falls back to auto locale without reading or writing when the storage gate
     delete globalThis.chrome;
   }
 });
+
+test("every message the popup can show exists in both languages and reads plainly", async () => {
+  const [popupSource, viewSource, popupHtml] = await Promise.all(
+    ["../src/popup.js", "../src/popupView.js", "../src/popup.html"].map((file) =>
+      readFile(new URL(file, import.meta.url), "utf8")
+    )
+  );
+  const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+  moduleUrl.searchParams.set("popup-messages", `${Date.now()}-${Math.random()}`);
+  const { setLocalePreference, t } = await import(moduleUrl.href);
+
+  // The injected page reader runs in the website, not in the popup's UI.
+  const uiSource =
+    popupSource.slice(0, popupSource.indexOf("function extractTextFallbackFromPage")) +
+    popupSource.slice(popupSource.indexOf("function collectPageDataByScripting"));
+  const literals = new Set(
+    [...`${uiSource}\n${viewSource}`.matchAll(/["'`]([a-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)*)["'`]/g)].map(
+      (match) => match[1]
+    )
+  );
+  for (const [, key] of popupHtml.matchAll(/data-i18n(?:-aria-label|-placeholder)?="([^"]+)"/g)) literals.add(key);
+
+  const banned = {
+    ko: /관찰|정합도|origin|DOM|메타데이터|스냅샷|컴패니언|오버레이|상시|감시|스크립트|리포트|URL|fragment|다시 실행|현재 페이지 분석|쿠키 분석|붙여넣기 분석|메뉴 (?:접기|열기)|기준 저장|습니다|입니다|합니다|됩니다|십시오/i,
+    en: /observ|\borigin\b|\bDOM\b|metadata|snapshot|companion|overlay|monitoring|\bscript\b|fragment|query parameter|run (?:it|the analysis) again|\banalys(?:e|ed|es|ing)\b|cookie analysis|paste analysis|[가-힣]/i
+  };
+  await setLocalePreference("ko");
+  const keys = [...literals].filter((key) => t(key) !== key);
+  assert.ok(keys.length >= 40, `popup message keys should be found (${keys.length})`);
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const key of keys) {
+      const message = t(key, ["1", "2", "3", "4"]);
+      assert.notEqual(message, key, `${locale}:${key} is missing`);
+      assert.doesNotMatch(message, banned[locale], `${locale}:${key} → ${message}`);
+    }
+  }
+  await setLocalePreference("auto");
+});

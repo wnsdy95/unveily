@@ -38,16 +38,16 @@
         id="storageIsolationWarning"
         class="notice error"
         role="alert"
-        data-i18n="statusStorageIsolationUnavailable"
+        data-i18n="popupStorageUnavailable"
         hidden
-      >로컬 저장소를 신뢰 컨텍스트로 격리하지 못했습니다.</section>
+      >설정을 안전하게 읽지 못해 저장이 필요한 기능은 꺼 두었어요. 이 페이지를 살펴보는 기능은 그대로 쓸 수 있어요</section>
 
       <p id="status" class="status" role="status"></p>
 
       <section id="pastePanel" class="paste-panel" hidden>
         <button type="button" class="back-button" data-action="close-paste"><span aria-hidden="true">←</span> <span data-i18n="pasteBack">이 사이트 결과로 돌아가기</span></button>
-        <label for="policyText" data-i18n="pasteLabel">약관 또는 개인정보처리방침 원문</label>
-        <textarea id="policyText" rows="6" maxlength="120000" placeholder="분석할 약관이나 개인정보처리방침을 붙여넣으세요." data-i18n-placeholder="pastePlaceholder"></textarea>
+        <label for="policyText" data-i18n="pasteFieldLabel">처리방침이나 약관 글</label>
+        <textarea id="policyText" rows="6" maxlength="120000" placeholder="여기에 붙여 넣어 주세요" data-i18n-placeholder="pasteFieldPlaceholder"></textarea>
         <p class="paste-hint" data-i18n="pasteHint">처리방침이나 약관을 붙여 넣으면 바로 분석해요</p>
       </section>
 
