@@ -59,6 +59,15 @@ test("detectDocumentKind prefers the document's own name over a site section in 
   assert.equal(detectDocumentKind({ title: "", text: "제 1 조 (목적) 본 약관은 회사가 제공하는 서비스의 이용 조건을 정합니다." }), "terms");
 });
 
+test("detectDocumentKind: a privacy policy naming itself wins over a passing \"these terms\"", () => {
+  const privacy = "This Privacy Policy explains how we handle your data. By using the service you agree to these terms. We sell your personal information to data brokers.";
+  assert.equal(detectDocumentKind({ title: "", text: privacy }), "privacy");
+  assert.equal(detectDocumentKind({ title: "", text: "본 개인정보 처리방침은 회사가 수집하는 정보를 설명합니다. 이용자는 이용약관에 동의합니다." }), "privacy");
+  // Real terms keep routing to terms, even when they point to the privacy policy.
+  assert.equal(detectDocumentKind({ title: "", text: "By using the service you agree to these Terms. Please read our Privacy Policy to learn how we use your data." }), "terms");
+  assert.equal(detectDocumentKind({ title: "", text: "Terms of Service\nThese Terms govern your use of the service. Our Privacy Policy explains how we use personal information." }), "terms");
+});
+
 test("hasConcreteRetentionPeriod", () => {
   for (const s of ["회원 탈퇴 후 30일", "5년간 보관", "for 3 years"]) assert.equal(hasConcreteRetentionPeriod(s), true, s);
   for (const s of ["필요한 기간 동안", "as long as necessary"]) assert.equal(hasConcreteRetentionPeriod(s), false, s);

@@ -30,6 +30,13 @@ const wrap = (text) => (/[가-힣]/u.test(text) ? ko(text) : en(text));
 
 const ids = (items) => (items || []).map((item) => item.id);
 
+// A document whose arbitration agreement has an opt-out window: its advice is
+// the opt-out advice the corpus compares against.
+const OPT_OUT_DOC = [
+  "You agree to resolve disputes through binding arbitration and waive any right to participate in a class action.",
+  "You may opt out of this arbitration agreement within 30 days of first using the service."
+];
+
 const TERMS_RISK_IDS = [
   "forced_arbitration",
   "company_seat_venue",
@@ -72,7 +79,7 @@ test("an exclusive venue at the company's seat is high", () => {
   assert.equal(ids(result.positives).includes("consumer_domicile_court"), false);
 });
 
-test("mandatory arbitration with a class waiver is high; arbitration alone or with an opt-out is not", () => {
+test("mandatory arbitration with a class waiver is high; arbitration alone or an opt-out sentence alone is not", () => {
   const forced = en("You agree to resolve disputes through binding arbitration and waive any right to participate in a class action.");
   const alone = en("Any dispute arising from these Terms will be resolved by binding arbitration.");
   const optOut = en("You may opt out of arbitration within 30 days.");
@@ -291,22 +298,33 @@ test("a hostile English terms document is high with every terms risk and plain t
   }
 });
 
-// Permanent terms sentence corpus: brief cases, controller paraphrases and
-// near-paraphrases in both directions. "none" for risk: no risk may fire;
-// "none" for positive: no positive may be credited.
-test("terms corpus: every sentence gets its expected level, risk and positive", () => {
+// Permanent terms sentence corpus: brief cases, controller paraphrases,
+// review findings and near-paraphrases in both directions. An entry has
+// "text" (one sentence) or "lines" (a short document). "none" for risk: no
+// risk may fire; "none" for positive: no positive may be credited. "advice"
+// ("optOut" or "default") pins which forced_arbitration advice is shown.
+test("terms corpus: every sentence gets its expected level, risk and positive", async () => {
   const corpus = JSON.parse(readFileSync(new URL("./fixtures/terms-sentences.json", import.meta.url), "utf8"));
-  const mismatches = corpus.sentences.flatMap(({ text, level, risk, positive }) => {
-    const result = wrap(text);
-    const risks = ids(result.risks);
-    const positives = ids(result.positives);
-    const riskOk = risk === "none" ? risks.length === 0 : risks.includes(risk);
-    const positiveOk = positive === undefined ||
-      (positive === "none" ? positives.length === 0 : positives.includes(positive));
-    return result.ok && result.kind === "terms" && result.level === level && riskOk && positiveOk
-      ? []
-      : [`want ${level}/${risk}/${positive ?? "-"} got ${result.kind}:${result.level}/${JSON.stringify(risks)}/${JSON.stringify(positives)}: ${text}`];
-  });
-  assert.ok(corpus.sentences.length >= 90, String(corpus.sentences.length));
-  assert.deepEqual(mismatches, []);
+  try {
+    await setLocalePreference("en");
+    const optOutAdvice = en(...OPT_OUT_DOC).risks.find((risk) => risk.id === "forced_arbitration").advice;
+    const mismatches = corpus.sentences.flatMap(({ text, lines, level, risk, positive, advice }) => {
+      const sentences = lines || [text];
+      const result = /[가-힣]/u.test(sentences.join("")) ? ko(...sentences) : en(...sentences);
+      const risks = ids(result.risks);
+      const positives = ids(result.positives);
+      const riskOk = risk === "none" ? risks.length === 0 : risks.includes(risk);
+      const positiveOk = positive === undefined ||
+        (positive === "none" ? positives.length === 0 : positives.includes(positive));
+      const shown = result.risks.find((item) => item.id === "forced_arbitration")?.advice;
+      const adviceOk = advice === undefined || (advice === "optOut") === (shown === optOutAdvice);
+      return result.ok && result.kind === "terms" && result.level === level && riskOk && positiveOk && adviceOk
+        ? []
+        : [`want ${level}/${risk}/${positive ?? "-"}/${advice ?? "-"} got ${result.kind}:${result.level}/${JSON.stringify(risks)}/${JSON.stringify(positives)}/${shown === optOutAdvice ? "optOut" : "default"}: ${sentences.join(" ⏎ ")}`];
+    });
+    assert.ok(corpus.sentences.length >= 90, String(corpus.sentences.length));
+    assert.deepEqual(mismatches, []);
+  } finally {
+    await setLocalePreference("auto");
+  }
 });

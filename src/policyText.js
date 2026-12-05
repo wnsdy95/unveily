@@ -163,6 +163,8 @@ export function isNegated(sentence) {
 const PRIVACY_DOCUMENT_NAME = /개인\s*정보\s*(?:처리|보호)\s*방침|privacy\s+(?:policy|notice|statement)/iu;
 const TERMS_DOCUMENT_NAME = /이용\s*약관|서비스\s*약관|terms\s+(?:of\s+(?:service|use|sale)|and\s+conditions)|conditions\s+of\s+use|user\s+agreement/iu;
 
+const PRIVACY_SELF_REFERENCE = /\b(?:this|the\s+following)\s+privacy\s+(?:policy|notice|statement)\b|(?:이|본)\s*(?:개인\s*정보\s*(?:처리|보호)\s*)?방침|\bpersonal\s+(?:information|data)\s+we\s+collect\b/iu;
+
 export function detectDocumentKind({ title = "", text = "" } = {}) {
   const heading = String(title ?? "");
   if (PRIVACY_DOCUMENT_NAME.test(heading)) return "privacy";
@@ -171,6 +173,11 @@ export function detectDocumentKind({ title = "", text = "" } = {}) {
   if (/약관|terms|conditions/iu.test(heading)) return "terms";
   const body = String(text ?? "").slice(0, 4000);
   if (/제\s*1\s*조\s*[(（]?\s*목적\s*[)）]?/u.test(body) && /(?:이|본)\s*약관/u.test(body)) return "terms";
+  // Ruling R16: a privacy policy that names itself ("This Privacy Policy",
+  // "본 개인정보 처리방침", "personal information we collect") is not turned into
+  // terms by a passing "you agree to these terms". "our Privacy Policy" or a
+  // bare menu link is a reference to another document, so it does not count.
+  if (PRIVACY_SELF_REFERENCE.test(body)) return "privacy";
   if (/\bthese\s+terms\b/iu.test(body)) return "terms";
   if (/개인정보\s*처리\s*방침|this\s+privacy\s+policy|personal\s+information\s+we\s+collect/iu.test(body)) return "privacy";
   return "unknown";

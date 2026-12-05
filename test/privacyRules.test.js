@@ -150,6 +150,16 @@ test("a caller that already cut the text can mark the analysis truncated", () =>
   assert.equal(analyzePolicy("Welcome to our shop.", { truncated: true }).truncated, true);
 });
 
+test("a privacy policy that mentions \"these terms\" is still judged as a privacy policy", () => {
+  const result = analyzePolicy(
+    "This Privacy Policy explains how we handle your data. By using the service you agree to these terms. We sell your personal information to data brokers."
+  );
+
+  assert.equal(result.kind, "privacy");
+  assert.ok(ids(result.risks).includes("sells_data"), JSON.stringify(ids(result.risks)));
+  assert.equal(result.level, "high");
+});
+
 test("documents report their kind from the title", () => {
   assert.equal(analyzePolicy(en(), { title: "Privacy Policy" }).kind, "privacy");
   assert.equal(analyzePolicy(en(), { title: "Terms of Service" }).kind, "terms");
