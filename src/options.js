@@ -5,6 +5,7 @@ import {
   isValidCustomVendorRule
 } from "./customRulesStorage.js";
 import {
+  POLICY_RULES_VERSION,
   deletePolicySnapshot,
   loadPolicyCheckHealth,
   loadPolicySnapshots
@@ -167,6 +168,15 @@ function riskLevelText(level) {
   return RISK_LEVELS.has(level) ? t(`verdictLevel_${level}`) : t("notAvailable");
 }
 
+// A level saved under older rules is not today's verdict (0.1.0 called nearly
+// every document high): "not enough information" until the next check
+// re-reads the document and replaces it.
+function snapshotLevelText(snapshot) {
+  const version = snapshot?.rulesVersion;
+  const current = Number.isSafeInteger(version) && version >= POLICY_RULES_VERSION;
+  return current ? riskLevelText(snapshot.riskSummary?.level) : riskLevelText("unknown");
+}
+
 function siteName(snapshot) {
   try {
     return new URL(snapshot.url || snapshot.origin).hostname;
@@ -214,7 +224,7 @@ function renderSnapshots() {
             <strong>${escapeHtml(siteName(snapshot))}</strong>
             <p>${escapeHtml(snapshot.title || snapshot.url)}</p>
             <code class="snapshot-url" title="${escapeHtml(snapshot.url || "")}">${escapeHtml(snapshot.url || "")}</code>
-            <span>${escapeHtml(t("settingsWatchedSaved", [formatDateTime(snapshot.capturedAt), riskLevelText(snapshot.riskSummary?.level)]))}</span>
+            <span>${escapeHtml(t("settingsWatchedSaved", [formatDateTime(snapshot.capturedAt), snapshotLevelText(snapshot)]))}</span>
             <span class="snapshot-health${checkStatus.error ? " error" : ""}">${escapeHtml(checkStatus.text)}</span>
           </div>
           <div class="item-actions">

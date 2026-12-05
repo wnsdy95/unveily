@@ -604,6 +604,35 @@ test("saved companies and watched policies are listed in plain words in both lan
   }
 });
 
+// R38d (final review): a document saved under the 0.1.0 rules (no rules
+// version) carries a level those rules gave, which today's rules would not
+// (nearly everything was "high"). Until its next check re-reads it, its level
+// is not shown as a verdict.
+test("a document saved under older rules shows no level until it is checked again", async () => {
+  try {
+    for (const [locale, unknownWord] of [["ko", "판단 보류"], ["en", "Not enough information"]]) {
+      const storage = savedPolicyStorage();
+      const legacy = storage.policySnapshots[SAVED_POLICY_URL];
+      delete legacy.rulesVersion;
+      delete legacy.kind;
+      legacy.riskSummary = { level: "high", score: 85, riskIds: ["broad_data_sharing", "children"] };
+      const current = { ...structuredClone(legacy), key: `${SAVED_POLICY_URL}-2`, url: `${SAVED_POLICY_URL}-2`, rulesVersion: 2, kind: "privacy", riskSummary: { level: "high", score: 85, riskIds: ["sells_data"] } };
+      storage.policySnapshots[current.key] = current;
+      const page = await openOptions({ storage: { ...storage, uiLocaleOverride: locale } });
+      const items = page.element("snapshotList").innerHTML.split("<article").slice(1);
+      const legacyItem = visibleText(items.find((item) => item.includes(`${SAVED_POLICY_URL}"`)) || "");
+      const currentItem = visibleText(items.find((item) => item.includes(`${SAVED_POLICY_URL}-2"`)) || "");
+      assert.ok(legacyItem.includes(unknownWord), `${locale}: ${legacyItem}`);
+      assert.ok(!legacyItem.includes(realT("verdictLevel_high")), `${locale}: ${legacyItem}`);
+      assert.ok(currentItem.includes(realT("verdictLevel_high")), `${locale}: ${currentItem}`);
+      closeOptions();
+    }
+  } finally {
+    closeOptions();
+    await setLocalePreference("auto");
+  }
+});
+
 // --- Privacy disclosures ----------------------------------------------------
 
 test("watching is explained plainly: on by default, no values, stays in this browser, can be turned off or narrowed", async () => {
