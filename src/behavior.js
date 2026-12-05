@@ -149,21 +149,28 @@ const NECESSARY_WORD_STEMS = [
 const NEGATING_WORDS = new Set(["non", "not", "no", "nicht", "niet", "não", "nao", "pas", "keine", "kein"]);
 // A necessary word is a refusal only with "only" or a choosing verb ("Use
 // necessary cookies only", "Allow essential cookies", "Alleen functionele
-// cookies", "Continue with necessary cookies"); a bare category name, link or
-// description ("Strictly Necessary Cookies", "Learn more about essential
-// cookies", "How we use essential cookies", "Notwendige Cookies zur Nutzung")
-// refuses nothing. Choosing verbs are whole words (not "used" or "usable"),
-// apart from the consent stems.
+// cookies", "Continue with necessary cookies", "Permitir cookies necesarias",
+// "Usa i cookie necessari", "Erlaube notwendige Cookies"); a bare category
+// name, link or description ("Strictly Necessary Cookies", "Learn more about
+// essential cookies", "How we use essential cookies", "Notwendige Cookies zur
+// Nutzung") refuses nothing. Choosing verbs are whole words (not "used" or
+// "usable"), apart from the consent stems.
 const ONLY_WORDS = new Set([
   "only", "just", "nur", "seulement", "uniquement", "solo", "solamente", "sólo", "soltanto", "alleen",
   "apenas", "somente", "só", "tylko", "endast", "bara", "kun", "vain"
 ]);
 const CHOOSING_WORDS = new Set([
-  "allow", "use", "continue", "save", "confirm", "proceed", "permit", "enable", "erlauben", "zulassen",
-  "verwenden", "nutzen", "weiter", "autoriser", "utiliser", "continuer", "usar", "usare", "continuar",
-  "continua", "toestaan", "gebruiken", "doorgaan", "tillåt", "använd", "tillad", "brug", "tillat", "salli", "käytä"
+  "allow", "use", "continue", "save", "confirm", "proceed", "permit", "enable", "erlauben", "erlaube", "zulassen",
+  "verwenden", "nutzen", "weiter", "autoriser", "utiliser", "continuer", "usar", "usare", "usa", "permitir",
+  "continuar", "continua", "toestaan", "gebruiken", "doorgaan", "tillåt", "använd", "tillad", "brug", "tillat",
+  "salli", "käytä"
 ]);
-const DESCRIBING_WORDS = new Set(["how", "we", "our", "what", "why", "about", "learn", "more", "help", "helps", "used", "are", "is", "always"]);
+// Words of a link or a description ("Learn more about …", "How we use …"):
+// never a refusal. Linking words and verbs of a description ("what", "is",
+// "are", "used") veto too, unless the label says "only" ("Accept only what
+// is necessary", "Only allow cookies that are necessary").
+const DESCRIBING_WORDS = new Set(["how", "we", "our", "why", "about", "learn", "more", "help", "helps", "always"]);
+const DESCRIBING_UNLESS_ONLY_WORDS = new Set(["what", "used", "are", "is"]);
 const ALL_WORDS = new Set(["all", "alle", "alles", "tous", "toutes", "tout", "todo", "todos", "todas", "tutti", "tutte", "tudo", "wszystkie", "모두", "전체", "전부"]);
 // Notice-style banners whose only button acknowledges tracking.
 const NOTICE_LABELS = new Set(["ok", "okay", "got it", "i understand", "understood", "verstanden", "d'accord", "확인"]);
@@ -300,7 +307,11 @@ function choosesNecessaryOnly(words) {
       NECESSARY_WORD_STEMS.some((stem) => word.startsWith(stem)) && !NEGATING_WORDS.has(words[index - 1])
   );
   if (!necessary || words.some((word) => DESCRIBING_WORDS.has(word))) return false;
-  return words.some((word) => ONLY_WORDS.has(word) || CHOOSING_WORDS.has(word) || CONSENT_WORD_STEMS.some((stem) => word.startsWith(stem)));
+  // "Only" with a necessary word is a refusal even next to an accept word or
+  // a describing verb ("Accept only what is necessary").
+  if (words.some((word) => ONLY_WORDS.has(word))) return true;
+  if (words.some((word) => DESCRIBING_UNLESS_ONLY_WORDS.has(word))) return false;
+  return words.some((word) => CHOOSING_WORDS.has(word) || CONSENT_WORD_STEMS.some((stem) => word.startsWith(stem)));
 }
 
 function consentButtonKind(label) {
