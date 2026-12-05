@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { rankDocumentLinks } from "../src/documentLinks.js";
 
 const contentSource = await readFile(new URL("../src/content.js", import.meta.url), "utf8");
+const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
+const DEFAULT_PAGE_URL = "https://content.example/privacy";
+let mockBaseUrl = DEFAULT_PAGE_URL;
 
 class MockElement {
   constructor(tagName, attributes = {}) {
@@ -77,6 +81,18 @@ class MockElement {
     return this._rect || { x: 0, y: 0, width: 0, height: 0 };
   }
 
+  // Like the DOM: an anchor's href property is its resolved absolute URL.
+  get href() {
+    if (this.tagName !== "A" && this.tagName !== "AREA") return undefined;
+    const raw = this.getAttribute("href");
+    if (raw === null) return "";
+    try {
+      return new URL(raw, mockBaseUrl).href;
+    } catch {
+      return raw;
+    }
+  }
+
   scrollIntoView(options) {
     this.scrolledIntoView = options;
   }
@@ -127,6 +143,9 @@ class MockDocument {
   createTreeWalker(root) {
     let current = root;
     return {
+      get currentNode() {
+        return current;
+      },
       nextNode() {
         if (current?.childNodes?.length) {
           current = current.childNodes[0];
@@ -143,6 +162,24 @@ class MockDocument {
         }
         current = null;
         return null;
+      },
+      lastChild() {
+        if (!current?.childNodes?.length) return null;
+        current = current.childNodes.at(-1);
+        return current;
+      },
+      // Reverse document order, like TreeWalker.previousNode().
+      previousNode() {
+        if (!current || current === root) return null;
+        const parent = current.parentNode;
+        const index = parent.childNodes.indexOf(current);
+        if (index > 0) {
+          current = parent.childNodes[index - 1];
+          while (current.childNodes.length) current = current.childNodes.at(-1);
+          return current;
+        }
+        current = parent;
+        return current;
       }
     };
   }
@@ -190,10 +227,21 @@ function createContext() {
   };
 }
 
+function pageLocation(pageUrl) {
+  const parsed = new URL(pageUrl);
+  return {
+    href: parsed.href,
+    hostname: parsed.hostname,
+    origin: parsed.origin,
+    pathname: parsed.pathname
+  };
+}
+
 function loadContentRuntime(
   document,
-  { automaticAllowed = false, deferObservationSettings = false } = {}
+  { automaticAllowed = false, deferObservationSettings = false, pageUrl = DEFAULT_PAGE_URL } = {}
 ) {
+  mockBaseUrl = pageUrl;
   let messageListener = null;
   let currentAutomaticAllowed = automaticAllowed;
   const messages = [];
@@ -244,12 +292,7 @@ function loadContentRuntime(
     },
     document,
     globalThis: null,
-    location: {
-      href: "https://content.example/privacy",
-      hostname: "content.example",
-      origin: "https://content.example",
-      pathname: "/privacy"
-    },
+    location: pageLocation(pageUrl),
     navigator: { language: "en", languages: ["en"] },
     MutationObserver: class {
       constructor(callback) {
@@ -720,4 +763,179 @@ test("a banner hidden before any click is still reported from the live scan", ()
   assert.equal(consent.containers.length, 1);
   assert.equal(consent.containers[0].hidden, true);
   assert.deepEqual(plain(consent.containers[0].buttons), ["Got it"]);
+});
+
+// The popup's injected fallback reader (popup.js extractTextFallbackFromPage)
+// cannot import, so it duplicates the content script's link collection.
+function runPopupFallback(document, pageUrl) {
+  mockBaseUrl = pageUrl;
+  const start = popupSource.indexOf("function extractTextFallbackFromPage() {");
+  const end = popupSource.indexOf("\nfunction collectPageDataByScripting", start);
+  assert.ok(start >= 0 && end > start, "fallback extractor source should be available");
+  const emptyStorage = { length: 0, key: () => null };
+  const sandbox = {
+    Date,
+    Document: MockDocument,
+    Element: MockElement,
+    Intl,
+    Map,
+    NodeFilter: { SHOW_ALL: 0xffffffff, SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
+    URL,
+    WeakMap,
+    document,
+    globalThis: null,
+    location: pageLocation(pageUrl),
+    navigator: { language: "en", languages: ["en"] },
+    performance: { now: () => 0 },
+    window: {
+      getComputedStyle(element) {
+        return {
+          display: "block",
+          visibility: "visible",
+          opacity: "1",
+          contentVisibility: "visible",
+          ...element?._style
+        };
+      },
+      localStorage: emptyStorage,
+      sessionStorage: emptyStorage
+    }
+  };
+  sandbox.globalThis = sandbox;
+  const extract = vm.runInNewContext(`(${popupSource.slice(start, end)})`, sandbox, {
+    filename: "popup-fallback-document-links.js"
+  });
+  return extract();
+}
+
+function anchor(parent, href, text = "", attributes = {}) {
+  const element = parent.appendChild(new MockElement("a", { href, ...attributes }));
+  if (text) element.appendChild(new MockText(text));
+  return element;
+}
+
+function storeFrontPage() {
+  const html = new MockElement("html");
+  html.lang = "ko-KR";
+  const body = html.appendChild(new MockElement("body"));
+  const main = body.appendChild(new MockElement("main"));
+  main.appendChild(new MockText("오늘의 특가 상품을 확인하세요. "));
+  for (let index = 0; index < 60; index += 1) anchor(main, `/item/${index}`, `상품 ${index}`);
+  const articleFooter = main.appendChild(new MockElement("footer"));
+  anchor(articleFooter, "/share", "공유하기");
+  const footer = body.appendChild(new MockElement("footer"));
+  anchor(footer, "/policy/terms", "이용약관");
+  const privacy = footer.appendChild(new MockElement("a", { href: "/policy/privacy" }));
+  privacy.appendChild(new MockElement("b")).appendChild(new MockText("개인정보처리방침"));
+  anchor(footer, "/policy/location", "위치기반서비스 이용약관");
+  anchor(footer, "/policy/youth", "청소년보호정책");
+  anchor(footer, "http://www.example.kr/policy/terms-old", "이전 약관");
+  const info = body.appendChild(new MockElement("div", { role: "contentinfo" }));
+  anchor(info, "https://policy.example.kr/privacy", "", { "aria-label": "개인정보처리방침 (정책 사이트)" });
+  anchor(body, "#top", "맨 위로");
+  return new MockDocument(html, body);
+}
+
+test("content script and popup fallback collect the same document-link candidates", () => {
+  const pageUrl = "https://www.example.kr/";
+  const fromContent = loadContentRuntime(storeFrontPage(), { pageUrl }).readPage();
+  const fromFallback = runPopupFallback(storeFrontPage(), pageUrl);
+
+  assert.ok(fromContent.documentLinkCandidates.length > 0);
+  assert.deepEqual(plain(fromFallback.documentLinkCandidates), plain(fromContent.documentLinkCandidates));
+  assert.equal(fromContent.lang, "ko-KR");
+  assert.equal(fromFallback.lang, "ko-KR");
+
+  const expected = {
+    privacy: ["https://www.example.kr/policy/privacy", "https://policy.example.kr/privacy"],
+    terms: ["https://www.example.kr/policy/terms"]
+  };
+  assert.deepEqual(rankDocumentLinks(fromContent.documentLinkCandidates, fromContent.url), expected);
+  assert.deepEqual(rankDocumentLinks(fromFallback.documentLinkCandidates, fromFallback.url), expected);
+
+  const byHref = new Map(fromContent.documentLinkCandidates.map((candidate) => [candidate.href, candidate]));
+  assert.deepEqual(plain(byHref.get("https://www.example.kr/policy/privacy")), {
+    href: "https://www.example.kr/policy/privacy",
+    text: "개인정보처리방침",
+    inFooter: true
+  });
+  assert.equal(byHref.get("https://policy.example.kr/privacy").text, "개인정보처리방침 (정책 사이트)");
+  assert.equal(byHref.get("https://policy.example.kr/privacy").inFooter, true);
+  assert.equal(byHref.get("https://www.example.kr/#top").inFooter, false);
+  assert.equal(byHref.has("https://www.example.kr/item/0"), false, "only the last 40 body links are read");
+});
+
+test("document-link collection is bounded on huge footers, long link text and long addresses", () => {
+  const build = () => {
+    const html = new MockElement("html");
+    const body = html.appendChild(new MockElement("body"));
+    for (let index = 0; index < 500; index += 1) anchor(body, `/body/${index}`, `link ${index}`);
+    const footer = body.appendChild(new MockElement("footer"));
+    for (let index = 0; index < 1_000; index += 1) {
+      const text = index % 3 === 0 ? `개인정보처리방침 ${"x".repeat(50_000)}` : `footer ${index}`;
+      const href = index % 5 === 0 ? `/${"p".repeat(5_000)}` : `/footer/${index}`;
+      const link = anchor(footer, href);
+      for (let part = 0; part < (index % 7 === 0 ? 2_000 : 1); part += 1) {
+        link.appendChild(new MockText(text));
+      }
+    }
+    anchor(footer, "/privacy", "Privacy Policy");
+    return new MockDocument(html, body);
+  };
+  const pageUrl = "https://www.example.com/";
+  for (const result of [
+    loadContentRuntime(build(), { pageUrl }).readPage(),
+    runPopupFallback(build(), pageUrl)
+  ]) {
+    const candidates = result.documentLinkCandidates;
+    assert.ok(candidates.length <= 200, `too many candidates: ${candidates.length}`);
+    for (const candidate of candidates) {
+      assert.ok(candidate.href.length <= 2_048);
+      assert.ok(candidate.text.length <= 200);
+      assert.equal(typeof candidate.inFooter, "boolean");
+    }
+    // The last footer link is still found through the page's last links.
+    assert.deepEqual(rankDocumentLinks(candidates, result.url).privacy[0], "https://www.example.com/privacy");
+  }
+});
+
+test("both page readers report the page's own language, never the browser's", () => {
+  const build = (lang) => {
+    const html = new MockElement("html");
+    if (lang !== undefined) html.lang = lang;
+    const body = html.appendChild(new MockElement("body"));
+    body.appendChild(new MockText("A page."));
+    return new MockDocument(html, body);
+  };
+  const pageUrl = "https://www.example.com/";
+  for (const [lang, expected] of [
+    ["en-GB", "en-GB"],
+    [" ko ", "ko"],
+    [undefined, ""],
+    ["x".repeat(500), "x".repeat(35)]
+  ]) {
+    assert.equal(loadContentRuntime(build(lang), { pageUrl }).readPage().lang, expected);
+    assert.equal(runPopupFallback(build(lang), pageUrl).lang, expected);
+  }
+});
+
+// Content scripts and injected functions cannot import, so the collection is
+// duplicated; keep the two copies word for word.
+test("the link collection and page language code in content.js and popup.js are identical", () => {
+  const fallbackStart = popupSource.indexOf("function extractTextFallbackFromPage() {");
+  const fallbackSource = popupSource.slice(fallbackStart, popupSource.indexOf("\nfunction collectPageDataByScripting"));
+  const functionSource = (source, name) => {
+    const start = source.indexOf(`  function ${name}(`);
+    assert.ok(start >= 0, `${name} should exist`);
+    return source.slice(start, source.indexOf("\n  }\n", start) + 4);
+  };
+  for (const name of ["documentLinkText", "insideDocumentFooter", "getDocumentLinkCandidates", "pageLanguage"]) {
+    assert.equal(functionSource(fallbackSource, name), functionSource(contentSource, name), name);
+  }
+  const limits = (source) =>
+    Array.from(source.matchAll(/const (MAX_DOCUMENT_LINK_\w+|MAX_PAGE_LANGUAGE_LENGTH) = (\d+);/g), (match) =>
+      `${match[1]}=${match[2]}`
+    ).sort();
+  assert.deepEqual(limits(fallbackSource), limits(contentSource));
+  assert.equal(limits(contentSource).length, 8);
 });

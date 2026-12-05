@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   buildPolicyChangeDedupeKey,
   buildPolicyChangeNotification,
+  extractPolicyDocumentFromHtml,
   extractPolicyTextFromHtml,
   shouldNotifyPolicyChange
 } from "../src/policyMonitor.js";
@@ -87,6 +88,44 @@ test("caps extracted output from a megabyte-scale malformed main region", () => 
 
   assert.match(extracted, /^visible policy text/);
   assert.ok(extracted.length <= 256 * 1024);
+});
+
+// Ruling R14: the analyzer needs the document's own name to tell a privacy
+// policy from terms, so a fetched page reports its <title> or first heading.
+test("a fetched document reports its title, or the first heading that names it", () => {
+  const titled = `<html><head><title>Privacy Policy | Example</title></head>
+    <body><main><h1>Our privacy policy</h1><p>We collect email &amp; cookies.</p></main></body></html>`;
+  assert.deepEqual(extractPolicyDocumentFromHtml(titled), {
+    text: extractPolicyTextFromHtml(titled),
+    title: "Privacy Policy | Example"
+  });
+
+  const brandTitle = `<title>Kakao</title><body><header><h1>Kakao</h1></header>
+    <main><h2>카카오 개인정보 처리방침</h2><p>카카오는 이용자의 개인정보를 소중히 다룹니다.</p></main></body>`;
+  assert.equal(extractPolicyDocumentFromHtml(brandTitle).title, "카카오 개인정보 처리방침");
+
+  const brandOnly = `<title>Kakao</title><body><h1>Kakao</h1><p>Welcome.</p></body>`;
+  assert.equal(extractPolicyDocumentFromHtml(brandOnly).title, "Kakao");
+
+  const untitled = `<body><svg><title>Logo</title></svg><h1 hidden>Hidden heading</h1>
+    <script>document.title = "x"</script><h1>Terms &amp; Conditions</h1><p>These terms apply.</p></body>`;
+  assert.equal(extractPolicyDocumentFromHtml(untitled).title, "Terms & Conditions");
+
+  assert.equal(extractPolicyDocumentFromHtml("<p>No names here.</p>").title, "");
+  assert.equal(extractPolicyDocumentFromHtml("").title, "");
+  assert.equal(extractPolicyDocumentFromHtml(`<title>  ${"T".repeat(5_000)}  </title>`).title.length, 512);
+  assert.equal(
+    extractPolicyDocumentFromHtml("<title>First</title><title>Second</title><p>Body.</p>").title,
+    "First"
+  );
+});
+
+test("title extraction stays bounded on a megabyte of headings", () => {
+  const html = `<title>${"x".repeat(300_000)}</title>${"<h2>Section</h2>".repeat(50_000)}`;
+  const started = performance.now();
+  const { title } = extractPolicyDocumentFromHtml(html);
+  assert.ok(performance.now() - started < 2_000);
+  assert.ok(title.length <= 512);
 });
 
 test("notifies only important policy changes", () => {

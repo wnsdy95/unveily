@@ -1,3 +1,5 @@
+import { registrableDomain } from "./publicSuffixRules.js";
+
 const DEFAULT_MAX_FIELD_KEYS = 24;
 const DEFAULT_MAX_FIELD_KEY_LENGTH = 48;
 const DEFAULT_MAX_PATH_SEGMENTS = 3;
@@ -19,7 +21,8 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "SET_ANALYSIS_MODE_PREFERENCE",
   "PAGE_RISK_SCAN",
   "SET_RISK_INDICATOR",
-  "CHECK_SAVED_POLICIES_NOW"
+  "CHECK_SAVED_POLICIES_NOW",
+  "FETCH_SITE_DOCUMENT"
 ]);
 
 const POPUP_MESSAGE_TYPES = new Set([
@@ -32,7 +35,8 @@ const POPUP_MESSAGE_TYPES = new Set([
   "GET_ANALYSIS_MODE_PREFERENCE",
   "SET_ANALYSIS_MODE_PREFERENCE",
   "SET_RISK_INDICATOR",
-  "CHECK_SAVED_POLICIES_NOW"
+  "CHECK_SAVED_POLICIES_NOW",
+  "FETCH_SITE_DOCUMENT"
 ]);
 
 const CONTENT_MESSAGE_TYPES = new Set([
@@ -1046,6 +1050,25 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         return { ok: false, error: "Invalid monitored policy snapshot request" };
       }
     }
+    if (message.type === "FETCH_SITE_DOCUMENT") {
+      // The popup asks for a document the current page links to. Only an
+      // extension page of this extension may ask; the background answers an
+      // unfetchable address with INVALID_URL and a changed page with STALE_PAGE.
+      const validDocumentId =
+        typeof message.documentId === "string" &&
+        message.documentId.length > 0 &&
+        message.documentId.length <= 128;
+      const validUrl =
+        typeof message.url === "string" && message.url.length > 0 && message.url.length <= 2_048;
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !hasExactKeys(message, ["type", "tabId", "documentId", "url"]) ||
+        !validDocumentId ||
+        !validUrl
+      ) {
+        return { ok: false, error: "Invalid site document request" };
+      }
+    }
     if (message.type === "SET_RISK_INDICATOR") {
       const indicator = message.indicator;
       const validIndicator =
@@ -1313,10 +1336,25 @@ export async function mapPolicyChecksWithConcurrency(entries, mapper, requestedC
   return results;
 }
 
+function sameRegistrableSite(left, right) {
+  const leftSite = registrableDomain(left.hostname);
+  return Boolean(leftSite) && leftSite === registrableDomain(right.hostname);
+}
+
+async function cancelResponseBody(response) {
+  await response.body?.cancel?.().catch?.(() => {});
+}
+
+// Policy monitoring refetches a URL the user saved, so any redirect fails
+// (`redirect: "error"`). The popup's site-document fetch passes
+// `followSameSiteRedirects: true`: the browser follows redirects and the final
+// address must still be a safe https URL on the requested registrable domain
+// (apex → www, a policy subdomain, a trailing slash); anything else fails closed.
 export async function fetchPolicyDocument(rawUrl, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const timeoutMs = options.timeoutMs || DEFAULT_POLICY_TIMEOUT_MS;
   const maxBytes = options.maxBytes || DEFAULT_POLICY_MAX_BYTES;
+  const followSameSiteRedirects = options.followSameSiteRedirects === true;
   const requestUrl = validatePolicyFetchUrl(rawUrl, options);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -1325,27 +1363,36 @@ export async function fetchPolicyDocument(rawUrl, options = {}) {
     const response = await fetchImpl(requestUrl.href, {
       credentials: "omit",
       cache: "no-store",
-      redirect: "error",
+      redirect: followSameSiteRedirects ? "follow" : "error",
       signal: controller.signal,
       headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
     });
 
     if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel?.().catch?.(() => {});
+      await cancelResponseBody(response);
       throw new Error("Policy redirects are not allowed");
     }
     if (!response.ok) {
-      await response.body?.cancel?.().catch?.(() => {});
+      await cancelResponseBody(response);
       throw new Error(`Policy fetch failed: ${response.status}`);
     }
 
-    const finalUrl = validatePolicyFetchUrl(response.url || requestUrl.href, options);
-    if (finalUrl.href !== requestUrl.href) {
-      await response.body?.cancel?.().catch?.(() => {});
+    let finalUrl;
+    try {
+      finalUrl = validatePolicyFetchUrl(response.url || requestUrl.href, options);
+    } catch (error) {
+      await cancelResponseBody(response);
+      throw error;
+    }
+    if (
+      finalUrl.href !== requestUrl.href &&
+      !(followSameSiteRedirects && sameRegistrableSite(finalUrl, requestUrl))
+    ) {
+      await cancelResponseBody(response);
       throw new Error("Unexpected policy redirect");
     }
     if (!isAllowedPolicyContentType(response.headers?.get?.("content-type"))) {
-      await response.body?.cancel?.().catch?.(() => {});
+      await cancelResponseBody(response);
       throw new Error("Unsupported policy content type");
     }
 

@@ -1150,7 +1150,7 @@ test("startup request buffering preserves another tab's main frame under noisy t
   await flushBackgroundWork();
 });
 
-test("observation actions reject navigation during context sync without mutating the old session", async () => {
+test("observation actions reject navigation during context sync without mutating the old session; site documents are fetched safely", async () => {
   const mock = createChromeMock();
   globalThis.chrome = mock.chrome;
   const backgroundModule = await import(`../src/background.js?action-context-test=${Date.now()}`);
@@ -1272,4 +1272,122 @@ test("observation actions reject navigation during context sync without mutating
   });
   assert.equal(clearedActivity.requests.length, 0);
   assert.equal(clearedActivity.snapshots.length, 0);
+
+  await verifySiteDocumentFetching(mock, onMessage);
 });
+
+function htmlResponse(html, finalUrl = "") {
+  const response = new Response(html, {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8" }
+  });
+  if (finalUrl) {
+    Object.defineProperty(response, "url", { value: finalUrl });
+    Object.defineProperty(response, "redirected", { value: true });
+  }
+  return response;
+}
+
+function sendUnkeptRuntimeMessage(listener, message, sender) {
+  let response;
+  const keepAlive = listener(message, sender, (value) => {
+    response = value;
+  });
+  return { keepAlive, response };
+}
+
+const SITE_PRIVACY_POLICY_TEXT =
+  "We collect your name, email address, and IP address to provide the service. " +
+  "We may share data with service providers who process it on our behalf. " +
+  "We retain personal information for 30 days after you close your account. " +
+  "You may request access, correction, and deletion of your personal data at any time. " +
+  "We use cookies to keep you signed in and to measure how the service is used. " +
+  "Contact privacy@example.com with any question about this policy.";
+
+// FETCH_SITE_DOCUMENT through the real message listener, validation, tab
+// context and fetchPolicyDocument (with a fake network). It runs inside the
+// last runtime test's background instance so the coverage gate measures that
+// instance more deeply instead of adding a shallow one; the fetcher's cache,
+// expiry, eviction and concurrency are unit-tested in test/siteDocuments.test.js.
+async function verifySiteDocumentFetching(mock, onMessage) {
+  assert.equal(mock.frames.get(7)[0].documentId, "document-one");
+  const request = (url, documentId = "document-one") =>
+    sendRuntimeMessage(onMessage, { type: "FETCH_SITE_DOCUMENT", tabId: 7, documentId, url });
+  const originalFetch = globalThis.fetch;
+  const fetches = [];
+  let respond = () => assert.fail("unexpected fetch");
+  globalThis.fetch = async (url, options) => {
+    fetches.push({ url, options });
+    return respond(url, options);
+  };
+  try {
+    // Only extension pages may ask: neither the page's content script nor a web page.
+    const message = {
+      type: "FETCH_SITE_DOCUMENT",
+      tabId: 7,
+      documentId: "document-one",
+      url: "https://example.com/privacy"
+    };
+    const fromContent = sendUnkeptRuntimeMessage(onMessage, message, {
+      id: "runtime-test-extension",
+      tab: { id: 7, url: mock.tabs.get(7).url },
+      frameId: 0,
+      documentId: "document-one",
+      documentLifecycle: "active",
+      url: mock.tabs.get(7).url
+    });
+    assert.equal(fromContent.keepAlive, false);
+    assert.equal(fromContent.response.ok, false);
+    const fromWebPage = sendUnkeptRuntimeMessage(onMessage, message, {
+      id: "runtime-test-extension",
+      url: "https://example.com/fake-popup.html"
+    });
+    assert.equal(fromWebPage.response.ok, false);
+
+    assert.deepEqual(await request("http://example.com/privacy"), { ok: false, code: "INVALID_URL" });
+    assert.deepEqual(await request("https://example.com/privacy", "document-zero"), {
+      ok: false,
+      code: "STALE_PAGE"
+    });
+    assert.equal(fetches.length, 0, "rejected requests must not reach the network");
+
+    respond = () => htmlResponse(`<main>${"Privacy Policy. We collect your email address. ".padEnd(120, ".")}</main>`);
+    assert.deepEqual(await request("https://example.com/short"), { ok: false, code: "TOO_LITTLE_TEXT" });
+    respond = () =>
+      htmlResponse(`<main>${"Slice the onions thinly and fry them slowly until golden brown. ".repeat(12)}</main>`);
+    assert.deepEqual(await request("https://example.com/recipes"), { ok: false, code: "NOT_POLICY" });
+    // Review Focus 3: a redirect off the site fails closed.
+    respond = () => htmlResponse(`<main>${SITE_PRIVACY_POLICY_TEXT}</main>`, "https://tracker.example.net/privacy");
+    assert.deepEqual(await request("https://example.com/moved"), { ok: false, code: "FETCH_FAILED" });
+
+    // Review Focus 3: an apex → www redirect on the same site is followed.
+    respond = () =>
+      htmlResponse(
+        `<html><head><title>Privacy Policy | Example</title></head><body><nav>Home</nav><main><h1>Privacy Policy</h1><p>${SITE_PRIVACY_POLICY_TEXT}</p></main></body></html>`,
+        "https://www.example.com/privacy"
+      );
+    const fetched = await request("https://example.com/privacy");
+    assert.deepEqual(Object.keys(fetched).sort(), ["finalUrl", "kind", "ok", "text", "title", "truncated", "url"]);
+    assert.equal(fetched.ok, true, JSON.stringify(fetched));
+    assert.equal(fetched.url, "https://example.com/privacy");
+    assert.equal(fetched.finalUrl, "https://www.example.com/privacy");
+    assert.equal(fetched.title, "Privacy Policy | Example");
+    assert.equal(fetched.kind, "privacy");
+    assert.equal(fetched.truncated, false);
+    assert.match(fetched.text, /request access, correction, and deletion/);
+    assert.doesNotMatch(fetched.text, /\bHome\b/);
+    const lastFetch = fetches.at(-1);
+    assert.equal(lastFetch.url, "https://example.com/privacy");
+    assert.equal(lastFetch.options.credentials, "omit");
+    assert.equal(lastFetch.options.cache, "no-store");
+    assert.equal(lastFetch.options.redirect, "follow");
+
+    // A second request within 30 minutes does not fetch again.
+    const fetchCount = fetches.length;
+    respond = () => assert.fail("a cached document must not be fetched again");
+    assert.deepEqual(await request("https://example.com/privacy"), fetched);
+    assert.equal(fetches.length, fetchCount);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}

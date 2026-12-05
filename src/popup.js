@@ -29,6 +29,7 @@ import {
   t
 } from "./i18n.js";
 import { documentUrlFingerprint, sanitizeNetworkUrl } from "./backgroundSecurity.js";
+import { rankDocumentLinks } from "./documentLinks.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { buildObservedSignals } from "./observedSignals.js";
 import {
@@ -901,10 +902,22 @@ function requestPageText(tabId, documentId) {
           return;
         }
 
-        resolve(response);
+        try {
+          resolve(withDocumentLinks(response));
+        } catch (rankError) {
+          reject(rankError);
+        }
       }
     );
   });
+}
+
+// Both page readers (content.js and the injected fallback below) send raw
+// link candidates; one pure ranking turns them into the page's
+// `documentLinks: { privacy, terms }` for FETCH_SITE_DOCUMENT.
+function withDocumentLinks(page) {
+  const { documentLinkCandidates, ...rest } = page;
+  return { ...rest, documentLinks: rankDocumentLinks(documentLinkCandidates, rest.url) };
 }
 
 function sleep(ms) {
@@ -998,6 +1011,16 @@ function extractTextFallbackFromPage() {
   ];
   const MAX_CMP_FRAME_SCAN = 50;
   const MAX_CMP_FRAMES = 4;
+  // Duplicated from content.js (injected functions cannot import);
+  // test/contentTextPrivacyRuntime.test.js keeps both collections equal.
+  const MAX_DOCUMENT_LINK_NODES = 20000;
+  const MAX_DOCUMENT_LINK_ANCHORS = 200;
+  const MAX_DOCUMENT_LINK_TAIL_ANCHORS = 40;
+  const MAX_DOCUMENT_LINK_TEXT_NODES = 32;
+  const MAX_DOCUMENT_LINK_TEXT_LENGTH = 200;
+  const MAX_DOCUMENT_LINK_HREF_LENGTH = 2048;
+  const MAX_DOCUMENT_LINK_FOOTER_ANCESTORS = 32;
+  const MAX_PAGE_LANGUAGE_LENGTH = 35;
   const MAX_CONTAINER_NODES_VISITED = 2000;
   const MAX_TEXT_NODES_VISITED = 50000;
   const MAX_FALLBACK_TOTAL_NODES = 100000;
@@ -1534,6 +1557,87 @@ function extractTextFallbackFromPage() {
     };
   }
 
+  function documentLinkText(anchor) {
+    let text = "";
+    try {
+      const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      for (
+        let visited = 0;
+        node && visited < MAX_DOCUMENT_LINK_TEXT_NODES && text.length < MAX_DOCUMENT_LINK_TEXT_LENGTH;
+        visited += 1
+      ) {
+        if (node.nodeType === 3 && !BLOCKED_TAGS.has(node.parentElement?.tagName)) {
+          text += ` ${String(node.nodeValue || "").slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH)}`;
+        }
+        node = walker.nextNode();
+      }
+      if (!text.trim()) {
+        text = String(anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "").slice(
+          0,
+          MAX_DOCUMENT_LINK_TEXT_LENGTH
+        );
+      }
+    } catch {
+      return "";
+    }
+    return text.replace(/\s+/g, " ").trim().slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH);
+  }
+
+  function insideDocumentFooter(element) {
+    let current = element?.parentElement;
+    for (let depth = 0; current && depth < MAX_DOCUMENT_LINK_FOOTER_ANCESTORS; depth += 1) {
+      if (current.tagName === "FOOTER" || current.getAttribute?.("role") === "contentinfo") return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  function getDocumentLinkCandidates() {
+    const candidates = [];
+    try {
+      const root = document.body || document.documentElement;
+      if (!root) return candidates;
+      // Walk backwards from the end of the page, where footers sit, with a
+      // fixed node and anchor budget instead of matching the whole document.
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let visited = 0;
+      while (visited < MAX_DOCUMENT_LINK_NODES && walker.lastChild()) visited += 1;
+      let anchors = 0;
+      let tailAnchors = 0;
+      for (
+        let node = walker.currentNode;
+        node && node !== root && visited < MAX_DOCUMENT_LINK_NODES && anchors < MAX_DOCUMENT_LINK_ANCHORS;
+        node = walker.previousNode()
+      ) {
+        visited += 1;
+        if (node.nodeType !== 1 || node.tagName !== "A") continue;
+        const href = typeof node.href === "string" ? node.href : "";
+        if (!href) continue;
+        anchors += 1;
+        const inFooter = insideDocumentFooter(node);
+        if (!inFooter) {
+          if (tailAnchors >= MAX_DOCUMENT_LINK_TAIL_ANCHORS) continue;
+          tailAnchors += 1;
+        }
+        if (href.length > MAX_DOCUMENT_LINK_HREF_LENGTH) continue;
+        candidates.push({ href, text: documentLinkText(node), inFooter });
+      }
+    } catch {
+      // Keep the candidates collected so far.
+    }
+    return candidates.reverse();
+  }
+
+  function pageLanguage() {
+    try {
+      const lang = document.documentElement?.lang;
+      return typeof lang === "string" ? lang.trim().slice(0, MAX_PAGE_LANGUAGE_LENGTH) : "";
+    } catch {
+      return "";
+    }
+  }
+
   let pageUrl = String(location.href || "");
   try {
     const parsed = new URL(pageUrl);
@@ -1553,6 +1657,8 @@ function extractTextFallbackFromPage() {
     url: pageUrl,
     text: readable.text,
     textTruncated: readable.truncated,
+    lang: pageLanguage(),
+    documentLinkCandidates: getDocumentLinkCandidates(),
     forms: { fields: getFormFields() },
     storage: getStorageSnapshot(),
     consent: getConsentSnapshot(),
@@ -1581,12 +1687,16 @@ function collectPageDataByScripting(tabId, documentId) {
         }
 
         const firstResult = results?.[0]?.result;
-        if (!firstResult) {
+        if (!firstResult || typeof firstResult !== "object") {
           reject(new Error("no direct page extraction result"));
           return;
         }
 
-        resolve(firstResult);
+        try {
+          resolve(withDocumentLinks(firstResult));
+        } catch (rankError) {
+          reject(rankError);
+        }
       }
     );
   });

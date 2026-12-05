@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { rankDocumentLinks } from "../src/documentLinks.js";
 
 const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
 const popupHtml = await readFile(new URL("../src/popup.html", import.meta.url), "utf8");
@@ -16,6 +17,7 @@ function loadPageTextRetry(chrome) {
     Promise,
     chrome,
     collectPageDataByScripting: async () => ({ text: "fallback" }),
+    rankDocumentLinks,
     setTimeout(callback) {
       callback();
       return 1;
@@ -365,6 +367,38 @@ test("queries an existing page reader before reinjecting only for a missing rece
   assert.deepEqual(recoveryCalls.targets, [
     { tabId: 11, documentIds: ["active-document-11"] }
   ]);
+});
+
+test("both page readers hand the popup ranked document links instead of raw candidates", async () => {
+  const chrome = {
+    runtime: { lastError: null },
+    tabs: {
+      sendMessage(_tabId, _message, _options, callback) {
+        callback({
+          text: "page text",
+          url: "https://www.example.com/",
+          lang: "en",
+          documentLinkCandidates: [
+            { href: "https://www.example.com/cookies", text: "Cookie Policy", inFooter: true },
+            { href: "https://www.example.com/privacy", text: "Privacy Policy", inFooter: true },
+            { href: "https://www.example.com/terms", text: "Terms of Use", inFooter: true }
+          ]
+        });
+      }
+    }
+  };
+  const result = await loadPageTextRetry(chrome)(7, "active-document-7");
+  assert.deepEqual(JSON.parse(JSON.stringify(result.documentLinks)), {
+    privacy: ["https://www.example.com/privacy"],
+    terms: ["https://www.example.com/terms"]
+  });
+  assert.equal(Object.hasOwn(result, "documentLinkCandidates"), false);
+  assert.equal(result.lang, "en");
+  assert.equal(result.text, "page text");
+
+  const fallback = popupSource.match(/function collectPageDataByScripting\(tabId, documentId\) \{([\s\S]*?)\n\}/);
+  assert.ok(fallback, "the injected fallback reader should be present");
+  assert.match(fallback[1], /resolve\(withDocumentLinks\(firstResult\)\)/);
 });
 
 test("discards page and observation results when navigation changes mid-analysis", () => {

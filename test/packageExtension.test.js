@@ -61,6 +61,7 @@ test("builds a reproducible allowlisted extension ZIP", () => {
     "src/analysisModePreference.js",
     "src/background.js",
     "src/content.js",
+    "src/documentLinks.js",
     "src/popup.html"
   ]) {
     assert.ok(entries.has(required), `missing packaged file ${required}`);

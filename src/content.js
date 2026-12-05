@@ -51,6 +51,18 @@
   ];
   const MAX_CMP_FRAME_SCAN = 50;
   const MAX_CMP_FRAMES = 4;
+  // Links to the site's own documents (design §5). Collected raw here and
+  // ranked by rankDocumentLinks (src/documentLinks.js) in the popup. The popup
+  // fallback duplicates this collection; test/contentTextPrivacyRuntime.test.js
+  // keeps both equal.
+  const MAX_DOCUMENT_LINK_NODES = 20000;
+  const MAX_DOCUMENT_LINK_ANCHORS = 200;
+  const MAX_DOCUMENT_LINK_TAIL_ANCHORS = 40;
+  const MAX_DOCUMENT_LINK_TEXT_NODES = 32;
+  const MAX_DOCUMENT_LINK_TEXT_LENGTH = 200;
+  const MAX_DOCUMENT_LINK_HREF_LENGTH = 2048;
+  const MAX_DOCUMENT_LINK_FOOTER_ANCESTORS = 32;
+  const MAX_PAGE_LANGUAGE_LENGTH = 35;
   const MAX_REMEMBERED_CONSENT_CONTAINERS = 8;
   const CONSENT_CANDIDATE_SELECTOR = [
     "[role='dialog']",
@@ -734,6 +746,92 @@
     };
   }
 
+  function documentLinkText(anchor) {
+    let text = "";
+    try {
+      const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_TEXT);
+      let node = walker.nextNode();
+      for (
+        let visited = 0;
+        node && visited < MAX_DOCUMENT_LINK_TEXT_NODES && text.length < MAX_DOCUMENT_LINK_TEXT_LENGTH;
+        visited += 1
+      ) {
+        if (node.nodeType === 3 && !BLOCKED_TAGS.has(node.parentElement?.tagName)) {
+          text += ` ${String(node.nodeValue || "").slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH)}`;
+        }
+        node = walker.nextNode();
+      }
+      if (!text.trim()) {
+        text = String(anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "").slice(
+          0,
+          MAX_DOCUMENT_LINK_TEXT_LENGTH
+        );
+      }
+    } catch {
+      return "";
+    }
+    return text.replace(/\s+/g, " ").trim().slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH);
+  }
+
+  function insideDocumentFooter(element) {
+    let current = element?.parentElement;
+    for (let depth = 0; current && depth < MAX_DOCUMENT_LINK_FOOTER_ANCESTORS; depth += 1) {
+      if (current.tagName === "FOOTER" || current.getAttribute?.("role") === "contentinfo") return true;
+      current = current.parentElement;
+    }
+    return false;
+  }
+
+  // The anchors at the end of the page: every footer / [role=contentinfo]
+  // anchor among the last MAX_DOCUMENT_LINK_ANCHORS, plus the last
+  // MAX_DOCUMENT_LINK_TAIL_ANCHORS outside a footer. Sites put their privacy
+  // policy and terms there.
+  function getDocumentLinkCandidates() {
+    const candidates = [];
+    try {
+      const root = document.body || document.documentElement;
+      if (!root) return candidates;
+      // Walk backwards from the end of the page, where footers sit, with a
+      // fixed node and anchor budget instead of matching the whole document.
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let visited = 0;
+      while (visited < MAX_DOCUMENT_LINK_NODES && walker.lastChild()) visited += 1;
+      let anchors = 0;
+      let tailAnchors = 0;
+      for (
+        let node = walker.currentNode;
+        node && node !== root && visited < MAX_DOCUMENT_LINK_NODES && anchors < MAX_DOCUMENT_LINK_ANCHORS;
+        node = walker.previousNode()
+      ) {
+        visited += 1;
+        if (node.nodeType !== 1 || node.tagName !== "A") continue;
+        const href = typeof node.href === "string" ? node.href : "";
+        if (!href) continue;
+        anchors += 1;
+        const inFooter = insideDocumentFooter(node);
+        if (!inFooter) {
+          if (tailAnchors >= MAX_DOCUMENT_LINK_TAIL_ANCHORS) continue;
+          tailAnchors += 1;
+        }
+        if (href.length > MAX_DOCUMENT_LINK_HREF_LENGTH) continue;
+        candidates.push({ href, text: documentLinkText(node), inFooter });
+      }
+    } catch {
+      // Keep the candidates collected so far.
+    }
+    return candidates.reverse();
+  }
+
+  // Ruling R18: the page's own declared language, not the browser's.
+  function pageLanguage() {
+    try {
+      const lang = document.documentElement?.lang;
+      return typeof lang === "string" ? lang.trim().slice(0, MAX_PAGE_LANGUAGE_LENGTH) : "";
+    } catch {
+      return "";
+    }
+  }
+
   function getJurisdictionSignals() {
     return {
       language: String(navigator.language || "").slice(0, 40),
@@ -1371,6 +1469,8 @@
       url: boundedPageUrl(),
       text: readable.text.slice(0, 120000),
       textTruncated: readable.truncated || readable.text.length > 120000,
+      lang: pageLanguage(),
+      documentLinkCandidates: getDocumentLinkCandidates(),
       forms: {
         fields: getFormFields(formContext)
       },

@@ -31,6 +31,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/companionSettings.js",
   "src/content.js",
   "src/customRulesStorage.js",
+  "src/documentLinks.js",
   "src/domWorkLimits.js",
   "src/i18n.js",
   "src/observationSettings.js",
@@ -48,6 +49,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/report.js",
   "src/riskColor.js",
   "src/runtimeLimits.js",
+  "src/siteDocuments.js",
   "src/siteFamilies.js",
   "src/trustedLocalStorage.js",
   "src/vendorRules.js"

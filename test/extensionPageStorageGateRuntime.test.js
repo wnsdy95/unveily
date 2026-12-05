@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { rankDocumentLinks } from "../src/documentLinks.js";
 
 const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
 const optionsSource = await readFile(new URL("../src/options.js", import.meta.url), "utf8");
@@ -291,6 +292,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
     normalizePolicyUrl: () => "",
     documentUrlFingerprint: () => "0".repeat(32),
     sanitizeNetworkUrl: () => ({ url: "https://example.com/:segment" }),
+    rankDocumentLinks,
     analyzePolicy: () => ({ ok: false, message: "not policy", level: "unknown", score: 0 }),
     analyzeNetworkActivity(_text, _requests, _url, customRules) {
       state.customRulesPassed = structuredClone(customRules);

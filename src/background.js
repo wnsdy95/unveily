@@ -56,6 +56,7 @@ import {
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
 import { riskColorForScore } from "./riskColor.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
+import { createSiteDocumentFetcher } from "./siteDocuments.js";
 import {
   ANALYSIS_MODE_PREFERENCE_KEY,
   DEFAULT_ANALYSIS_MODE,
@@ -115,6 +116,10 @@ const POLICY_CHECK_INTERVAL_MINUTES = 360;
 const POLICY_CHECK_INTERVAL_MS = POLICY_CHECK_INTERVAL_MINUTES * 60 * 1000;
 const EXPLICIT_INDICATOR_PRIORITY_MS = 5 * 60 * 1000;
 const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page", "popup-cookie"]);
+// The site's own privacy policy and terms, fetched for the popup (design §5).
+const siteDocuments = createSiteDocumentFetcher({
+  currentTopDocument: (tabId) => getCurrentTabDocument(tabId)
+});
 const RISK_LEVELS = new Set(["unknown", "analyzing", "low", "medium", "high"]);
 let persistTimer = null;
 let persistInFlight = null;
@@ -2974,6 +2979,10 @@ async function handleRuntimeMessage(message, sender, validation) {
       return { ok: false, code: "STORAGE_FAILED", error: "Policy snapshot could not be stored" };
     }
     return { ok: true, snapshot };
+  }
+
+  if (message?.type === "FETCH_SITE_DOCUMENT") {
+    return siteDocuments.fetch(validation.tabId, message.documentId, message.url);
   }
 
   if (message?.type === "PAGE_RISK_SCAN") {
