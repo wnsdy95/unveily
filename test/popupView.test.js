@@ -352,8 +352,9 @@ function visibleText(html) {
     .trim();
 }
 
-// Every analyzer finding and good point the popup can show, by id.
-const analyzerSource = await readFile(new URL("../src/analyzer.js", import.meta.url), "utf8");
+// Every analyzer finding and good point the popup can show, by id, read from
+// the analyzer's text tables.
+const analyzerSource = await readFile(new URL("../src/analyzerText.js", import.meta.url), "utf8");
 function analyzerBlockIds(name, pattern) {
   const start = analyzerSource.indexOf(`    ${name}: {`);
   const end = analyzerSource.indexOf("\n    },", start);

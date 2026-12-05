@@ -129,7 +129,10 @@ Complete [MANUAL_TESTING.md](MANUAL_TESTING.md) before a release for the securit
 ## Project structure
 
 - `manifest.json`: Chrome Manifest V3 config.
-- `src/analyzer.js`: Rule-based policy and terms analysis (risk rules, collected data, retention, sharing) and the observation-snapshot comparison.
+- `src/analyzer.js`: Rule-based policy analysis (privacy-policy risk rules, collected data, retention, sharing), the choice of rule set for a document, and the observation-snapshot comparison.
+- `src/termsRules.js`: The terms-of-service rules and good points.
+- `src/ruleMatching.js`: Sentence and rule matching shared by the privacy-policy and terms rules.
+- `src/analyzerText.js`: The analyzer's Korean and English words.
 - `src/policyText.js`: Sentence and clause splitting, negation, document-kind detection shared by the analyzer and the document fetch.
 - `src/behavior.js`, `src/siteFamilies.js`: Judges what the site does from requests, cookies and the consent choice, with first-party company families and consent regimes.
 - `src/verdict.js`: Combines the behavior, privacy policy and terms areas into one level.
