@@ -2607,11 +2607,13 @@ function boundedDocumentTitle(...titles) {
 }
 
 // Ruling R14: the title tells terms from a privacy policy, so a document
-// named only by its title is judged by the right rules.
-function analyzeFetchedPolicyText(text, title = "") {
+// named only by its title is judged by the right rules. A watched document
+// passes the kind it was saved as, which decides over the title (ruling R39).
+function analyzeFetchedPolicyText(text, title = "", kind = "") {
   return analyzePolicy(boundedFetchedPolicyAnalysisText(text), {
     title: boundedDocumentTitle(title),
-    truncated: String(text || "").length > MAX_POLICY_ANALYSIS_CHARS
+    truncated: String(text || "").length > MAX_POLICY_ANALYSIS_CHARS,
+    kind
   });
 }
 
@@ -3160,7 +3162,13 @@ async function checkSinglePolicy(snapshotKey, previousSnapshot) {
   const document = await fetchPolicyDocument(previousSnapshot.url);
   const extracted = extractFetchedPolicyDocument(document);
   const text = extracted.text;
-  const policyAnalysis = analyzeFetchedPolicyText(text, boundedDocumentTitle(extracted.title, previousSnapshot.title));
+  // The kind the user saved the document as stays its kind: a site cannot
+  // switch the rules, or hide a change, by renaming the page (ruling R39).
+  const policyAnalysis = analyzeFetchedPolicyText(
+    text,
+    boundedDocumentTitle(extracted.title, previousSnapshot.title),
+    previousSnapshot.kind
+  );
   if (!policyAnalysis?.ok) {
     return {
       snapshotKey,

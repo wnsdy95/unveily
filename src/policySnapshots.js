@@ -359,10 +359,9 @@ export function comparePolicySnapshot(previous, current) {
     };
   }
 
-  // Risk ids from other rules, or from the other document kind, would all
-  // read as new or removed risks; the caller re-baselines silently instead
-  // (ruling R8).
-  if (snapshotRulesVersion(previous) !== snapshotRulesVersion(current) || documentKindChanged(previous, current)) {
+  // Risk ids from older rules would all read as new or removed risks; the
+  // caller re-baselines silently instead, once, on the upgrade (ruling R8).
+  if (snapshotRulesVersion(previous) !== snapshotRulesVersion(current)) {
     return rulesChangedComparison(previous);
   }
 
@@ -374,14 +373,17 @@ export function comparePolicySnapshot(previous, current) {
     previous.legacyTextHash,
     current.legacyTextHash
   );
-  const readDifferently =
-    sectionChanges.length > 0 ||
-    riskChanges.added.length > 0 ||
-    riskChanges.removed.length > 0;
-  // The same text read with other risks or sections: today's rules (or the
-  // document's title) read it differently, the document did not change.
-  if (!textChanged && readDifferently) return rulesChangedComparison(previous);
-  const changed = textChanged || readDifferently;
+  const kindChanged = documentKindChanged(previous, current);
+  // The same text read with other risks, sections or kind: today's rules read
+  // it differently, the document did not change. Only then is the baseline
+  // replaced silently; a changed text is always reported (ruling R39).
+  if (
+    !textChanged &&
+    (kindChanged || sectionChanges.length > 0 || riskChanges.added.length > 0 || riskChanges.removed.length > 0)
+  ) {
+    return rulesChangedComparison(previous);
+  }
+  const changed = textChanged;
   const findings = [];
 
   if (textChanged) {
@@ -417,6 +419,7 @@ export function comparePolicySnapshot(previous, current) {
   return {
     hasPrevious: true,
     changed,
+    ...(changed && kindChanged ? { kindChanged: true } : {}),
     previousCapturedAt: previous.capturedAt,
     sectionChanges,
     riskChanges,

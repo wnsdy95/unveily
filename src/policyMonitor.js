@@ -97,6 +97,9 @@ function textFromRegions(regions) {
 
 export function shouldNotifyPolicyChange(changeAnalysis) {
   if (!changeAnalysis?.hasPrevious || !changeAnalysis.changed) return false;
+  // A changed text that now reads as the other kind of document: its risks
+  // cannot be compared, so the change itself is reported (ruling R39).
+  if (changeAnalysis.kindChanged === true) return true;
 
   const hasImportantSectionChange = (changeAnalysis.sectionChanges || []).some((change) =>
     IMPORTANT_SECTION_IDS.has(change.id)

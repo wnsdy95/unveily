@@ -414,3 +414,29 @@ test("the short-notice finding also covers terms that promise no notice period a
     await setLocalePreference("auto");
   }
 });
+
+// Ruling R39: a watched document keeps the kind it was saved as. The caller
+// passes that kind and the rules follow it, whatever the title now says.
+test("a known document kind decides the rules, over the title and text", () => {
+  const text = [
+    "Welcome to Example Store. Please read these conditions carefully before using our services.",
+    "By using Example Store services, you agree to be bound by the following conditions.",
+    "Our privacy notice explains how we collect and use your personal information when you use our services.",
+    "You are responsible for maintaining the confidentiality of your account and password.",
+    "Any dispute or claim relating in any way to your use of our services will be resolved by binding arbitration, rather than in court.",
+    "You agree that any dispute resolution proceedings will be conducted only on an individual basis and not in a class, consolidated or representative action."
+  ].join("\n");
+  const asTerms = analyzePolicy(text, { title: "Privacy Policy", kind: "terms" });
+  assert.equal(asTerms.ok, true);
+  assert.equal(asTerms.kind, "terms");
+  assert.deepEqual(ids(asTerms.risks), ["forced_arbitration"]);
+  const asPrivacy = analyzePolicy(enDoc("Any dispute will be resolved by binding arbitration and you waive any class action."), {
+    title: EN_TITLE,
+    kind: "privacy"
+  });
+  assert.equal(asPrivacy.kind, "privacy");
+  assert.deepEqual(ids(asPrivacy.risks), []);
+  // Anything else is not a kind: the title and text decide as before.
+  assert.equal(analyzePolicy(text, { title: "Privacy Policy", kind: "unknown" }).kind, "privacy");
+  assert.equal(analyzePolicy(text, { title: "Conditions of Use", kind: "" }).kind, "terms");
+});

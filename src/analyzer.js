@@ -2209,7 +2209,12 @@ function findDataCategories(text) {
     }));
 }
 
-function policyDocumentKind(title, text) {
+const DOCUMENT_KINDS = new Set(["privacy", "terms"]);
+
+// A caller that already knows the kind (a watched document keeps the kind it
+// was saved as, ruling R39) decides it; otherwise the title and text do.
+function policyDocumentKind(title, text, knownKind = "") {
+  if (DOCUMENT_KINDS.has(knownKind)) return knownKind;
   const kind = detectDocumentKind({ title, text });
   // Anything not clearly terms is judged as a privacy policy.
   return kind === "terms" ? "terms" : "privacy";
@@ -2235,7 +2240,9 @@ function judgePolicyText(kind, text) {
 
 // `truncated` lets a caller that already cut the text to the limit (page
 // reader, policy fetch) say so; the analyzer also checks its own input length.
-export function analyzePolicy(inputText, { title = "", truncated: callerTruncated = false } = {}) {
+// `kind` ("privacy" | "terms") is the document's known kind, which decides
+// the rules over the title and text.
+export function analyzePolicy(inputText, { title = "", truncated: callerTruncated = false, kind: knownKind = "" } = {}) {
   const rawText = String(inputText || "");
   const truncated = callerTruncated === true || rawText.length > MAX_POLICY_ANALYSIS_CHARS;
   const text = boundedPolicyText(rawText).trim();
@@ -2250,7 +2257,7 @@ export function analyzePolicy(inputText, { title = "", truncated: callerTruncate
     };
   }
 
-  const kind = policyDocumentKind(title, text);
+  const kind = policyDocumentKind(title, text, knownKind);
   const sentences = getSentences(text);
   const policyAssessment = assessPolicyText(text, sentences, title);
   if (!policyAssessment.likely) {

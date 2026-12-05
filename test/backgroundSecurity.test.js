@@ -1298,10 +1298,12 @@ test("background policy checks preserve plain-text angle brackets and enforce sa
   );
   assert.match(
     backgroundSource,
-    /function analyzeFetchedPolicyText\(text, title = ""\) \{\s*return analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\), \{\s*title: boundedDocumentTitle\(title\),\s*truncated: String\(text \|\| ""\)\.length > MAX_POLICY_ANALYSIS_CHARS\s*\}\);\s*\}/
+    /function analyzeFetchedPolicyText\(text, title = "", kind = ""\) \{\s*return analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\), \{\s*title: boundedDocumentTitle\(title\),\s*truncated: String\(text \|\| ""\)\.length > MAX_POLICY_ANALYSIS_CHARS,\s*kind\s*\}\);\s*\}/
   );
-  // Saving and the periodic check both pass the document's name (ruling R14).
-  assert.equal((backgroundSource.match(/analyzeFetchedPolicyText\(text, boundedDocumentTitle\(extracted\.title, /g) || []).length, 2);
+  // Saving and the periodic check both pass the document's name (ruling R14);
+  // the check also passes the kind the document was saved as (ruling R39).
+  assert.equal((backgroundSource.match(/analyzeFetchedPolicyText\(\s*text,\s*boundedDocumentTitle\(extracted\.title, /g) || []).length, 2);
+  assert.match(backgroundSource, /boundedDocumentTitle\(extracted\.title, previousSnapshot\.title\),\s*previousSnapshot\.kind\s*\)/);
   assert.equal((backgroundSource.match(/analyzePolicy\(boundedFetchedPolicyAnalysisText/g) || []).length, 1);
   assert.match(backgroundSource, /if \(!policyAnalysis\?\.ok\)/);
   assert.match(

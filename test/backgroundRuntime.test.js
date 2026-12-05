@@ -1626,18 +1626,24 @@ test("a watched terms document is saved as terms and a new hostile clause notifi
   }
 });
 
-// Important 3 with Important 2: a terms document watched before titles were
-// used holds a privacy baseline. Read again as terms, its risks differ though
-// its text has not changed: the baseline is replaced without a notification.
+// Important 3: the same text read by tuned rules yields other risks and
+// sections. The baseline is replaced without a notification and keeps the
+// kind the user saved it as.
 test("a watched document whose unchanged text is read differently today is re-baselined silently", async () => {
   const { mock, onMessage } = await sharedBackground();
   const notifications = mock.notifications;
-  const url = "https://shop.example.com/conditions-before-titles";
-  const lines = [...TERMS_BASE_LINES.slice(1), ...TERMS_ARBITRATION_LINES];
-  const text = lines.join("\n");
-  // Saved without the title: judged by privacy rules.
-  const before = await createPolicySnapshot({ title: "Conditions of Use", url, text, policyAnalysis: analyzePolicy(text) });
-  assert.equal(before.kind, "privacy");
+  const url = "https://shop.example.com/conditions-tuned";
+  const text = [...TERMS_BASE_LINES.slice(1), ...TERMS_ARBITRATION_LINES].join("\n");
+  const before = await createPolicySnapshot({
+    title: "Conditions of Use",
+    url,
+    text,
+    policyAnalysis: analyzePolicy(text, { title: "Conditions of Use" })
+  });
+  assert.equal(before.kind, "terms");
+  // As older rules read it: another risk and another section excerpt.
+  before.riskSummary.riskIds = ["terms_change_without_notice"];
+  before.policySections = before.policySections.map((section, index) => (index === 0 ? { ...section, hash: "0".repeat(64), legacyHash: "0".repeat(16) } : section));
   mock.localData[POLICY_SNAPSHOTS_KEY] = { [url]: before };
   notifications.length = 0;
   const originalFetch = globalThis.fetch;
@@ -1666,5 +1672,62 @@ test("a watched document whose unchanged text is read differently today is re-ba
   } finally {
     globalThis.fetch = originalFetch;
     delete mock.localData[POLICY_SNAPSHOTS_KEY];
+  }
+});
+
+// Ruling R39: a site cannot switch a watched document's rules, or hide a
+// change, by renaming it. The kind the user saved is the kind it is read as.
+test("a watched document keeps the kind it was saved as when its title changes", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const notifications = mock.notifications;
+  const url = "https://shop.example.com/conditions-renamed";
+  const html = (title, lines) =>
+    new Response(`<html><head><title>${title}</title></head><body><main>${lines.map((line) => `<p>${line}</p>`).join("")}</main></body></html>`, {
+      status: 200,
+      headers: { "content-type": "text/html; charset=utf-8" }
+    });
+  const base = TERMS_BASE_LINES.slice(1);
+  addTab(mock, 11, url, "document-terms-renamed", "Conditions of Use");
+  const originalFetch = globalThis.fetch;
+  changeLanguage(mock, "en");
+  await flushBackgroundWork();
+  try {
+    globalThis.fetch = async () => html("Conditions of Use", base);
+    const saved = await sendRuntimeMessage(onMessage, {
+      type: "SAVE_MONITORED_POLICY_SNAPSHOT",
+      tabId: 11,
+      documentId: "document-terms-renamed",
+      policyUrl: url,
+      title: "Conditions of Use"
+    });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.snapshot.kind, "terms");
+    mock.localData[POLICY_SNAPSHOTS_KEY] = { [url]: mock.localData[POLICY_SNAPSHOTS_KEY][url] };
+    const baseline = mock.localData[POLICY_SNAPSHOTS_KEY][url];
+    notifications.length = 0;
+
+    // Only the title changes: nothing to report, the stored kind stays.
+    globalThis.fetch = async () => html("Privacy Policy", base);
+    const renamed = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    const renamedEntry = renamed.results.find((item) => item.snapshotKey === url);
+    assert.equal(renamedEntry.ok, true, JSON.stringify(renamed));
+    assert.equal(renamedEntry.changed, false);
+    assert.equal(renamedEntry.rebaselined, undefined);
+    assert.equal(notifications.length, 0, JSON.stringify(notifications));
+    assert.equal(mock.localData[POLICY_SNAPSHOTS_KEY][url].kind, "terms");
+    assert.equal(mock.localData[POLICY_SNAPSHOTS_KEY][url].capturedAt, baseline.capturedAt);
+
+    // Renamed and given a hostile clause: still read and notified as terms.
+    globalThis.fetch = async () => html("Privacy Policy", [...base, ...TERMS_ARBITRATION_LINES]);
+    const hostile = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    assert.equal(hostile.notified, 1, JSON.stringify(hostile));
+    assert.equal(notifications[0].title, "Terms you saved have changed");
+    assert.match(notifications[0].message, /Arbitration instead of court/);
+    assert.equal(mock.localData[POLICY_SNAPSHOTS_KEY][url].kind, "terms");
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete mock.localData[POLICY_SNAPSHOTS_KEY];
+    changeLanguage(mock, "auto");
+    await flushBackgroundWork();
   }
 });

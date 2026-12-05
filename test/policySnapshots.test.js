@@ -22,6 +22,7 @@ import {
   withPolicyStorageLock
 } from "../src/policySnapshots.js";
 import { policyRuleIds } from "../src/analyzer.js";
+import { shouldNotifyPolicyChange } from "../src/policyMonitor.js";
 
 test("creates compact policy snapshots with origin and hashes", async () => {
   const snapshot = await createPolicySnapshot({
@@ -959,18 +960,36 @@ test("an unchanged document read differently by today's rules is re-baselined, n
     assert.deepEqual(comparison.riskChanges, { added: [], removed: [] }, name);
   }
 
-  // A document now read as terms (its title names it) was a privacy
-  // baseline: its risks cannot be compared across kinds, changed text or not.
-  const asTerms = await createPolicySnapshot({
+  // Ruling R39: the same text read as the other kind is re-baselined
+  // silently; a changed text is reported and notified whatever the kind says.
+  const sameTextAsTerms = await createPolicySnapshot({
+    title: "Conditions of Use",
+    url,
+    text,
+    policyAnalysis: { kind: "terms", level: "high", risks: [{ id: "forced_arbitration" }], policySections: [] }
+  });
+  const kindOnly = comparePolicySnapshot(saved, sameTextAsTerms);
+  assert.equal(kindOnly.changed, false);
+  assert.equal(kindOnly.rulesChanged, true);
+  assert.deepEqual(kindOnly.findings, []);
+  assert.equal(shouldNotifyPolicyChange(kindOnly), false);
+
+  const editedAsTerms = await createPolicySnapshot({
     title: "Conditions of Use",
     url,
     text: `${text} Disputes go to binding arbitration.`,
     policyAnalysis: { kind: "terms", level: "high", risks: [{ id: "forced_arbitration" }], policySections: [] }
   });
-  const kindChanged = comparePolicySnapshot(saved, asTerms);
-  assert.equal(kindChanged.changed, false);
-  assert.equal(kindChanged.rulesChanged, true);
-  assert.deepEqual(kindChanged.findings, []);
+  const kindAndText = comparePolicySnapshot(saved, editedAsTerms);
+  assert.equal(kindAndText.changed, true);
+  assert.equal(kindAndText.rulesChanged, undefined);
+  assert.equal(kindAndText.kindChanged, true);
+  assert.ok(kindAndText.findings.some((finding) => finding.id === "policy_text_changed"));
+  assert.equal(shouldNotifyPolicyChange(kindAndText), true);
+
+  // A one-time upgrade from older rules stays silent even with a new text (R8, R30).
+  const olderRules = { ...saved, rulesVersion: 1 };
+  assert.equal(comparePolicySnapshot(olderRules, editedAsTerms).rulesChanged, true);
 
   // A real text change is still reported, with its new risks.
   const edited = await createPolicySnapshot({
