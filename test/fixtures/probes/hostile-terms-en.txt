@@ -1,0 +1,22 @@
+Terms of Service
+
+These Terms govern your use of the Example service. By using the service you agree to these Terms.
+
+1. Changes to these Terms
+We may modify these Terms at any time without notice.
+Any updated Terms take effect immediately upon posting.
+
+2. Your account
+We may suspend or terminate your account at any time, for any reason, and you will forfeit any unused credits and prepaid fees.
+
+3. Your content
+You grant us a perpetual, irrevocable, worldwide, royalty-free license to use, modify, sell and sublicense your content for any purpose.
+We may use your content to train our machine learning models.
+
+4. Limitation of liability
+WE SHALL NOT BE LIABLE FOR ANY DAMAGES WHATSOEVER ARISING OUT OF OR IN CONNECTION WITH YOUR USE OF THE SERVICE.
+
+5. Disputes
+ALL DISPUTES BETWEEN YOU AND US WILL BE RESOLVED BY BINDING ARBITRATION.
+YOU WAIVE ANY RIGHT TO BRING OR PARTICIPATE IN A CLASS ACTION.
+Any claim that is not subject to arbitration must be brought exclusively in the courts of the place where the Company has its principal place of business.

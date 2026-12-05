@@ -48,7 +48,11 @@ const ANALYZER_TEXT = {
       no_third_party_provision: "다른 회사에 개인정보를 넘기지 않는다고 적혀 있어요",
       concrete_retention: "언제까지 보관하는지 기간이 정해져 있어요",
       rights_explained: "내 정보를 보고, 고치고, 지우는 방법을 안내해요",
-      privacy_contact: "개인정보 담당자 연락처가 있어요"
+      privacy_contact: "개인정보 담당자 연락처가 있어요",
+      consumer_domicile_court: "소송은 내가 사는 곳의 법원에서 할 수 있어요",
+      advance_notice: "바뀌는 내용을 7일 이상 미리 알려 줘요",
+      refund_rules: "환불·청약철회 기간과 방법이 정해져 있어요",
+      statutory_liability_only: "회사가 책임을 지지 않는 경우가 천재지변·이용자 잘못 등으로 정해져 있어요"
     },
     riskRuleTexts: {
       sells_data: {
@@ -100,6 +104,47 @@ const ANALYZER_TEXT = {
         title: "정확한 위치나 건강 정보를 광고 같은 다른 목적에 쓸 수 있어요",
         detail: "내가 어디에 있는지, 건강 상태가 어떤지는 아주 민감한 정보예요. 서비스에 꼭 필요하지 않은 목적에도 쓰일 수 있어요.",
         advice: "앱의 위치 권한은 '앱 사용 중에만'이나 '허용 안 함'으로 두고, 건강 정보는 꼭 필요할 때만 입력하세요."
+      },
+      forced_arbitration: {
+        title: "분쟁이 생기면 소송 대신 중재로만 해결해야 해요",
+        detail: "분쟁이 생겨도 법원 소송이나 집단소송 대신 회사가 정한 중재로만 해결해야 해요. 다른 피해자와 함께 소송을 낼 수 없어서 작은 피해는 다투기 어려워져요.",
+        advice: "결제 내역과 회사와 주고받은 메일·메시지를 보관해 두세요. 문제가 생기면 먼저 고객센터에 글로 이의를 남겨 두는 게 좋아요.",
+        adviceOptOut: "이 약관에는 중재를 거부할 수 있는 기간이 있어요. 기간이 지나기 전에 약관에 적힌 방법(보통 이메일이나 서면)으로 거부 의사를 보내면 법원에서 다툴 권리를 지킬 수 있어요."
+      },
+      company_seat_venue: {
+        title: "소송은 회사가 있는 곳의 법원에서만 할 수 있다고 적혀 있어요",
+        detail: "분쟁이 생기면 내가 사는 곳이 아니라 회사가 있는 곳의 법원까지 가야 해요. 멀리 사는 이용자는 소송 비용과 시간이 크게 늘어요.",
+        advice: "소비자에게 불리한 관할 조항은 약관규제법에 따라 효력이 없을 수 있어요. 분쟁이 생기면 소비자상담센터(1372)에 먼저 상담해 보세요."
+      },
+      terms_change_without_notice: {
+        title: "알리지 않고 약관을 바꿀 수 있다고 적혀 있어요",
+        detail: "약관이 바뀌어도 미리 알려 주지 않아서, 나도 모르는 사이에 더 불리한 조건으로 서비스를 쓰게 될 수 있어요.",
+        advice: "unveily에서 이 약관의 변경 감시를 켜 두면 바뀌었을 때 알 수 있어요."
+      },
+      termination_forfeiture: {
+        title: "회사가 언제든 계정을 없애고 남은 금액이나 산 것을 돌려주지 않을 수 있어요",
+        detail: "회사가 특별한 이유 없이 언제든 계정을 정지하거나 해지할 수 있고, 그때 남은 잔액·포인트·구매한 콘텐츠를 잃을 수 있어요.",
+        advice: "충전금이나 포인트는 많이 쌓아 두지 말고 필요한 만큼만 충전하세요. 결제 영수증도 보관해 두세요."
+      },
+      short_notice_change: {
+        title: "약관을 언제든, 또는 짧은 예고만으로 바꿀 수 있어요",
+        detail: "바뀐 약관이 7일도 안 돼 적용될 수 있어서, 마음에 들지 않아도 대응할 시간이 거의 없어요.",
+        advice: "unveily에서 이 약관의 변경 감시를 켜 두면 바뀌었을 때 바로 알 수 있어요. 바뀐 조건이 싫으면 탈퇴하거나 구독을 해지할 수 있어요."
+      },
+      broad_liability_exclusion: {
+        title: "서비스로 생긴 손해를 거의 책임지지 않는다고 적혀 있어요",
+        detail: "천재지변이나 내 잘못 같은 경우뿐 아니라 회사 잘못으로 생긴 손해까지 책임지지 않겠다고 해요. 문제가 생겨도 보상받기 어려울 수 있어요.",
+        advice: "중요한 자료는 따로 백업해 두세요. 이런 조항은 법적으로 효력이 없을 수도 있으니, 피해가 생기면 소비자상담센터(1372)에 상담해 보세요."
+      },
+      perpetual_content_license: {
+        title: "내가 올린 콘텐츠를 회사가 기한 없이 쓸 수 있어요",
+        detail: "글·사진·영상 같은 내 콘텐츠를 서비스 운영을 넘어 광고나 판매 같은 목적에도 기한 없이 쓸 수 있고, 탈퇴해도 되돌릴 수 없어요.",
+        advice: "광고에 쓰이거나 다른 곳에 팔리면 곤란한 사진이나 글은 올리지 마세요."
+      },
+      terms_ai_training: {
+        title: "내가 올린 콘텐츠를 AI 학습에 쓸 수 있어요",
+        detail: "내가 올린 글·사진·대화가 AI 모델을 학습시키는 데 쓰일 수 있어요. 한 번 학습에 쓰이면 되돌리기 어려워요.",
+        advice: "민감한 내용은 올리지 말고, 설정에 AI 학습 거부 옵션이 있으면 켜 두세요."
       }
     },
     consentCategoryLabels: {
@@ -350,7 +395,11 @@ const ANALYZER_TEXT = {
       no_third_party_provision: "Says it does not give your data to other companies",
       concrete_retention: "Says how long it keeps your data",
       rights_explained: "Explains how to see, correct or delete your data",
-      privacy_contact: "Lists a contact for privacy questions"
+      privacy_contact: "Lists a contact for privacy questions",
+      consumer_domicile_court: "Lets you go to court where you live",
+      advance_notice: "Gives at least a week's notice before changes take effect",
+      refund_rules: "Explains when and how you can get a refund",
+      statutory_liability_only: "Only avoids liability for events beyond its control or your own fault"
     },
     riskRuleTexts: {
       sells_data: {
@@ -402,6 +451,47 @@ const ANALYZER_TEXT = {
         title: "May use your precise location or health data for other purposes such as ads",
         detail: "Where you are and your health are very sensitive. Here they may be used for things the service doesn't need.",
         advice: "Set the app's location permission to 'while using' or 'never', and enter health details only when you must."
+      },
+      forced_arbitration: {
+        title: "Disputes must go to arbitration instead of court",
+        detail: "If something goes wrong, you can't take the company to court or join a class action; you have to use the arbitration process the company chose. That makes small claims hard to pursue.",
+        advice: "Keep receipts and copies of your messages with the company. If a problem comes up, raise it with customer support in writing first.",
+        adviceOptOut: "These terms let you opt out of arbitration within a set window. Send the opt-out notice the terms describe (usually by email or letter) before the window closes to keep your right to go to court."
+      },
+      company_seat_venue: {
+        title: "Lawsuits can only be brought where the company is based",
+        detail: "If there's a dispute, you'd have to go to court where the company is based rather than where you live, which makes it costly and slow.",
+        advice: "Clauses like this are often unenforceable against consumers. If a dispute comes up, ask your local consumer protection agency first."
+      },
+      terms_change_without_notice: {
+        title: "Says it can change these terms without telling you",
+        detail: "The terms can change without warning, so you could end up using the service on worse conditions without knowing.",
+        advice: "Turn on policy monitoring in unveily to find out when these terms change."
+      },
+      termination_forfeiture: {
+        title: "Can close your account at will and keep what you paid for",
+        detail: "The company can suspend or close your account at any time for any reason, and you may lose remaining credit, balance or content you bought.",
+        advice: "Don't keep large balances or credits on the account; top up only what you need, and keep your receipts."
+      },
+      short_notice_change: {
+        title: "Can change these terms at any time or on short notice",
+        detail: "Changes can take effect in less than a week, leaving you little time to react if you don't agree.",
+        advice: "Turn on policy monitoring in unveily to hear about changes right away. If you don't like the new terms, you can close your account or cancel your subscription."
+      },
+      broad_liability_exclusion: {
+        title: "Says it takes almost no responsibility for harm the service causes",
+        detail: "It refuses liability even for harm the company itself causes, not just for events beyond its control or your own mistakes, so getting compensation may be hard.",
+        advice: "Back up anything important yourself. Clauses like this are often unenforceable, so if you suffer a loss, ask a consumer protection agency."
+      },
+      perpetual_content_license: {
+        title: "Gets a permanent licence to the content you post",
+        detail: "The company can use your posts, photos or videos beyond running the service, for example in marketing or by selling them, with no end date, even after you leave.",
+        advice: "Don't upload photos or writing you wouldn't want used in ads or sold."
+      },
+      terms_ai_training: {
+        title: "May use the content you post to train AI",
+        detail: "Your posts, photos or conversations may be used to train AI models, which is hard to undo.",
+        advice: "Avoid posting sensitive content, and turn on the AI-training opt-out in the settings if there is one."
       }
     },
     consentCategoryLabels: {
@@ -915,6 +1005,30 @@ function nearbyText(sentence, match, radius) {
   return sentence.slice(Math.max(0, match.index - radius), match.index + match[0].length + radius);
 }
 
+// The user's data or content used to train AI models. Shared by the privacy
+// rule (ai_training) and the terms rule (terms_ai_training).
+const AI_TRAINING_MATCHER = {
+  patterns: [
+    /\b(?:train|trains|trained|training)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:models?|AI|artificial\s+intelligence|machine[- ]learning|algorithms?|LLMs?|neural\s+networks?)\b/giu,
+    /\b(?:AI|artificial\s+intelligence|machine[- ]learning|generative)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:train|trains|trained|training)\b/giu,
+    new RegExp(String.raw`(?:AI|인공\s*지능|머신\s*러닝|기계\s*학습|딥\s*러닝|언어\s*모델|LLM|모델|알고리즘)\)?(?:\s*(?:모델|서비스|기술|시스템|알고리즘))?(?:\s*(?:개발|개선|고도화)\s*(?:및|과|와|·|,))?\s*(?:의|을|를)?\s*(?:학습|훈련)(?=${KO_TRAINING_TAIL})`, "gu"),
+    // "모델 학습" is always model training, so any enumeration counts after it
+    // ("AI 모델 학습 및 추천 서비스에"); "알고리즘 학습" can be coding study.
+    /(?:모델|LLM)\s*의?\s*(?:학습|훈련)(?=\s*(?:및|·|,|\/|등(?:을|를|에|의|으로|\s))|(?:과|와)\s)/gu,
+    // "AI 모델을 학습합니다": a model as the object of the verb ("인공지능을
+    // 학습하는 강좌" and "알고리즘을 학습하는 강좌" are studying, so AI or
+    // 알고리즘 alone does not count here).
+    /(?:모델|LLM)\s*(?:을|를)\s*(?:학습|훈련)(?=하|합|할|한|해|했)/gu
+  ],
+  // The training input must be the user's data or content.
+  requires: [TRAINING_INPUT],
+  // Korean hypotheticals ("만약 … 경우") describe a rule, not a practice, and
+  // bans on users training AI with the site's content are not the site's use.
+  skip: new RegExp(`^\\s*(?:[①-⑳]\\s*)?(?:만약|만일)|${AGGREGATE_ONLY.source}|\\bprohibit\\w*|\\bmay\\s+not\\b|\\bmust\\s+not\\b|\\bagree\\s+not\\s+to\\b|행위`, "iu"),
+  // "Our staff are trained in privacy" is about people.
+  accept: (sentence, match) => !HUMAN_TRAINING_BEFORE.test(sentence.slice(Math.max(0, match.index - 40), match.index))
+};
+
 const PRIVACY_RISK_RULES = [
   {
     id: "sells_data",
@@ -1045,29 +1159,7 @@ const PRIVACY_RISK_RULES = [
     // Only when no sentence about retention anywhere names a concrete period.
     documentGuard: (bodySentences) => !bodySentences.some((sentence) => RETENTION_CONTEXT.test(sentence) && hasConcreteRetentionPeriod(sentence))
   },
-  {
-    id: "ai_training",
-    severity: "medium",
-    patterns: [
-      /\b(?:train|trains|trained|training)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:models?|AI|artificial\s+intelligence|machine[- ]learning|algorithms?|LLMs?|neural\s+networks?)\b/giu,
-      /\b(?:AI|artificial\s+intelligence|machine[- ]learning|generative)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:train|trains|trained|training)\b/giu,
-      new RegExp(String.raw`(?:AI|인공\s*지능|머신\s*러닝|기계\s*학습|딥\s*러닝|언어\s*모델|LLM|모델|알고리즘)\)?(?:\s*(?:모델|서비스|기술|시스템|알고리즘))?(?:\s*(?:개발|개선|고도화)\s*(?:및|과|와|·|,))?\s*(?:의|을|를)?\s*(?:학습|훈련)(?=${KO_TRAINING_TAIL})`, "gu"),
-      // "모델 학습" is always model training, so any enumeration counts after it
-      // ("AI 모델 학습 및 추천 서비스에"); "알고리즘 학습" can be coding study.
-      /(?:모델|LLM)\s*의?\s*(?:학습|훈련)(?=\s*(?:및|·|,|\/|등(?:을|를|에|의|으로|\s))|(?:과|와)\s)/gu,
-      // "AI 모델을 학습합니다": a model as the object of the verb ("인공지능을
-      // 학습하는 강좌" and "알고리즘을 학습하는 강좌" are studying, so AI or
-      // 알고리즘 alone does not count here).
-      /(?:모델|LLM)\s*(?:을|를)\s*(?:학습|훈련)(?=하|합|할|한|해|했)/gu
-    ],
-    // The training input must be the user's data or content.
-    requires: [TRAINING_INPUT],
-    // Korean hypotheticals ("만약 … 경우") describe a rule, not a practice, and
-    // bans on users training AI with the site's content are not the site's use.
-    skip: new RegExp(`^\\s*(?:[①-⑳]\\s*)?(?:만약|만일)|${AGGREGATE_ONLY.source}|\\bprohibit\\w*|\\bmay\\s+not\\b|\\bmust\\s+not\\b|\\bagree\\s+not\\s+to\\b|행위`, "iu"),
-    // "Our staff are trained in privacy" is about people.
-    accept: (sentence, match) => !HUMAN_TRAINING_BEFORE.test(sentence.slice(Math.max(0, match.index - 40), match.index))
-  },
+  { id: "ai_training", severity: "medium", ...AI_TRAINING_MATCHER },
   {
     id: "sensitive_health_location",
     severity: "medium",
@@ -1115,6 +1207,398 @@ const PRIVACY_POSITIVE_RULES = [
   },
   { id: "privacy_contact", test: ({ text }) => PRIVACY_OFFICER.test(text) && CONTACT_DETAIL.test(text) }
 ];
+
+// Terms-of-service rules (design §4). Same engine as the privacy rules; every
+// exception reads the clause that holds the match (clauseAt), not the whole
+// sentence, unless noted.
+const TERMS_OBJECT = /\b(?:terms|agreement|conditions|eula)\b|약관|이용\s*조건/iu;
+const CHANGE_WORD = /\b(?:chang|modif|amend|revis|updat|alter)\w*|변경|개정|수정/iu;
+const NOTICE_WORD = /\bnotif\w*|\bnotices?\b|\binform\w*|\bpost(?:s|ed|ing)?\b|\be-?mail\b|\bannounc\w*|\btake\s+effect\b|\beffective\b|공지|고지|통지|통보|알리|알려|안내|게시|효력|시행|적용/iu;
+const TERMS_WITHOUT_NOTICE = new RegExp(`${WITHOUT_NOTICE.source}|알리지\\s*(?:않고|아니하고)`, "iu");
+const MINOR_CHANGE = /\bminor\b|\bnon-?material\b|\bimmaterial\b|\beditorial\b|\btypo|사소한|경미한|단순\s*(?:오탈자|문구)/iu;
+// Unilateral timing for a terms change: at any time, whenever the company
+// wants, at its sole discretion, 언제든지, 임의로.
+const UNILATERAL_TIMING = /\bat\s+any\s+time\b|\bwhenever\s+(?:we|it|the\s+company)\s+(?:wants?|wish(?:es)?|chooses?|likes?|sees?\s+fit|deems?)\b|\b(?:in|at)\s+(?:our|its|the\s+company['’]s)\s+(?:sole\s+|absolute\s+|own\s+)?discretion\b|언제든(?:지)?|임의로/iu;
+const EN_DAY_COUNT_LONG = String.raw`(?:[7-9]|[1-9]\d{1,2}|seven|ten|fourteen|fifteen|twenty|thirty|forty[- ]five|sixty|ninety)(?:\s*\(\d+\))?`;
+const EN_DAY_COUNT_SHORT = String.raw`(?:[1-6]|one|two|three|four|five|six)(?:\s*\(\d\))?`;
+const enNoticePeriod = (count) => String.raw`\b${count}\s+(?:calendar\s+|business\s+|working\s+)?days?['’]?\s+(?:(?:advance|prior|written)\s+)*notice\b|\b${count}\s+(?:calendar\s+|business\s+|working\s+)?days?\s+(?:before|prior\s+to|in\s+advance|ahead)\b`;
+const koNoticePeriod = (count) => String.raw`(?<!\d)${count}\s*일\s*(?:이\s*)?전|(?<!\d)${count}\s*일\s*이상(?:의)?\s*(?:사전\s*)?(?:유예\s*)?(?:기간|예고)|(?<!\d)${count}\s*일\s*(?:이\s*)?(?:후|경과(?:한|된)?\s*(?:날|후|때))(?:부터|에)?\s*(?:효력|적용|시행)`;
+// A notice period of at least seven days (design: 7–30 day advance notice).
+const ADVANCE_PERIOD = new RegExp(`${enNoticePeriod(EN_DAY_COUNT_LONG)}|${koNoticePeriod(String.raw`(?:[7-9]|[1-9]\d{1,2})`)}`, "iu");
+const SHORT_PERIOD = new RegExp(`${enNoticePeriod(EN_DAY_COUNT_SHORT)}|\\b(?:24|48|72)\\s+hours?['’]?\\s+(?:(?:advance|prior|written)\\s+)*notice\\b|${koNoticePeriod("[1-6]")}`, "giu");
+const IMMEDIATE_EFFECT = /\b(?:take|takes|taking)\s+effect\s+(?:immediately|upon\s+posting|when\s+(?:they\s+are\s+|it\s+is\s+)?posted)\b|\b(?:effective|binding|apply|applies|become\s+effective|becomes\s+effective)\s+(?:immediately|upon\s+posting|as\s+soon\s+as\s+(?:they\s+are\s+|it\s+is\s+)?posted)\b|(?:공지|게시|고지|통지)(?:와|함과|하는\s*즉시|한\s*즉시)\s*(?:동시에\s*)?(?:바로\s*)?(?:효력|적용|시행)|(?:공지|게시|고지|통지)(?:한|된)\s*(?:날|때|시점)\s*(?:로)?부터\s*(?:바로\s*|즉시\s*)?(?:효력(?:이|을)?\s*(?:발생|생)|적용|시행)(?:합|됩|하며|한다|된다|되며)|즉시\s*(?:효력|적용|시행)/giu;
+
+// A change sentence that announces a notice period of at least seven days.
+function givesAdvanceNotice(sentence) {
+  return CHANGE_WORD.test(sentence) && NOTICE_WORD.test(sentence) && ADVANCE_PERIOD.test(sentence);
+}
+
+const EN_CHANGE_VERB = String.raw`(?:change|changes|changed|modify|modifies|modified|amend|amends|amended|revise|revises|revised|update|updates|updated|alter|alters|altered|replace|replaces|replaced)`;
+// The terms themselves are what changes: "modify this Agreement", "change, add
+// or remove portions of these Terms", "these Terms may be updated", "약관을 개정할".
+const TERMS_CHANGE_PATTERNS = [
+  new RegExp(String.raw`\b${EN_CHANGE_VERB}\b(?:[\s,]+[\w'’-]+){0,6}?[\s,]+(?:these|this|the|our|such)\s+(?:terms|agreement|conditions|eula)\b`, "giu"),
+  new RegExp(String.raw`\b(?:terms|agreement|conditions)\b(?:\s+[\w'’(),-]+){0,6}?\s+(?:may|can|will|shall|might|could|are|is)\s+(?:be\s+)?(?:\w+ly\s+)?(?:changed|modified|amended|revised|updated|altered|replaced)\b`, "giu"),
+  new RegExp(String.raw`(?:약관|이용\s*조건)(?:을|를|의|은|는|이)?\s*${KO_WORDS(4)}(?:변경|개정|수정)${KO_PREDICATE}`, "gu")
+];
+// "변경된 약관은 …", "Changes to these Terms …", "Any updated Terms …".
+const TERMS_CHANGE_NOUNS = /\b(?:changes|modifications|amendments|revisions|updates)\s+(?:to|of)\s+(?:these|this|the|our)\s+(?:terms|agreement|conditions)\b|\b(?:updated|revised|amended|modified|changed|new)\s+(?:terms|agreement)\b|(?:변경|개정|수정)(?:된|되는)?\s*(?:이용\s*)?약관|약관\s*(?:의\s*)?(?:변경|개정)/iu;
+const KO_WITHOUT_NOTICE_CHANGE = new RegExp(String.raw`(?:(?:사전\s*)?(?:공지|고지|통지|통보|안내|예고)\s*(?:없이|하지\s*(?:않고|아니하고))|알리지\s*(?:않고|아니하고))\s*${KO_WORDS(4)}(?:변경|개정|수정)${KO_PREDICATE}`, "gu");
+
+// The clause that holds the match's predicate (see negationIndex).
+function matchClause(sentence, match) {
+  return clauseAt(sentence, negationIndex(match));
+}
+
+// Arbitration (ruling R3): only mandatory arbitration together with a class
+// waiver is a risk. The two may sit in different sentences of the document.
+// A sentence that itself lets the user opt out of arbitration describes an
+// optional arbitration, not a mandatory one.
+const ARBITRATION_OPT_OUT = /\bopt(?:\s|-)?out\s+of\s+(?:this\s+|the\s+|binding\s+)*arbitration\b|\bopt(?:\s|-)?out\b[^.;]{0,80}\bwithin\s+\S+\s+(?:\(\d+\)\s+)?days\b|중재[^.]{0,40}거부할\s*수/iu;
+const NOTHING_IN_TERMS = /^\s*nothing\s+in\b/iu;
+const notNothingClause = (sentence, match) => !NOTHING_IN_TERMS.test(clauseAt(sentence, match.index));
+const MANDATORY_ARBITRATION = {
+  patterns: [
+    /\b(?:binding|mandatory|compulsory)\s+(?:individual\s+)?arbitration\b/giu,
+    /\b(?:resolved|settled|decided|determined|heard)\s+(?:exclusively\s+|solely\s+|only\s+)?(?:by|through|in|via)\s+(?:final\s+and\s+binding\s+|binding\s+|final\s+)?(?:individual\s+)?arbitration\b/giu,
+    /\b(?:must|shall|will)\s+be\s+arbitrated\b|\bagree(?:s|d)?\s+to\s+arbitrate\b/giu,
+    /\brequires?\s+(?:the\s+use\s+of\s+)?arbitration\b/giu,
+    /\bsubmit\s+(?:all\s+|any\s+)?(?:disputes?|claims?)\s+to\s+(?:final\s+and\s+)?(?:binding\s+)?arbitration\b/giu,
+    /(?:구속력\s*(?:있는|이\s*있는)\s*)?중재(?:에\s*의하여|에\s*의해|로|를\s*통(?:해|하여))\s*(?:만\s*)?(?:최종\s*(?:적으로\s*)?)?(?:해결|처리|종결)/gu
+  ],
+  skip: ARBITRATION_OPT_OUT,
+  // "…중재로 해결할 수 있습니다" offers arbitration as an option.
+  accept: (sentence, match) => notNothingClause(sentence, match) && !/할\s*수\s*있/u.test(matchClause(sentence, match))
+};
+const CLASS_WAIVER = {
+  variants: [
+    {
+      patterns: [
+        /\bwaiv(?:e|es|ed|ing|er)\b[^.;]{0,80}?\bclass\b/giu,
+        /\bclass[- ](?:action|arbitration)s?\b[^.;]{0,40}?\bwaive/giu,
+        /\bgiv(?:e|ing)\s+up\b[^.;]{0,60}?\bclass\b/giu,
+        /\b(?:on\s+an|in\s+(?:an?|your|their|its))\s+individual\s+(?:basis|capacity)\b/giu,
+        /\bindividual\s+(?:\(not\s+class\)\s+)?arbitration\b/giu,
+        /\b(?:rather\s+than|instead\s+of)\b[^.;]{0,60}?\bclass\s+(?:actions?|arbitrations?|proceedings?)\b/giu,
+        /(?:집단|단체|공동)\s*소송[^.]{0,30}?포기/gu
+      ],
+      skip: /\bopt(?:\s|-)?out\b/iu,
+      // A bare "Class Action Waiver" heading line is not the waiver itself.
+      accept: (sentence, match) => notNothingClause(sentence, match) && sentence.split(/\s+/u).length > 6
+    },
+    {
+      // Worded negatively by nature: "not in a class", "may not bring … class".
+      patterns: [
+        /\bnot\s+(?:as\s+(?:a\s+)?(?:plaintiff|class\s+member)[^.;]{0,40}?\s+)?in\s+(?:a|any)\s+(?:purported\s+)?class\b/giu,
+        /\b(?:may|can|shall|will)\s+not\s+(?:bring|participate|proceed|join|be\s+(?:a\s+)?(?:party|member))\b[^.;]{0,80}?\bclass\b/giu,
+        /\bneither\s+(?:party|you\s+nor\s+we|you\s+nor\s+the\s+company)\s+(?:may|shall|will)\b[^.;]{0,80}?\bclass\b/giu,
+        /\bno\s+class\s+(?:actions?|arbitrations?|proceedings?)\b/giu,
+        /\bclass\s+(?:actions?|arbitrations?|proceedings?|claims?)\b[^.;]{0,40}?\b(?:are|is|will\s+be|shall\s+be)\s+not\s+(?:permitted|allowed|available)\b/giu,
+        /(?:집단|단체|공동)\s*소송[^.]{0,20}?(?:제기하지|참여하지|제기할\s*수\s*없|참여할\s*수\s*없)/gu
+      ],
+      skip: /\bopt(?:\s|-)?out\b/iu,
+      ignoreNegation: true,
+      accept: notNothingClause
+    }
+  ]
+};
+// An opt-out window for the arbitration agreement itself (not for a later
+// change to it): the opt-out sentence, with a period in days in it or in the
+// next sentence. Only changes the advice; the risk stays (ruling R3 applies
+// to a sentence that itself offers the opt-out).
+const OPT_OUT_OF_ARBITRATION = /\bopt(?:\s|-)?out\b[^.;]{0,120}?\barbitration\b|\barbitration\b[^.;]{0,120}?\bopt(?:\s|-)?out\b|중재[^.]{0,60}?거부/iu;
+// The user is the one who opts out ("You may opt out …", "You have the right
+// to opt out …", "이용자는 … 거부할 수"), not the company opting a case out.
+const USER_OPTS_OUT = /\byou\b[^.;]{0,60}?\bopt(?:\s|-)?out\b|(?:이용자|회원|귀하)(?:은|는|가|이)?[^.]{0,60}?거부/iu;
+const OPT_OUT_WINDOW = /\b(?:within|no\s+later\s+than)\s+(?:\w+\s+)?(?:\(\d+\)\s+)?(?:calendar\s+)?days\b|\d+\s*일\s*(?:이내|안에|내)/iu;
+// Opt-outs of a later change, or inside a mass-arbitration or mediation stage,
+// are not a window for the user's own agreement.
+const NOT_OWN_AGREEMENT = /\bmass\b|\bbatch|\bmediation\b|\bbellwether\b/iu;
+const ownAgreementContext = (sentence) => !CHANGE_WORD.test(sentence) && !NOT_OWN_AGREEMENT.test(sentence);
+function hasArbitrationOptOutWindow(sentences) {
+  return sentences.some((sentence, index) => {
+    if (!OPT_OUT_OF_ARBITRATION.test(sentence) || !USER_OPTS_OUT.test(sentence) || !ownAgreementContext(sentence)) return false;
+    const next = sentences[index + 1] || "";
+    return OPT_OUT_WINDOW.test(sentence) || (OPT_OUT_WINDOW.test(next) && ownAgreementContext(next));
+  });
+}
+
+// Venue: the company's own seat as the court, unless the clause also offers
+// the consumer's court or only covers foreign residents or business users.
+const CONSUMER_COURT_ALTERNATIVE = /(?:이용자|회원|고객|소비자)(?:의)?\s*(?:주소|거소)|\byour\s+(?:usual\s+|habitual\s+)?(?:place\s+of\s+)?(?:residence|domicile)\b|\bwhere\s+you\s+(?:normally\s+|usually\s+)?(?:live|reside)\b/iu;
+const VENUE_LIMITED_SCOPE = /외국|해외|국외|분명하지|\bbusiness\s+(?:users?|customers?)\b|\bnon-?consumers?\b|\bif\s+you\s+are\s+(?:a\s+)?business\b|\boutside\s+(?:of\s+)?(?:the\s+)?(?:EU|European|United|Korea)/iu;
+const companySeatVenue = (exclusive) => (sentence, match) => {
+  const clause = clauseAt(sentence, negationIndex(match));
+  return exclusive.test(clause) && !CONSUMER_COURT_ALTERNATIVE.test(clause) && !VENUE_LIMITED_SCOPE.test(clause);
+};
+const COMPANY_SEAT = String.raw`(?:registered\s+office|principal\s+place\s+of\s+business|headquarters|head\s+office|seat|principal\s+office)`;
+
+// Termination at will (company, any time / any reason / sole discretion) with
+// forfeiture of paid content, balance or credit, in the same sentence or in
+// the next sentence when that one talks about the termination.
+const AT_WILL = /\bat\s+any\s+time\b|\bfor\s+any\s+(?:or\s+no\s+)?reason\b|\bfor\s+no\s+reason\b|\bwith(?:out|\s+or\s+without)\s+(?:cause|reason)\b|\b(?:in|at)\s+(?:our|its|the\s+company['’]s)\s+(?:sole|absolute|own)\s+discretion\b|언제든(?:지)?|임의로|(?:특별한\s*|아무런\s*)?(?:사유|이유)\s*(?:없이|를\s*불문)/iu;
+const STRONG_AT_WILL = /\bfor\s+any\s+(?:or\s+no\s+)?reason\b|\bfor\s+no\s+reason\b|\bwith(?:out|\s+or\s+without)\s+(?:cause|reason)\b|\bincluding\s+(?:but\s+not\s+limited\s+to\s+)?(?:if|when|where|for)\b|임의로|(?:사유|이유)\s*(?:없이|를\s*불문)/iu;
+// "…if you violate", "if we believe you have breached", "users who have been
+// found…", "위반한 경우": termination for cause.
+const FOR_CAUSE = /\bif\s+(?:(?:we|the\s+company)\s+(?:reasonably\s+)?(?:believe|suspect|determine|find|conclude)s?\s+(?:that\s+)?)?(?:you|your\s+account)\b|\bwho\s+(?:have|has|are|were)\b|(?:위반|부정\s*이용|도용)[^.]{0,20}(?:경우|시)/iu;
+const USER_ACTS = /\byou\s+(?:may|can|are\s+able\s+to|have\s+the\s+right\s+to)\b[^.;]{0,40}$|(?:회원|이용자)(?:은|는|이|가)\s*(?:[^\s.]{1,20}\s+){0,3}$/iu;
+const FORFEITURE = /\bforfeit\w*|\b(?:lose|lost|loses)\s+(?:access\s+to\s+)?(?:any\s+|all\s+|your\s+)?(?:unused|remaining|purchased|paid|prepaid|outstanding|accrued)\b|\bno\s+refunds?\b|\bnot\s+(?:be\s+)?(?:entitled\s+to|eligible\s+for|receive|get)\s+(?:a\s+|any\s+)?refunds?\b|\bwithout\s+(?:a\s+|any\s+)?refunds?\b|\bnon-?refundable\b|\b(?:will|do|does|shall)\s+not\s+(?:refund|issue\s+(?:a\s+|any\s+)?refunds?|provide\s+(?:a\s+|any\s+)?refunds?)\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:소멸|환불(?:하지|되지|받을\s*수\s*없|이\s*불가|\s*불가)|반환(?:하지|되지)|몰수)/iu;
+const PAID_VALUE = /\b(?:already\s+paid|prepaid|paid\s+(?:fees|amounts?|content|subscriptions?)|fees|unused|remaining|balances?|credits?)\b|잔액|충전금|포인트|캐시|이용권|유료/iu;
+const ABOUT_TERMINATION = /\b(?:upon|on|after|following|in\s+the\s+event\s+of)\s+(?:such\s+|any\s+)?(?:termination|suspension|closure|cancell?ation)\b|\bif\s+(?:we|the\s+company)\s+(?:terminate|suspend|close|cancel)|\bwhen\s+(?:your\s+)?account\s+is\s+(?:terminated|closed|suspended)|(?:해지|정지|종료|삭제)\s*(?:시|되는\s*경우|된\s*경우|하는\s*경우)|이\s*경우/iu;
+
+// Liability: a total exclusion beyond force majeure or user fault — any
+// damages "whatsoever" / "of any kind", or arising from the user's use of (or
+// access to) the service as a whole, not from one narrow cause such as "the
+// unauthorized use of your account"; any direct damages with no liability cap
+// anywhere; 어떠한·일체의 책임 for using the service.
+const BROAD_SCOPE_AFTER = /^\s*(?:(?:or|and)\s+\w+\s+)?(?:of\s+any\s+(?:kind|nature)|whatsoever|howsoever)|^[^.;]{0,100}?\b(?:arising|resulting|caused|related|relating|in\s+connection|that\s+may\s+arise|incurred)\b[^.;]{0,30}?\b(?:your|the|any)\s+(?:use\s+(?:of|or\s+inability\s+to\s+use)|access\s+to|inability\s+to\s+use|reliance\s+on)\s+(?:(?:the|our|this|any)\s+)?(?:(?:of\s+)?(?:the|our)\s+)?(?:[\w-]+\s+)?(?:services?|site|website|platform|apps?|applications?|materials|content|software)\b/iu;
+const LIABILITY_SCOPED = /\bthird[- ]part(?:y|ies)\b|\bother\s+users\b|\b(?:events?|circumstances?|causes?)\s+(?:beyond|outside)\b|\bforce\s+majeure\b/iu;
+const LIABILITY_CAP = /\bliability\b[^.;]{0,120}?\b(?:exceed|exceeds|be\s+limited\s+to|is\s+limited\s+to|shall\s+not\s+be\s+more\s+than)\b[^.;]{0,120}?(?:[$€£₩]\s?\d|\d+\s*(?:dollars|USD|EUR|euros?|원)|\bamounts?\s+(?:that\s+)?(?:you\s+)?(?:have\s+)?paid|\bfees?\s+(?:that\s+)?(?:you\s+)?(?:have\s+)?paid|\bgreater\s+of|\blesser\s+of|\b(?:one|two|five)\s+(?:hundred|thousand))|(?:손해\s*배상|배상\s*책임)[^.]{0,40}(?:한도|상한|초과하지)/iu;
+const KO_SERVICE_SCOPE = /서비스\s*(?:의\s*)?(?:이용|사용|제공)?\s*(?:과|와|에)?\s*(?:관련(?:하여|된|한)?|관하여|관한|따른|으로\s*(?:인하여|인한|발생)|로\s*(?:인하여|인한|발생))|서비스를\s*(?:이용|사용)(?:하여|하며|함으로써|하면서|하는\s*(?:과정|중))/u;
+const KO_LIABILITY_SCOPED = /천재지변|불가항력|귀책\s*사유|(?<!중대한\s{0,2}|중\s{0,2})과실|무료|제\s*3\s*자|타인|다른\s*(?:이용자|회원)|이용자\s*(?:상호|간)|회원\s*(?:상호|간)|판매자|통신\s*판매\s*중개|게시물|링크|연결|피연결|법령에\s*(?:특별한\s*)?(?:규정|정함)|관련\s*법(?:령)?에\s*특별한/u;
+const DAMAGE_TYPE_EXCLUSION = /\b(?:indirect|consequential|incidental|special|punitive|exemplary)\b[^.;]{0,80}\bdamages\b|간접\s*손해|특별\s*손해|결과적\s*손해|징벌적\s*손해/iu;
+const LIABILITY_WORD = /\bliab\w*|\bresponsib\w*|책임|면책|배상/iu;
+
+// Content licence: perpetual or irrevocable, granted by the user, over the
+// user's content, and not limited to running the service.
+const USER_GRANTS = /\b(?:you|users?|members?)\b[^.;]{0,80}?\bgrant\w*\b|\bby\s+(?:posting|submitting|uploading|sharing)\b|(?:이용자|회원)(?:은|는|이|가)[^.]{0,80}?(?:부여|허락|허용|동의)/iu;
+const USER_CONTENT = /\b(?:your|user|such)\s+(?:content|submissions?|materials?|posts?|photos?|videos?|works?)\b|\b(?:content|materials?|anything)\s+(?:that\s+)?you\s+(?:post|submit|upload|share|provide|create)\b|\bsubmissions?\b|\buser[- ]generated\b|게시물|콘텐츠|저작물|이용자가\s*(?:올린|작성한|게시한)/iu;
+const SERVICE_ONLY_LICENCE = /\b(?:solely|only|exclusively)\s+(?:for\s+(?:the\s+(?:limited\s+)?purposes?\s+of\s+)?|to\s+|as\s+(?:needed|necessary)\s+to\s+)(?:operat|provid|run|host|deliver|maintain|improv|display|stor)|서비스\s*(?:의\s*)?(?:운영|제공)[^.]{0,20}(?:한하여|한정|에만|범위\s*내)/iu;
+const BROAD_LICENCE_USE = /\bsell\w*|\bsold\b|\bresell|\bmarketing\b|\badvertis\w*|\bcommercial\w*|\bany\s+(?:purpose|manner|media)\b|\binternal\s+purposes\b|판매|광고|마케팅|상업/iu;
+
+// Refunds and withdrawal with a concrete period.
+const REFUND_WORD = /\brefund\w*|환불|환급|청약\s*철회/iu;
+
+const TERMS_RISK_RULES = [
+  {
+    id: "forced_arbitration",
+    severity: "high",
+    find: ({ body }) => {
+      if (!findRuleMatch(CLASS_WAIVER, body)) return null;
+      // Evidence: prefer a full sentence over a title-like line such as
+      // "Binding arbitration agreement and class action waiver".
+      return findRuleMatch(MANDATORY_ARBITRATION, body.filter((sentence) => /[.!?。]$/u.test(sentence))) ||
+        findRuleMatch(MANDATORY_ARBITRATION, body);
+    },
+    adviceVariant: ({ body }) => (hasArbitrationOptOutWindow(body) ? "adviceOptOut" : "advice")
+  },
+  {
+    id: "company_seat_venue",
+    severity: "high",
+    variants: [
+      {
+        patterns: [/(?:회사|당사|본사)\s*(?:의\s*)?(?:본사|본점|주(?:된)?\s*사무소|사무소|영업소)?\s*(?:의\s*)?(?:소재지|주소지?)\s*(?:를|을)?\s*(?:관할\s*하는|관할)\s*(?:지방\s*)?법원/gu],
+        accept: companySeatVenue(/전속\s*관할|관할\s*법원|관할법원|관할로|법원으로|법원에\s*(?:제기|제소)/u)
+      },
+      {
+        // A fixed named court as the exclusive venue (서울중앙지방법원 전속관할):
+        // under 약관규제법 §14 the same as the company's seat for a consumer.
+        patterns: [/(?<![가-힣])[가-힣]{2,8}지방\s*법원(?:\s*[가-힣]{1,8}지원)?\s*(?:을|를|으로|의|이)?\s*(?:제\s*1\s*심\s*)?(?:의\s*)?전속\s*(?:적\s*)?관할/gu],
+        accept: companySeatVenue(/전속/u)
+      },
+      {
+        patterns: [
+          new RegExp(String.raw`\b(?:courts?|tribunals?)\b[^.;]{0,60}?\b(?:where|in\s+which)\s+(?:the\s+company|we|it)\s+(?:has|have|is|are)\s+(?:its\s+|our\s+)?(?:${COMPANY_SEAT}|domiciled|incorporated)\b`, "giu"),
+          new RegExp(String.raw`\b(?:courts?|tribunals?)\b[^.;]{0,60}?\b(?:where|in\s+which)\s+(?:our|the\s+company['’]s|its)\s+${COMPANY_SEAT}\s+(?:is|are)\b`, "giu"),
+          new RegExp(String.raw`\b(?:courts?|tribunals?)\s+(?:of|at|for|in)\s+(?:the\s+)?(?:place\s+of\s+|location\s+of\s+)?(?:our|the\s+company['’]s|its)\s+(?:${COMPANY_SEAT}|domicile)\b`, "giu")
+        ],
+        // "Any claim that is not subject to arbitration must be brought …":
+        // the negation belongs to a relative clause, not to the venue.
+        ignoreNegation: true,
+        accept: companySeatVenue(/\bexclusive\w*|\bonly\b|\bsolely\b|\bmust\b|\bshall\b|\bwill\b/iu)
+      }
+    ]
+  },
+  {
+    id: "terms_change_without_notice",
+    severity: "high",
+    variants: [
+      {
+        patterns: TERMS_CHANGE_PATTERNS,
+        requires: [TERMS_WITHOUT_NOTICE],
+        accept: (sentence, match) => {
+          const clause = matchClause(sentence, match);
+          return TERMS_WITHOUT_NOTICE.test(clause) && TERMS_OBJECT.test(`${clause} ${match[0]}`) && !MINOR_CHANGE.test(clause);
+        }
+      },
+      {
+        // "알리지 않고 약관을 개정할": the without-notice phrase ends its own clause.
+        patterns: [KO_WITHOUT_NOTICE_CHANGE],
+        accept: (sentence, match) => {
+          const clause = matchClause(sentence, match);
+          return TERMS_OBJECT.test(`${clause} ${match[0]}`) && !MINOR_CHANGE.test(clause);
+        }
+      }
+    ]
+  },
+  {
+    id: "termination_forfeiture",
+    severity: "high",
+    patterns: [
+      /\b(?:terminate|terminates|suspend|suspends|close|closes|cancel|cancels|disable|disables|deactivate|deactivates|delete|deletes|ban|bans|revoke|revokes)\b(?:[\s,]+[\w'’/-]+){0,4}?[\s,]+(?:your\s+|the\s+|any\s+)?(?:accounts?|access|membership|subscription|use\s+of\s+the\s+service)\b/giu,
+      /\b(?:your\s+)?(?:account|access|membership|subscription)\s+(?:may|can|will|could)\s+be\s+(?:\w+\s+(?:or|and)\s+)?(?:terminated|suspended|closed|cancell?ed|disabled|deleted|revoked)\b/giu,
+      new RegExp(String.raw`(?:계정|이용\s*계약|회원\s*자격|서비스\s*이용|이용\s*자격)(?:을|를|의)?\s*${KO_WORDS(3)}(?:해지|정지|중단|삭제|박탈|상실|종료)(?:시키|시킬|시킵|하|할|합|해)`, "gu")
+    ],
+    accept: (sentence, match, { sentences, index }) => {
+      const clause = matchClause(sentence, match);
+      if (!AT_WILL.test(clause)) return false;
+      if (FOR_CAUSE.test(clause) && !STRONG_AT_WILL.test(clause)) return false;
+      if (USER_ACTS.test(sentence.slice(Math.max(0, match.index - 60), match.index))) return false;
+      const next = sentences[index + 1] || "";
+      return FORFEITURE.test(sentence) || ((ABOUT_TERMINATION.test(next) || PAID_VALUE.test(next)) && FORFEITURE.test(next));
+    }
+  },
+  {
+    id: "short_notice_change",
+    severity: "medium",
+    variants: [
+      {
+        // "We may change these Terms at any time" (or whenever it wants) with no
+        // notice period, when
+        // the document promises no advance notice anywhere.
+        patterns: TERMS_CHANGE_PATTERNS,
+        skip: TERMS_WITHOUT_NOTICE,
+        documentGuard: (sentences) => !sentences.some(givesAdvanceNotice),
+        accept: (sentence, match) => {
+          const clause = matchClause(sentence, match);
+          return UNILATERAL_TIMING.test(clause) && !ADVANCE_PERIOD.test(sentence) && !MINOR_CHANGE.test(clause);
+        }
+      },
+      {
+        // Changes that apply immediately on posting, or after less than 7 days.
+        patterns: [IMMEDIATE_EFFECT, SHORT_PERIOD],
+        accept: (sentence, match) => {
+          const clause = matchClause(sentence, match);
+          return TERMS_OBJECT.test(clause) && (CHANGE_WORD.test(clause) || TERMS_CHANGE_NOUNS.test(clause)) && !ADVANCE_PERIOD.test(clause);
+        }
+      }
+    ]
+  },
+  {
+    id: "broad_liability_exclusion",
+    severity: "medium",
+    variants: [
+      {
+        patterns: [
+          /\b(?:not|never|no\s+event|no\s+case|no\s+circumstances?)\b[^.;]{0,140}?\b(?:liable|responsible)\b[^.;]{0,40}?\bfor\s+any\s+(?:and\s+all\s+)?(?:loss(?:es)?|damages?|harm|injur(?:y|ies)|claims?)\b/giu,
+          /\b(?:accept|accepts|assume|assumes|bear|bears|have|has)\s+no\s+(?:responsibility\s+(?:or|and)\s+)?liability\b[^.;]{0,40}?\bfor\s+any\s+(?:loss(?:es)?|damages?|harm|injur(?:y|ies)|claims?)\b/giu
+        ],
+        ignoreNegation: true,
+        accept: (sentence, match) => {
+          const end = match.index + match[0].length;
+          return BROAD_SCOPE_AFTER.test(sentence.slice(end, end + 160)) && !LIABILITY_SCOPED.test(clauseAt(sentence, match.index));
+        }
+      },
+      {
+        // Direct damages excluded too, and no liability cap anywhere.
+        patterns: [/\b(?:liable|responsible)\b[^.;]{0,60}?\bfor\s+any\s+(?:\(\w+\)\s*)?direct\s*(?:,|\s+or\b|\s+and\b)/giu],
+        ignoreNegation: true,
+        documentGuard: (sentences) => !sentences.some((sentence) => LIABILITY_CAP.test(sentence))
+      },
+      {
+        patterns: [
+          /(?:어떠한|일체(?:의)?|모든)\s*(?:법적\s*)?(?:손해\s*)?(?:배상\s*)?책임(?:도|을|이)?\s*(?:지지|부담하지|없)/gu,
+          /(?:모든|일체의)\s*손해[^.]{0,30}?책임(?:을|이|도)?\s*(?:지지|부담하지|없)/gu
+        ],
+        ignoreNegation: true,
+        // The scope modifies 손해 and comes before it, possibly across a
+        // "…이용하며" connective ("서비스를 이용하며 입은 손해에 대하여 일체 …");
+        // carve-outs count only in the clause of the exclusion itself.
+        accept: (sentence, match) => {
+          const lead = sentence.slice(Math.max(0, match.index - 120), match.index + match[0].length);
+          return KO_SERVICE_SCOPE.test(lead) && !KO_LIABILITY_SCOPED.test(clauseAt(sentence, match.index));
+        }
+      }
+    ]
+  },
+  {
+    id: "perpetual_content_license",
+    severity: "medium",
+    patterns: [
+      /\b(?:perpetual|irrevocable)\b[^.;]{0,160}?\b(?:licen[cs]es?|rights?)\b/giu,
+      /(?:영구적|영구히|무기한|기간\s*(?:의\s*)?제한\s*없이|철회할\s*수\s*없|취소\s*불가능)[^.]{0,60}?(?:이용|사용|활용|라이선스|권리)/gu
+    ],
+    requires: [USER_GRANTS, USER_CONTENT],
+    accept: (sentence) => !SERVICE_ONLY_LICENCE.test(sentence) || BROAD_LICENCE_USE.test(sentence)
+  },
+  { id: "terms_ai_training", severity: "medium", ...AI_TRAINING_MATCHER }
+];
+
+const TERMS_POSITIVE_RULES = [
+  {
+    id: "consumer_domicile_court",
+    suppressedBy: ["company_seat_venue"],
+    rule: {
+      patterns: [
+        /(?:이용자|회원|고객|소비자)(?:의)?\s*(?:주소|주소지|거소)\s*(?:에\s*의하고|에\s*의함|를\s*관할\s*하는|지?\s*관할)/gu,
+        /\bcourts?\b[^.;]{0,60}?\b(?:where|in\s+which)\s+you\s+(?:normally\s+|usually\s+|habitually\s+)?(?:live|reside)\b|\bcourts?\s+of\s+your\s+(?:usual\s+|habitual\s+)?(?:place|country|state)\s+of\s+residence\b|\byour\s+local\s+courts?\b/giu
+      ]
+    }
+  },
+  {
+    id: "advance_notice",
+    suppressedBy: ["terms_change_without_notice"],
+    test: ({ body }) => body.some(givesAdvanceNotice)
+  },
+  {
+    id: "refund_rules",
+    rule: {
+      patterns: [
+        /(?:청약\s*철회|환불|환급|반품)[^.]{0,80}?(?<!\d)\d+\s*(?:영업\s*)?일\s*(?:이내|내|안에|까지)|(?<!\d)\d+\s*(?:영업\s*)?일\s*(?:이내|내|안에)[^.]{0,80}?(?:청약\s*철회|환불|환급|반품)/gu,
+        /\b(?:refund\w*|cancel\w*|withdraw\w*|return)\b[^.;]{0,80}?\bwithin\s+(?:\w+\s+)?(?:\(\d+\)\s+)?(?:business\s+|calendar\s+|working\s+)?days\b|\bwithin\s+(?:\w+\s+)?(?:\(\d+\)\s+)?(?:business\s+|calendar\s+|working\s+)?days\b[^.;]{0,80}?\brefund\w*/giu
+      ],
+      requires: [REFUND_WORD]
+    }
+  },
+  {
+    id: "statutory_liability_only",
+    suppressedBy: ["broad_liability_exclusion"],
+    // Untrue next to an exclusion of indirect or consequential damages.
+    test: ({ body }) =>
+      !body.some((sentence) => LIABILITY_WORD.test(sentence) && DAMAGE_TYPE_EXCLUSION.test(sentence)) &&
+      Boolean(findRuleMatch({
+        patterns: [
+          /(?:천재지변|불가항력|(?:이용자|회원)(?:의)?\s*(?:고의|과실|귀책\s*사유))[^.]{0,80}?(?:책임(?:이|을)?\s*(?:면제|지지|부담하지|없)|면책)/gu,
+          /\b(?:events?|circumstances?|causes?)\s+(?:beyond|outside)\s+(?:of\s+)?(?:our|its|the\s+company['’]s)\s+(?:reasonable\s+)?control\b|\bforce\s+majeure\b/giu
+        ],
+        requires: [LIABILITY_WORD],
+        ignoreNegation: true
+      }, body))
+  }
+];
+
+// Terms text often hard-wraps ALL CAPS paragraphs ("… WILL NOT BE LIABLE FOR
+// ANY\nDAMAGES OF ANY KIND …"). A line that ends in a function word cannot end
+// a sentence or a heading, so it is joined with the next line.
+const WRAPPED_ON_FUNCTION_WORD = /\b(an|the|any|all|of|to|for|and|or|nor|in|on|by|with|through|via|into|under|than|that|is|are|be|not|no|from|as|at|its|your|our|including|such|may|will|shall|must|would|should|whether)[ \t]*\r?\n[ \t]*(?=[A-Za-z(])/giu;
+
+function termsRuleSentences(text) {
+  return policyRuleSentences(text.replace(WRAPPED_ON_FUNCTION_WORD, "$1 "));
+}
+
+function findTermsRisks(ruleSentences) {
+  return TERMS_RISK_RULES.flatMap((rule) => {
+    const hit = rule.find ? rule.find(ruleSentences) : findRuleMatch(rule, ruleSentences.body);
+    if (!hit) return [];
+    const adviceKey = rule.adviceVariant ? rule.adviceVariant(ruleSentences) : "advice";
+    return [{
+      id: rule.id,
+      severity: rule.severity,
+      title: riskRuleLabel(rule.id),
+      detail: riskRuleDetail(rule.id),
+      advice: tA(`riskRuleTexts.${rule.id}.${adviceKey}`) || riskRuleAdvice(rule.id),
+      evidence: evidenceSentence(hit.sentence, hit.match)
+    }];
+  });
+}
+
+function findTermsPositives(ruleSentences, risks) {
+  const riskIds = new Set(risks.map((risk) => risk.id));
+  return TERMS_POSITIVE_RULES
+    .filter((rule) => !(rule.suppressedBy || []).some((id) => riskIds.has(id)))
+    .filter((rule) => (rule.test ? rule.test(ruleSentences) : Boolean(findRuleMatch(rule.rule, ruleSentences.body))))
+    .map((rule) => ({ id: rule.id, title: positiveRuleLabel(rule.id) }));
+}
 
 const KNOWN_TRACKER_DOMAINS = [
   "google-analytics.com",
@@ -1598,7 +2082,12 @@ function negationIndex(match) {
   return /[가-힣]/u.test(match[0]) ? match.index + match[0].length - 1 : match.index;
 }
 
-function matchVariant(variant, sentence, negated) {
+// `accept(sentence, match, context)` gets { sentences, index } so a rule can
+// look at the next sentence. A variant with `ignoreNegation` states something
+// that is worded negatively by nature ("we are not liable for …", "not in a
+// class action"), so clause negation does not reverse it. A variant's
+// `documentGuard(sentences)` must hold for the variant to run at all.
+function matchVariant(variant, sentence, negated, context) {
   if (variant.requires && !variant.requires.every((pattern) => pattern.test(sentence))) return null;
   if (variant.skip && variant.skip.test(sentence)) return null;
   for (const pattern of variant.patterns) {
@@ -1609,8 +2098,8 @@ function matchVariant(variant, sentence, negated) {
       // Retry from the next character: a rejected (e.g. negated) match must not
       // swallow a later affirmative one that starts inside its span.
       pattern.lastIndex = match.index + 1;
-      if (variant.accept && !variant.accept(sentence, match)) continue;
-      if (isNegatedMatch(sentence, negationIndex(match)) !== negated) continue;
+      if (variant.accept && !variant.accept(sentence, match, context)) continue;
+      if (!variant.ignoreNegation && isNegatedMatch(sentence, negationIndex(match)) !== negated) continue;
       return { sentence, match };
     }
   }
@@ -1618,10 +2107,11 @@ function matchVariant(variant, sentence, negated) {
 }
 
 function findRuleMatch(rule, sentences, negated = false) {
-  const variants = rule.variants || [rule];
-  for (const sentence of sentences) {
+  const variants = (rule.variants || [rule])
+    .filter((variant) => !variant.documentGuard || variant.documentGuard(sentences));
+  for (let index = 0; index < sentences.length; index += 1) {
     for (const variant of variants) {
-      const hit = matchVariant(variant, sentence, negated);
+      const hit = matchVariant(variant, sentences[index], negated, { sentences, index });
       if (hit) return hit;
     }
   }
@@ -1824,8 +2314,25 @@ function findDataCategories(text) {
 
 function policyDocumentKind(title, text) {
   const kind = detectDocumentKind({ title, text });
-  // Until terms rules exist, anything not clearly terms is judged as privacy.
+  // Anything not clearly terms is judged as a privacy policy.
   return kind === "terms" ? "terms" : "privacy";
+}
+
+// Terms of service are judged on their own scale (design §4); privacy
+// policies by user-hostile data practices (§3). Data categories are listed
+// for privacy policies only.
+function judgePolicyText(kind, text) {
+  if (kind === "terms") {
+    const ruleSentences = termsRuleSentences(text);
+    const risks = findTermsRisks(ruleSentences);
+    return { dataCategories: [], risks, positives: findTermsPositives(ruleSentences, risks) };
+  }
+  const ruleSentences = policyRuleSentences(text);
+  return {
+    dataCategories: findDataCategories(text),
+    risks: findPrivacyRisks(ruleSentences),
+    positives: findPrivacyPositives(text, ruleSentences)
+  };
 }
 
 // `truncated` lets a caller that already cut the text to the limit (page
@@ -1870,10 +2377,9 @@ export function analyzePolicy(inputText, { title = "", truncated: callerTruncate
   }
 
   const policySections = extractPolicySections(text);
-  const dataCategories = findDataCategories(text);
-  const ruleSentences = policyRuleSentences(text);
-  const risks = findPrivacyRisks(ruleSentences).sort((a, b) => riskRank(b.severity) - riskRank(a.severity));
-  const positives = findPrivacyPositives(text, ruleSentences);
+  const judged = judgePolicyText(kind, text);
+  const { dataCategories, positives } = judged;
+  const risks = judged.risks.sort((a, b) => riskRank(b.severity) - riskRank(a.severity));
   const level = levelFromRisks(risks);
 
   return {
@@ -1891,7 +2397,7 @@ export function analyzePolicy(inputText, { title = "", truncated: callerTruncate
     risks,
     positives,
     policySections,
-    summary: buildSummary(level, dataCategories, risks, positives)
+    summary: buildSummary(level, dataCategories, risks, positives, kind)
   };
 }
 
@@ -2943,13 +3449,14 @@ function analyzeUsPolicyRequirements(policySections, observed, policyText) {
   return findings;
 }
 
-function buildSummary(level, dataCategories, risks, positives) {
+function buildSummary(level, dataCategories, risks, positives, kind = "privacy") {
   const parts = [];
   parts.push(tA("findingTemplates.summaryIntro", [riskLevelLabel(level)]));
 
+  // Terms carry no data categories, so they say nothing about collected data.
   if (dataCategories.length > 0) {
     parts.push(tA("findingTemplates.summaryDataFound", [dataCategories.map((item) => item.label).join(", ")]));
-  } else {
+  } else if (kind !== "terms") {
     parts.push(tA("findingTemplates.noDataFound"));
   }
 

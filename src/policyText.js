@@ -157,12 +157,20 @@ export function isNegated(sentence) {
   return first ? clauseNegated(text, first) : false;
 }
 
+// The document's own name. A title can also carry a site section ("Privacy &
+// Terms", "개인정보 보호 센터"), so a name decides before a loose word does;
+// when both names appear, privacy wins as before.
+const PRIVACY_DOCUMENT_NAME = /개인\s*정보\s*(?:처리|보호)\s*방침|privacy\s+(?:policy|notice|statement)/iu;
+const TERMS_DOCUMENT_NAME = /이용\s*약관|서비스\s*약관|terms\s+(?:of\s+(?:service|use|sale)|and\s+conditions)|conditions\s+of\s+use|user\s+agreement/iu;
+
 export function detectDocumentKind({ title = "", text = "" } = {}) {
   const heading = String(title ?? "");
+  if (PRIVACY_DOCUMENT_NAME.test(heading)) return "privacy";
+  if (TERMS_DOCUMENT_NAME.test(heading)) return "terms";
   if (/개인정보|프라이버시|privacy/iu.test(heading)) return "privacy";
-  if (/이용\s*약관|약관|terms|conditions/iu.test(heading)) return "terms";
+  if (/약관|terms|conditions/iu.test(heading)) return "terms";
   const body = String(text ?? "").slice(0, 4000);
-  if (/제\s*1\s*조\s*[(（]\s*목적\s*[)）]/u.test(body) && /이\s*약관/u.test(body)) return "terms";
+  if (/제\s*1\s*조\s*[(（]?\s*목적\s*[)）]?/u.test(body) && /(?:이|본)\s*약관/u.test(body)) return "terms";
   if (/\bthese\s+terms\b/iu.test(body)) return "terms";
   if (/개인정보\s*처리\s*방침|this\s+privacy\s+policy|personal\s+information\s+we\s+collect/iu.test(body)) return "privacy";
   return "unknown";

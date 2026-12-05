@@ -46,6 +46,19 @@ test("detectDocumentKind", () => {
   assert.equal(detectDocumentKind({ title: "", text: "hello" }), "unknown");
 });
 
+test("detectDocumentKind prefers the document's own name over a site section in the title", () => {
+  // "Privacy & Terms" is the name of a site section, not of the document.
+  assert.equal(detectDocumentKind({ title: "Google Terms of Service – Privacy & Terms – Google" }), "terms");
+  assert.equal(detectDocumentKind({ title: "Privacy Policy – Privacy & Terms – Google" }), "privacy");
+  assert.equal(detectDocumentKind({ title: "이용약관 | 개인정보 보호 센터" }), "terms");
+  // A page that names both documents keeps the earlier privacy-first rule.
+  assert.equal(detectDocumentKind({ title: "Terms of Service & Privacy Policy" }), "privacy");
+  // Article 1 without parentheses (제1조 목적), as many shop templates write it.
+  assert.equal(detectDocumentKind({ title: "쇼핑몰", text: "이용약관\n제1조 목적 이 약관은 회사가 운영하는 몰의 이용 조건을 정합니다." }), "terms");
+  assert.equal(detectDocumentKind({ title: "쇼핑몰", text: "제1조(개인정보의 처리 목적) 회사는 다음의 목적을 위하여 개인정보를 처리합니다." }), "unknown");
+  assert.equal(detectDocumentKind({ title: "", text: "제 1 조 (목적) 본 약관은 회사가 제공하는 서비스의 이용 조건을 정합니다." }), "terms");
+});
+
 test("hasConcreteRetentionPeriod", () => {
   for (const s of ["회원 탈퇴 후 30일", "5년간 보관", "for 3 years"]) assert.equal(hasConcreteRetentionPeriod(s), true, s);
   for (const s of ["필요한 기간 동안", "as long as necessary"]) assert.equal(hasConcreteRetentionPeriod(s), false, s);
