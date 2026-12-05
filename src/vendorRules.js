@@ -24,6 +24,7 @@ export const VENDOR_RULES = [
     vendor: "Hotjar",
     patterns: ["hotjar.com", "hotjar.io"],
     category: "analytics",
+    sessionReplay: true,
     risk: "tracking",
     expectedPolicySections: ["cookies_tracking", "processors"]
   },
@@ -129,6 +130,7 @@ export const VENDOR_RULES = [
     vendor: "Microsoft Clarity",
     patterns: ["clarity.ms"],
     category: "analytics",
+    sessionReplay: true,
     risk: "tracking",
     expectedPolicySections: ["cookies_tracking", "processors"]
   },
@@ -136,6 +138,7 @@ export const VENDOR_RULES = [
     vendor: "Beusable",
     patterns: ["beusable.net"],
     category: "analytics",
+    sessionReplay: true,
     risk: "tracking",
     expectedPolicySections: ["cookies_tracking", "processors"]
   },
@@ -152,6 +155,163 @@ export const VENDOR_RULES = [
     category: "analytics",
     risk: "tracking",
     expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  // Session-replay and heatmap recorders: they capture each visitor's clicks,
+  // scrolling and (unless masked) typing. Their category stays "analytics" for
+  // the custom-rule editor; sessionReplay marks them for behavior judgment.
+  {
+    vendor: "FullStory",
+    patterns: ["fullstory.com"],
+    category: "analytics",
+    sessionReplay: true,
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "LogRocket",
+    patterns: ["logrocket.io", "logrocket.com", "lr-ingest.io", "lr-ingest.com", "lr-in.com", "lr-in-prod.com"],
+    category: "analytics",
+    sessionReplay: true,
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Smartlook",
+    patterns: ["smartlook.com", "smartlook.cloud"],
+    category: "analytics",
+    sessionReplay: true,
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Mouseflow",
+    patterns: ["mouseflow.com"],
+    category: "analytics",
+    sessionReplay: true,
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  {
+    vendor: "Contentsquare",
+    patterns: ["contentsquare.net"],
+    category: "analytics",
+    sessionReplay: true,
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "processors"]
+  },
+  // Ad exchanges, identity sync and retargeting pixels: each one learns about
+  // the visit for advertising.
+  {
+    vendor: "Amazon Ads",
+    patterns: ["amazon-adsystem.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Xandr",
+    patterns: ["adnxs.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Magnite",
+    patterns: ["rubiconproject.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "PubMatic",
+    patterns: ["pubmatic.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Index Exchange",
+    patterns: ["casalemedia.com", "indexww.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "The Trade Desk",
+    patterns: ["adsrvr.org"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "RTB House",
+    patterns: ["creativecdn.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Taboola",
+    patterns: ["taboola.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Outbrain",
+    patterns: ["outbrain.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "ID5",
+    patterns: ["id5-sync.com", "eu-1-id5-sync.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Permutive",
+    patterns: ["permutive.app", "permutive.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Moloco",
+    patterns: ["moloco.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Pinterest Tag",
+    patterns: ["ct.pinterest.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Microsoft Advertising",
+    patterns: ["bat.bing.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "Karrot Pixel",
+    patterns: ["karrot-pixel.business.daangn.com", "karrot-dsp-conversion-event.daangn.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
+  },
+  {
+    vendor: "WiderPlanet",
+    patterns: ["widerplanet.com"],
+    category: "advertising",
+    risk: "tracking",
+    expectedPolicySections: ["cookies_tracking", "third_party"]
   },
   {
     vendor: "Stripe",
@@ -245,7 +405,8 @@ export function classifyVendorHost(hostOrUrl, customRules = []) {
       vendor: "Unknown",
       category: "unknown",
       risk: "unknown",
-      expectedPolicySections: ["third_party", "processors"]
+      expectedPolicySections: ["third_party", "processors"],
+      sessionReplay: false
     };
   }
 
@@ -253,7 +414,8 @@ export function classifyVendorHost(hostOrUrl, customRules = []) {
     vendor: match.vendor,
     category: match.category,
     risk: match.risk,
-    expectedPolicySections: match.expectedPolicySections
+    expectedPolicySections: match.expectedPolicySections,
+    sessionReplay: match.sessionReplay === true
   };
 }
 

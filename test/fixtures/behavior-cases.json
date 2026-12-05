@@ -1,0 +1,613 @@
+{
+  "_about": "Hand-built behavior cases for analyzeBehavior. test/behavior.test.js expands the shorthand into the shapes GET_NETWORK_ACTIVITY and GET_PAGE_TEXT produce: a request is a host string (sent 1000 ms after the page started) or { host | url, at, type, method }; a cookie is { name, domain, secure = true, sameSite = 'lax', removed = false, setAt? } where setAt adds observed set timing; consent is { banner: button labels, choice: content.js choice kind, at: ms after start, toggles, cmpFrames }. Expected: level, the exact finding ids, and optionally jurisdiction, consent fields, facts (arrays compared without order), vendors per finding id, and whether hygiene is non-empty.",
+  "cases": [
+    {
+      "name": "brief: naver.com with its own CDN and logger only is low",
+      "pageUrl": "https://www.naver.com/",
+      "pageLanguage": "ko",
+      "requests": ["ssl.pstatic.net", "cologger.shopping.naver.com"],
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "kr",
+      "facts": { "firstPartyHosts": ["ssl.pstatic.net", "cologger.shopping.naver.com"], "adVendors": [], "otherHosts": [] }
+    },
+    {
+      "name": "brief: Korean shop with Meta and Kakao pixels and no banner is medium",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["connect.facebook.net", "bc.ds.kakao.com"],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "kr",
+      "consent": { "present": false, "cmp": null, "choice": "none" },
+      "vendors": { "ad_vendors": ["Meta Pixel", "Kakao Pixel"] }
+    },
+    {
+      "name": "brief: the same pixels on a .de site with a OneTrust banner and no choice are high",
+      "pageUrl": "https://shop.example.de/",
+      "pageLanguage": "de",
+      "requests": ["cdn.cookielaw.org", "connect.facebook.net", "bc.ds.kakao.com"],
+      "consent": { "banner": ["Alle akzeptieren", "Alle ablehnen", "Einstellungen"] },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "cmp": "OneTrust", "rejectAvailable": true, "choice": "none" },
+      "vendors": { "ads_before_choice_optin": ["Meta Pixel", "Kakao Pixel"] }
+    },
+    {
+      "name": "brief: a .co.uk banner with accept and settings only has no reject option",
+      "pageUrl": "https://news.example.co.uk/",
+      "pageLanguage": "en",
+      "requests": ["static.example.co.uk"],
+      "consent": { "banner": ["Accept all cookies", "Cookie settings"] },
+      "level": "high",
+      "findings": ["no_reject_option_optin"],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "rejectAvailable": false, "choice": "none" }
+    },
+    {
+      "name": "brief: an ad request after the user rejected is tracking after reject",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 8000 }],
+      "consent": { "banner": ["Accept", "Reject all"], "choice": "reject_all", "at": 5000 },
+      "level": "high",
+      "findings": ["tracking_after_reject", "ad_vendors"],
+      "jurisdiction": "other",
+      "consent_expect": { "present": true, "rejectAvailable": true, "choice": "rejected" },
+      "vendors": { "tracking_after_reject": ["Meta Pixel"] }
+    },
+    {
+      "name": "brief: five ad vendors before any choice on a .com site with no banner is high",
+      "pageUrl": "https://shop.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net", "googleads.g.doubleclick.net", "dynamic.criteo.com", "analytics.tiktok.com", "static.ads-twitter.com"],
+      "level": "high",
+      "findings": ["many_ad_vendors"],
+      "jurisdiction": "other",
+      "vendors": { "many_ad_vendors": ["Meta Pixel", "Google Ads / DoubleClick", "Criteo", "TikTok Pixel", "X Pixel / Twitter Pixel"] }
+    },
+    {
+      "name": "brief: Hotjar is session replay, medium",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["static.hotjar.com"],
+      "level": "medium",
+      "findings": ["session_replay"],
+      "facts": { "replayVendors": ["Hotjar"], "analyticsVendors": [], "adVendors": [] }
+    },
+    {
+      "name": "brief: a first-party non-Secure cookie only is low with a hygiene note",
+      "pageUrl": "https://www.example.com/",
+      "cookies": [{ "name": "session_id", "domain": "www.example.com", "secure": false }],
+      "level": "low",
+      "findings": [],
+      "hygiene": true,
+      "facts": { "cookieCount": 1, "trackingCookieCount": 0 }
+    },
+    {
+      "name": "brief: Sourcepoint requests without a DOM banner mean consent UI is present",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn.privacy-mgmt.com"],
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "cmp": "Sourcepoint", "rejectAvailable": null, "choice": "none" }
+    },
+    {
+      "name": "Korean site with Google Analytics only (including its Google signals endpoint) is low",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["www.googletagmanager.com", "www.google-analytics.com", "analytics.google.com", "stats.g.doubleclick.net"],
+      "level": "low",
+      "findings": [],
+      "facts": { "analyticsVendors": ["Google Analytics"], "adVendors": [] }
+    },
+    {
+      "name": "Korean site with Naver Analytics only (including the sync wcslog.js loads) is low",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["wcs.naver.net", "wcs.naver.com", "nam.veta.naver.com"],
+      "level": "low",
+      "findings": [],
+      "facts": { "analyticsVendors": ["Naver Analytics"], "adVendors": [] }
+    },
+    {
+      "name": ".com site with a OneTrust banner offering reject and Meta Pixel before the choice is high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["cdn.cookielaw.org", "connect.facebook.net"],
+      "consent": { "banner": ["Accept All Cookies", "Reject All", "Cookie Settings"] },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "cmp": "OneTrust", "rejectAvailable": true, "choice": "none" }
+    },
+    {
+      "name": ".com site with no consent framework and Meta Pixel is medium",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other"
+    },
+    {
+      "name": "a rejection followed only by first-party requests is low",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [{ "host": "www.example.de", "at": 100 }, { "host": "cdn.example.de", "at": 8000 }, { "host": "api.example.de", "at": 9000 }],
+      "consent": { "banner": ["Akzeptieren", "Ablehnen"], "choice": "reject_all", "at": 5000 },
+      "level": "low",
+      "findings": [],
+      "consent_expect": { "choice": "rejected", "rejectAvailable": true }
+    },
+    {
+      "name": "a session-replay tool after rejection is tracking after reject",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "www.clarity.ms", "at": 9000 }],
+      "consent": { "banner": ["Accept", "Decline"], "choice": "reject_all", "at": 5000 },
+      "level": "high",
+      "findings": ["tracking_after_reject", "session_replay"],
+      "vendors": { "tracking_after_reject": ["Microsoft Clarity"] }
+    },
+    {
+      "name": "an ad request within a second of the rejection is not counted as after it",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 5500 }],
+      "consent": { "banner": ["Accept", "Reject"], "choice": "reject_all", "at": 5000 },
+      "level": "medium",
+      "findings": ["ad_vendors"]
+    },
+    {
+      "name": "Korean site: an ad request only before the rejection is medium",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": [{ "host": "bc.ds.kakao.com", "at": 1000 }],
+      "consent": { "banner": ["동의", "거부"], "choice": "reject_all", "at": 5000 },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "kr",
+      "consent_expect": { "choice": "rejected" }
+    },
+    {
+      "name": "saving preferences with every tracking toggle off counts as a rejection",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 8000 }],
+      "consent": {
+        "banner": ["Accept all", "Save my preferences"],
+        "choice": "save_preferences",
+        "at": 5000,
+        "toggles": [
+          { "label": "Strictly necessary", "checked": true },
+          { "label": "Analytics", "checked": false },
+          { "label": "Marketing", "checked": false }
+        ]
+      },
+      "level": "high",
+      "findings": ["tracking_after_reject", "ad_vendors"],
+      "consent_expect": { "choice": "rejected" }
+    },
+    {
+      "name": "saving preferences with marketing on counts as acceptance",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 8000 }],
+      "consent": {
+        "banner": ["Accept all", "Save my preferences"],
+        "choice": "save_preferences",
+        "at": 5000,
+        "toggles": [
+          { "label": "Analytics", "checked": false },
+          { "label": "Marketing", "checked": true }
+        ]
+      },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "consent_expect": { "choice": "accepted" }
+    },
+    {
+      "name": "opt-in site: ads only after the user accepted are medium",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [{ "host": "www.example.de", "at": 100 }, { "host": "connect.facebook.net", "at": 8000 }],
+      "consent": { "banner": ["Alle akzeptieren", "Ablehnen"], "choice": "accept_all", "at": 5000 },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "optin",
+      "consent_expect": { "choice": "accepted" }
+    },
+    {
+      "name": "opt-in site: ads before the user accepted are high",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [{ "host": "connect.facebook.net", "at": 1000 }],
+      "consent": { "banner": ["Alle akzeptieren", "Ablehnen"], "choice": "accept_all", "at": 5000 },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"]
+    },
+    {
+      "name": "opt-in site: an ad request only after rejection is tracking after reject, not before choice",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [{ "host": "connect.facebook.net", "at": 8000 }],
+      "consent": { "banner": ["Alle akzeptieren", "Alle ablehnen"], "choice": "reject_all", "at": 5000 },
+      "level": "high",
+      "findings": ["tracking_after_reject", "ad_vendors"]
+    },
+    {
+      "name": "three ad vendors and one replay tool before any choice reach four",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["connect.facebook.net", "bc.ds.kakao.com", "dynamic.criteo.com", "static.hotjar.com"],
+      "level": "high",
+      "findings": ["many_ad_vendors", "session_replay"]
+    },
+    {
+      "name": "three ad vendors on a Korean site are medium",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["connect.facebook.net", "bc.ds.kakao.com", "dynamic.criteo.com"],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "vendors": { "ad_vendors": ["Meta Pixel", "Kakao Pixel", "Criteo"] }
+    },
+    {
+      "name": "Google Analytics' signals endpoint does not make a fourth ad vendor",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["connect.facebook.net", "analytics.tiktok.com", "bc.ds.kakao.com", "stats.g.doubleclick.net"],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "facts": { "adVendors": ["Meta Pixel", "TikTok Pixel", "Kakao Pixel"], "analyticsVendors": ["Google Analytics"] }
+    },
+    {
+      "name": "five ad vendors only after acceptance are medium",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [
+        { "host": "connect.facebook.net", "at": 8000 },
+        { "host": "googleads.g.doubleclick.net", "at": 8000 },
+        { "host": "dynamic.criteo.com", "at": 8000 },
+        { "host": "analytics.tiktok.com", "at": 8000 },
+        { "host": "static.ads-twitter.com", "at": 8000 }
+      ],
+      "consent": { "banner": ["Accept", "Reject"], "choice": "accept_all", "at": 5000 },
+      "level": "medium",
+      "findings": ["ad_vendors"]
+    },
+    {
+      "name": "four ad vendors before a later acceptance are high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [
+        { "host": "connect.facebook.net", "at": 1000 },
+        { "host": "googleads.g.doubleclick.net", "at": 1000 },
+        { "host": "dynamic.criteo.com", "at": 1000 },
+        { "host": "analytics.tiktok.com", "at": 1000 }
+      ],
+      "consent": { "banner": ["Accept", "Reject"], "choice": "accept_all", "at": 5000 },
+      "level": "high",
+      "findings": ["many_ad_vendors"]
+    },
+    {
+      "name": "a cookie-sync burst to four unknown ad networks is high",
+      "pageUrl": "https://www.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["cm.adnet-one.kr", "sync.adnet-two.net", "cm-exchange.adnet-three.com", "usersync.adnet-four.io"],
+      "level": "high",
+      "findings": ["many_ad_vendors"],
+      "facts": { "adVendors": ["adnet-one.kr", "adnet-two.net", "adnet-three.com", "adnet-four.io"] }
+    },
+    {
+      "name": "known ad exchanges count as ad vendors",
+      "pageUrl": "https://www.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["c.amazon-adsystem.com", "ib.adnxs.com", "pixel.rubiconproject.com", "simage2.pubmatic.com"],
+      "level": "high",
+      "findings": ["many_ad_vendors"],
+      "facts": { "adVendors": ["Amazon Ads", "Xandr", "Magnite", "PubMatic"] }
+    },
+    {
+      "name": "four session-replay tools before any choice are high",
+      "pageUrl": "https://www.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["edge.fullstory.com", "r.lr-ingest.io", "rec.smartlook.com", "cdn.mouseflow.com"],
+      "level": "high",
+      "findings": ["many_ad_vendors", "session_replay"],
+      "facts": { "replayVendors": ["FullStory", "LogRocket", "Smartlook", "Mouseflow"] }
+    },
+    {
+      "name": "subdomains of the same registrable domain are first party",
+      "pageUrl": "https://shop.example.com/",
+      "requests": ["cdn.example.com", "api.example.com", "img.example.com"],
+      "level": "low",
+      "findings": [],
+      "facts": { "firstPartyHosts": ["cdn.example.com", "api.example.com", "img.example.com"], "otherHosts": [] }
+    },
+    {
+      "name": "the Guardian's own CDN and first-party consent host are first party",
+      "pageUrl": "https://www.theguardian.com/international",
+      "pageLanguage": "en",
+      "requests": ["assets.guim.co.uk", "i.guim.co.uk", "ophan.theguardian.com", "sourcepoint.theguardian.com"],
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "other",
+      "facts": { "otherHosts": [] }
+    },
+    {
+      "name": "BBC sister domains are first party",
+      "pageUrl": "https://www.bbc.com/",
+      "pageLanguage": "en",
+      "requests": ["static.files.bbci.co.uk", "www.bbc.co.uk"],
+      "level": "low",
+      "findings": []
+    },
+    {
+      "name": "Wikimedia sister domains are first party",
+      "pageUrl": "https://en.wikipedia.org/wiki/Main_Page",
+      "pageLanguage": "en",
+      "requests": ["upload.wikimedia.org", "www.wikidata.org"],
+      "level": "low",
+      "findings": []
+    },
+    {
+      "name": "Naver's own ad hosts on naver.com are first party",
+      "pageUrl": "https://www.naver.com/",
+      "pageLanguage": "ko",
+      "requests": ["siape.veta.naver.com", "nam.veta.naver.com", "ssl.pstatic.net"],
+      "level": "low",
+      "findings": [],
+      "facts": { "adVendors": [] }
+    },
+    {
+      "name": "Naver ad serving on another site is an ad vendor; its analytics sync is not",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["wcs.naver.net", "nam.veta.naver.com", "siape.veta.naver.com"],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "facts": { "adVendors": ["Naver Ads"], "analyticsVendors": ["Naver Analytics"] }
+    },
+    {
+      "name": "Korean site: a banner without reject is not a finding",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": ["shop.example.co.kr"],
+      "consent": { "banner": ["모두 동의", "설정"] },
+      "level": "low",
+      "findings": [],
+      "consent_expect": { "present": true, "rejectAvailable": false }
+    },
+    {
+      "name": "French 'continue without accepting' is a reject option",
+      "pageUrl": "https://www.example.fr/",
+      "pageLanguage": "fr",
+      "requests": ["www.example.fr"],
+      "consent": { "banner": ["Tout accepter", "Continuer sans accepter", "Personnaliser"] },
+      "level": "low",
+      "findings": [],
+      "jurisdiction": "optin",
+      "consent_expect": { "rejectAvailable": true }
+    },
+    {
+      "name": "German banner with accept and settings only has no reject option",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": ["www.example.de"],
+      "consent": { "banner": ["Alle akzeptieren", "Einstellungen"] },
+      "level": "high",
+      "findings": ["no_reject_option_optin"]
+    },
+    {
+      "name": "UK notice banner with only OK has no reject option",
+      "pageUrl": "https://www.example.co.uk/",
+      "pageLanguage": "en",
+      "requests": ["www.example.co.uk"],
+      "consent": { "banner": ["OK"] },
+      "level": "high",
+      "findings": ["no_reject_option_optin"]
+    },
+    {
+      "name": "Do not consent / Consent / Manage options offers a reject option",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": ["www.example.de"],
+      "consent": { "banner": ["Do not consent", "Consent", "Manage options"] },
+      "level": "low",
+      "findings": [],
+      "consent_expect": { "rejectAvailable": true }
+    },
+    {
+      "name": "a banner without any accept or reject label is not judged for reject options",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": ["www.example.de"],
+      "consent": { "banner": ["Mehr erfahren"] },
+      "level": "low",
+      "findings": []
+    },
+    {
+      "name": "a consent iframe named by the content script (cmpFrames) and Google ads before choice are high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": ["securepubads.g.doubleclick.net"],
+      "consent": { "cmpFrames": ["Sourcepoint"] },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin",
+      "consent_expect": { "present": true, "cmp": "Sourcepoint", "rejectAvailable": null }
+    },
+    {
+      "name": "Korean page language wins over a consent framework on .com",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "ko-KR",
+      "requests": ["cdn.cookielaw.org", "connect.facebook.net"],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "kr",
+      "consent_expect": { "present": true, "cmp": "OneTrust" }
+    },
+    {
+      "name": ".ch is an opt-in country",
+      "pageUrl": "https://www.example.ch/",
+      "pageLanguage": "de",
+      "requests": ["connect.facebook.net"],
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": ".eu is opt-in",
+      "pageUrl": "https://www.example.eu/",
+      "pageLanguage": "en",
+      "requests": ["connect.facebook.net"],
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": "a tracking cookie set after rejection is tracking after reject",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [{ "host": "www.example.de", "at": 100 }],
+      "cookies": [{ "name": "_ga", "domain": ".example.de", "setAt": 9000 }],
+      "consent": { "banner": ["Akzeptieren", "Ablehnen"], "choice": "reject_all", "at": 5000 },
+      "level": "high",
+      "findings": ["tracking_after_reject"],
+      "facts": { "trackingCookieCount": 1, "cookieCount": 1 }
+    },
+    {
+      "name": "a tracking cookie set before rejection is not tracking after reject",
+      "pageUrl": "https://www.example.de/",
+      "pageLanguage": "de",
+      "requests": [{ "host": "www.example.de", "at": 100 }],
+      "cookies": [{ "name": "_ga", "domain": ".example.de", "setAt": 2000 }],
+      "consent": { "banner": ["Akzeptieren", "Ablehnen"], "choice": "reject_all", "at": 5000 },
+      "level": "low",
+      "findings": []
+    },
+    {
+      "name": "nothing observed is unknown",
+      "pageUrl": "https://www.example.com/",
+      "level": "unknown",
+      "findings": []
+    },
+    {
+      "name": "payment, support and CDN services are other services, not trackers",
+      "pageUrl": "https://shop.example.com/",
+      "requests": ["js.stripe.com", "cdn.channel.io", "cdnjs.cloudflare.com", "fonts.gstatic.com"],
+      "level": "low",
+      "findings": [],
+      "facts": { "otherHosts": ["js.stripe.com", "cdn.channel.io", "cdnjs.cloudflare.com", "fonts.gstatic.com"], "adVendors": [], "analyticsVendors": [] }
+    },
+    {
+      "name": "a custom advertising rule names the vendor",
+      "pageUrl": "https://shop.example.com/",
+      "requests": ["px.acme-ads.test"],
+      "customVendorRules": [{ "vendor": "Acme Ads", "patterns": ["acme-ads.test"], "category": "advertising", "risk": "tracking", "expectedPolicySections": ["third_party"] }],
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "vendors": { "ad_vendors": ["Acme Ads"] }
+    },
+    {
+      "name": "Beusable heatmaps record clicks and movement: session replay",
+      "pageUrl": "https://www.example.kr/",
+      "pageLanguage": "ko",
+      "requests": ["rum.beusable.net"],
+      "level": "medium",
+      "findings": ["session_replay"],
+      "facts": { "replayVendors": ["Beusable"] }
+    },
+    {
+      "name": "Hotjar's .io hosts are session replay too",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["content.hotjar.io"],
+      "level": "medium",
+      "findings": ["session_replay"]
+    },
+    {
+      "name": "Google Analytics alone is analytics, low",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["www.googletagmanager.com", "www.google-analytics.com"],
+      "level": "low",
+      "findings": [],
+      "facts": { "analyticsVendors": ["Google Analytics"] }
+    },
+    {
+      "name": "host case and trailing dots are normalized",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": [{ "host": "CONNECT.FACEBOOK.NET." }],
+      "level": "medium",
+      "findings": ["ad_vendors"]
+    },
+    {
+      "name": "a request with only a URL is classified by its host",
+      "pageUrl": "https://shop.example.co.kr/",
+      "pageLanguage": "ko",
+      "requests": [{ "url": "https://connect.facebook.net/:segment/:segment" }],
+      "level": "medium",
+      "findings": ["ad_vendors"]
+    },
+    {
+      "name": "removed cookies are not counted",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["www.example.com"],
+      "cookies": [{ "name": "_fbp", "domain": ".example.com", "removed": true }],
+      "level": "low",
+      "findings": [],
+      "facts": { "cookieCount": 0, "trackingCookieCount": 0 }
+    },
+    {
+      "name": "a third-party SameSite=None cookie is not the site's hygiene issue",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["www.example.com"],
+      "cookies": [{ "name": "uuid2", "domain": ".adnxs.com", "sameSite": "no_restriction" }],
+      "level": "low",
+      "findings": [],
+      "hygiene": false,
+      "facts": { "trackingCookieCount": 1 }
+    },
+    {
+      "name": "a first-party SameSite=None cookie is a hygiene note only",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["www.example.com"],
+      "cookies": [{ "name": "sid", "domain": ".example.com", "sameSite": "no_restriction" }],
+      "level": "low",
+      "findings": [],
+      "hygiene": true
+    },
+    {
+      "name": "named tracking cookies are counted",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["www.example.com"],
+      "cookies": [{ "name": "_ga", "domain": ".example.com" }, { "name": "_fbp", "domain": ".example.com" }, { "name": "theme", "domain": "www.example.com" }],
+      "level": "low",
+      "findings": [],
+      "facts": { "cookieCount": 3, "trackingCookieCount": 2 }
+    },
+    {
+      "name": "an http page's non-Secure cookie is not a hygiene note",
+      "pageUrl": "http://www.example.com/",
+      "requests": ["www.example.com"],
+      "cookies": [{ "name": "sid", "domain": "www.example.com", "secure": false }],
+      "level": "low",
+      "findings": [],
+      "hygiene": false
+    },
+    {
+      "name": "a consent framework host is listed as another service",
+      "pageUrl": "https://www.example.com/",
+      "requests": ["consent.cookiebot.com"],
+      "level": "low",
+      "findings": [],
+      "consent_expect": { "present": true, "cmp": "Cookiebot" },
+      "facts": { "otherHosts": ["consent.cookiebot.com"] }
+    }
+  ]
+}

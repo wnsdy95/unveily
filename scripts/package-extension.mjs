@@ -24,6 +24,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/analyzer.js",
   "src/background.js",
   "src/backgroundSecurity.js",
+  "src/behavior.js",
   "src/companionOverlay.js",
   "src/companionOverlayRuntime.js",
   "src/companionRuntime.js",
@@ -47,6 +48,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/report.js",
   "src/riskColor.js",
   "src/runtimeLimits.js",
+  "src/siteFamilies.js",
   "src/trustedLocalStorage.js",
   "src/vendorRules.js"
 ].sort());

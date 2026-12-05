@@ -213,3 +213,57 @@ test("path-scoped built-in vendor patterns survive background URL path minimizat
     }
   }
 });
+
+// Behavior judgment (src/behavior.js) buckets vendors into advertising, analytics and session
+// replay. Session-replay and heatmap recorders carry sessionReplay: true because their category
+// stays "analytics" for the custom-rule editor. Ad-exchange and identity-sync hosts are
+// advertising. Most exchange, sync and pixel hosts below were seen on the recorded homepages used
+// for the cookie evaluation (eval-data/cookies, not committed); the rest are the named company's
+// tag or sync hosts.
+const BEHAVIOR_VENDOR_CASES = [
+  { url: "https://static.hotjar.com/c/hotjar.js", vendor: "Hotjar", category: "analytics", sessionReplay: true },
+  { url: "https://content.hotjar.io/", vendor: "Hotjar", category: "analytics", sessionReplay: true },
+  { url: "https://www.clarity.ms/tag/abcdefghij", vendor: "Microsoft Clarity", category: "analytics", sessionReplay: true },
+  // Beusable's UX heatmaps record each visitor's clicks, mouse movement and scrolling.
+  { url: "https://rum.beusable.net/", vendor: "Beusable", category: "analytics", sessionReplay: true },
+  { url: "https://edge.fullstory.com/s/fs.js", vendor: "FullStory", category: "analytics", sessionReplay: true },
+  { url: "https://cdn.logrocket.io/LogRocket.min.js", vendor: "LogRocket", category: "analytics", sessionReplay: true },
+  { url: "https://r.lr-ingest.io/i", vendor: "LogRocket", category: "analytics", sessionReplay: true },
+  { url: "https://web-sdk.smartlook.com/recorder.js", vendor: "Smartlook", category: "analytics", sessionReplay: true },
+  { url: "https://cdn.mouseflow.com/projects/x.js", vendor: "Mouseflow", category: "analytics", sessionReplay: true },
+  { url: "https://t.contentsquare.net/uxa/x.js", vendor: "Contentsquare", category: "analytics", sessionReplay: true },
+  { url: "https://www.google-analytics.com/g/collect", vendor: "Google Analytics", category: "analytics", sessionReplay: false },
+  { url: "https://c.amazon-adsystem.com/aax2/apstag.js", vendor: "Amazon Ads", category: "advertising", sessionReplay: false },
+  { url: "https://ib.adnxs.com/getuid", vendor: "Xandr", category: "advertising", sessionReplay: false },
+  { url: "https://pixel.rubiconproject.com/exchange/sync.php", vendor: "Magnite", category: "advertising", sessionReplay: false },
+  { url: "https://simage2.pubmatic.com/AdServer/Pug", vendor: "PubMatic", category: "advertising", sessionReplay: false },
+  { url: "https://dsum-sec.casalemedia.com/rum", vendor: "Index Exchange", category: "advertising", sessionReplay: false },
+  { url: "https://match.adsrvr.org/track/cmf/generic", vendor: "The Trade Desk", category: "advertising", sessionReplay: false },
+  { url: "https://tags.creativecdn.com/x.js", vendor: "RTB House", category: "advertising", sessionReplay: false },
+  { url: "https://sync.taboola.com/sg/x", vendor: "Taboola", category: "advertising", sessionReplay: false },
+  { url: "https://widgets.outbrain.com/outbrain.js", vendor: "Outbrain", category: "advertising", sessionReplay: false },
+  { url: "https://id5-sync.com/i/1/0.gif", vendor: "ID5", category: "advertising", sessionReplay: false },
+  { url: "https://lb.eu-1-id5-sync.com/lb/v1", vendor: "ID5", category: "advertising", sessionReplay: false },
+  { url: "https://cdn.permutive.app/x.js", vendor: "Permutive", category: "advertising", sessionReplay: false },
+  { url: "https://pixelfnt-us.dsp-api.moloco.com/", vendor: "Moloco", category: "advertising", sessionReplay: false },
+  { url: "https://ct.pinterest.com/v3/", vendor: "Pinterest Tag", category: "advertising", sessionReplay: false },
+  { url: "https://bat.bing.com/bat.js", vendor: "Microsoft Advertising", category: "advertising", sessionReplay: false },
+  { url: "https://karrot-pixel.business.daangn.com/0.4/karrot-pixel.umd.js", vendor: "Karrot Pixel", category: "advertising", sessionReplay: false },
+  { url: "https://astg.widerplanet.com/delivery/wpc.php", vendor: "WiderPlanet", category: "advertising", sessionReplay: false }
+];
+
+test("classifies session-replay, ad-exchange and identity-sync hosts for behavior judgment", () => {
+  for (const { url, vendor, category, sessionReplay } of BEHAVIOR_VENDOR_CASES) {
+    const host = new URL(url).hostname;
+    for (const value of [host, url]) {
+      const result = classifyVendorHost(value);
+      assert.equal(result.vendor, vendor, value);
+      assert.equal(result.category, category, value);
+      assert.equal(result.sessionReplay, sessionReplay, value);
+    }
+  }
+  assert.equal(classifyVendorHost("unrelated.example").sessionReplay, false);
+  assert.equal(classifyVendorHost("www.bing.com").vendor, "Unknown");
+  assert.equal(classifyVendorHost("www.pinterest.com").vendor, "Unknown");
+  assert.equal(classifyVendorHost("www.daangn.com").vendor, "Unknown");
+});

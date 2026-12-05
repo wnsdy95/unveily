@@ -1,4 +1,5 @@
 import { classifyVendorHost } from "./vendorRules.js";
+import { isTrackingCookieName } from "./behavior.js";
 import { localeCode } from "./i18n.js";
 import { registrableDomain } from "./publicSuffixRules.js";
 import {
@@ -2118,13 +2119,6 @@ function isTrackerRequest(request) {
   if (KNOWN_TRACKER_DOMAINS.some((domain) => host === domain || host.endsWith(`.${domain}`))) return true;
   if (host.split(".").some((label) => GENERIC_TRACKER_TOKENS.has(label))) return true;
   return requestPathTokens(request).some((token) => GENERIC_TRACKER_TOKENS.has(token));
-}
-
-function isTrackingCookieName(value) {
-  const name = String(value || "").toLowerCase();
-  return /^(?:_?ga(?:_[a-z0-9_-]{1,128})?|_?gid|_?gat(?:_[a-z0-9_-]{1,128})?|_?gac(?:_[a-z0-9_-]{1,128})?|_?fbp|_?fbc|_?gcl(?:_[a-z0-9_-]{1,128})?|__utm[a-z]+|amp_token|ajs(?:_[a-z0-9_-]{1,128})?|amplitude(?:_[a-z0-9_-]{1,128})?|mixpanel(?:_[a-z0-9_-]{1,128})?|mp_[a-z0-9_-]{1,128}_mixpanel|visitor(?:_[a-z0-9_-]{1,128})?|track(?:er|ing)?(?:_[a-z0-9_-]{1,128})?)$/.test(
-    name
-  );
 }
 
 function normalizeMatchTokens(value) {
