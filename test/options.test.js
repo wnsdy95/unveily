@@ -87,7 +87,7 @@ function assertPlain(rawText, locale, where) {
 }
 
 function tagWithId(html, id) {
-  return new RegExp(`<[a-z]+\\b[^>]*\\bid="${id}"[^>]*>`).exec(html)?.[0] || "";
+  return new RegExp(`<[a-z][a-z0-9]*\\b[^>]*\\bid="${id}"[^>]*>`).exec(html)?.[0] || "";
 }
 
 // --- options.js in a fake page ----------------------------------------------
@@ -325,7 +325,7 @@ test("settings sections come in order: language, watching, page badge, watched p
     ["settingsLanguageTitle", "언어"],
     ["settingsWatchTitle", "사이트 활동 살펴보기"],
     ["settingsBadgeTitle", "페이지에 위험도 배지 표시"],
-    ["settingsWatchedTitle", "변경 알림을 받는 처리방침"],
+    ["settingsWatchedTitle", "변경 알림을 받는 문서"],
     ["settingsAdvancedTitle", "고급"]
   ]) {
     assert.match(optionsHtml, new RegExp(`data-i18n="${key}">${ko}<`), `${key} ko fallback in the HTML`);
@@ -334,8 +334,8 @@ test("settings sections come in order: language, watching, page badge, watched p
 
 test("section titles read the same in both languages as the design names them", async () => {
   const expected = {
-    ko: ["언어", "사이트 활동 살펴보기", "페이지에 위험도 배지 표시", "변경 알림을 받는 처리방침", "고급"],
-    en: ["Language", "Watch site activity", "Show a risk badge on pages", "Watched policies", "Advanced"]
+    ko: ["언어", "사이트 활동 살펴보기", "페이지에 위험도 배지 표시", "변경 알림을 받는 문서", "고급"],
+    en: ["Language", "Watch site activity", "Show a risk badge on pages", "Watched documents", "Advanced"]
   };
   for (const locale of ["ko", "en"]) {
     await setLocalePreference(locale);
@@ -438,9 +438,9 @@ test("watching turns off as soon as the switch is flipped and keeps the saved ex
     });
     const toggle = page.element("observationEnabled");
     assert.equal(toggle.checked, true);
-    assert.equal(page.element("excludedOrigins").value, "https://bank.example");
+    assert.equal(page.element("excludedOrigins").value, "bank.example");
     // An unsaved, unfinished edit is not saved by the switch.
-    page.element("excludedOrigins").value = "https://bank.example\nnot a site/";
+    page.element("excludedOrigins").value = "bank.example\nnot a site/";
     toggle.checked = false;
     await toggle.dispatch("change");
     assert.deepEqual(page.storageData.observationSettings, { enabled: false, excludedOrigins: ["https://bank.example"] });
@@ -453,8 +453,45 @@ test("watching turns off as soon as the switch is flipped and keeps the saved ex
       excludedOrigins: ["https://bank.example", "https://mail.example"]
     });
     assert.equal(page.element("status").textContent, realT("statusObservationSettingsSaved"));
+    assert.equal(page.element("excludedOrigins").value, "bank.example\nmail.example");
   } finally {
     closeOptions();
+  }
+});
+
+test("saved sites to leave out are listed the way the hint asks for them, and save back unchanged (R33)", async () => {
+  // https without a port is shown as the bare site, like the placeholder;
+  // http and ports keep the form that saves back to the same site.
+  const saved = ["https://bank.example.com", "http://intranet.example", "https://mail.example.com:8443"];
+  try {
+    const page = await openOptions({ storage: { observationSettings: { enabled: true, excludedOrigins: saved } } });
+    const shown = page.element("excludedOrigins").value;
+    assert.equal(shown, "bank.example.com\nhttp://intranet.example\nhttps://mail.example.com:8443");
+    assert.match(realT("excludedOriginsPlaceholder"), /bank\.example\.com$/);
+    await page.element("saveObservationSettingsButton").dispatch("click");
+    assert.deepEqual(page.storageData.observationSettings.excludedOrigins, saved);
+    assert.equal(page.element("excludedOrigins").value, shown);
+  } finally {
+    closeOptions();
+  }
+});
+
+test("a single failed check is not counted as '1 times in a row' (R33)", async () => {
+  const storage = savedPolicyStorage();
+  storage.policyCheckHealth["https://shop.example/privacy"].consecutiveFailures = 1;
+  try {
+    for (const locale of ["ko", "en"]) {
+      const page = await openOptions({ storage: { ...storage, uiLocaleOverride: locale } });
+      const text = visibleText(page.element("snapshotList").innerHTML);
+      assert.ok(text.includes(realT("policyCheckErrorRedirect")), text);
+      assert.doesNotMatch(text, /1번 연속|1 times|in a row/, `${locale}: ${text}`);
+      closeOptions();
+    }
+    const twice = await openOptions({ storage: { ...savedPolicyStorage(), uiLocaleOverride: "en" } });
+    assert.match(visibleText(twice.element("snapshotList").innerHTML), /2 times in a row/);
+  } finally {
+    closeOptions();
+    await setLocalePreference("auto");
   }
 });
 
@@ -602,7 +639,7 @@ test("keeps the global switch and exact-site exclusion controls and their valida
 });
 
 test("uses URL-specific snapshot keys in the watched list", () => {
-  assert.match(optionsHtml, /data-i18n="settingsWatchedTitle">변경 알림을 받는 처리방침<\/h2>/);
+  assert.match(optionsHtml, /data-i18n="settingsWatchedTitle">변경 알림을 받는 문서<\/h2>/);
   assert.match(optionsSource, /snapshot\.key \|\| snapshot\.origin/);
   assert.match(optionsSource, /deletePolicySnapshot\(button\.dataset\.key\)/);
   assert.match(optionsSource, /class="snapshot-url"/);
@@ -633,6 +670,26 @@ test("settings dates, levels and rule kinds follow the chosen language instead o
   assert.doesNotMatch(optionsSource, /escapeHtml\(rule\.risk\)/);
   assert.match(optionsSource, /vendorCategoryLabelKey\(rule\.category\)/);
   assert.match(optionsSource, /vendorRoleLabelKey\(rule\.risk\)/);
+});
+
+test("the language list is named by its section title, with the hint as its description (R33)", () => {
+  const select = tagWithId(optionsHtml, "uiLanguageSelect");
+  assert.match(select, /aria-labelledby="languageTitle"/);
+  assert.match(select, /aria-describedby="languageHint"/);
+  assert.match(tagWithId(optionsHtml, "languageTitle"), /^<h2\b[^>]*data-i18n="settingsLanguageTitle"/);
+  assert.match(tagWithId(optionsHtml, "languageHint"), /data-i18n="settingsLanguageHint"/);
+  assert.doesNotMatch(optionsHtml, /<label\b[^>]*for="uiLanguageSelect"/);
+});
+
+test("hints and descriptions on the settings cards end with a full stop in both languages (R33)", async () => {
+  const cardKeys = [...optionsHtml.matchAll(/<(?:p|span)\b[^>]*class="(?:hint|card-text)"[^>]*data-i18n="([^"]+)"/g)].map((match) => match[1]);
+  cardKeys.push("settingsIntro", "noSavedRules", "noSavedSnapshots");
+  assert.ok(cardKeys.length >= 10, `card texts found (${cardKeys.length})`);
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const key of cardKeys) assert.match(realT(key), /\.$/, `${locale}:${key} → ${realT(key)}`);
+  }
+  await setLocalePreference("auto");
 });
 
 test("the language list is wide enough for its longest choice", async () => {

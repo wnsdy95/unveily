@@ -180,13 +180,14 @@ function policyCheckStatus(snapshot) {
   if (!health) return { error: false, text: t("policyCheckNeverAttempted") };
   if (health.consecutiveFailures > 0) {
     const errorMessageKey = POLICY_HEALTH_ERROR_MESSAGE_KEYS[health.errorCategory] || "policyCheckErrorUnknown";
+    const attemptedAt = formatDateTime(health.lastAttemptAt);
+    // "2번 연속" / "2 times in a row" only when there is more than one.
     return {
       error: true,
-      text: t("policyCheckLastFailed", [
-        formatDateTime(health.lastAttemptAt),
-        health.consecutiveFailures,
-        t(errorMessageKey)
-      ])
+      text:
+        health.consecutiveFailures === 1
+          ? t("policyCheckLastFailedOnce", [attemptedAt, t(errorMessageKey)])
+          : t("policyCheckLastFailed", [attemptedAt, health.consecutiveFailures, t(errorMessageKey)])
     };
   }
   return {
@@ -282,10 +283,26 @@ async function handleLanguageChange(event) {
 
 // --- Watching site activity ---------------------------------------------------
 
+// A saved site is shown the way the hint asks for it ("bank.example.com"):
+// an https site without a port loses its "https://"; http sites and ports
+// keep the form that saves back to the same site.
+function excludedSiteText(origin) {
+  try {
+    const url = new URL(origin);
+    return url.protocol === "https:" && !url.port ? url.host : origin;
+  } catch {
+    return origin;
+  }
+}
+
+function showExcludedSites(origins) {
+  excludedOrigins.value = origins.map(excludedSiteText).join("\n");
+}
+
 async function loadObservationControls() {
   savedObservationSettings = await loadObservationSettings();
   observationEnabled.checked = savedObservationSettings.enabled;
-  excludedOrigins.value = savedObservationSettings.excludedOrigins.join("\n");
+  showExcludedSites(savedObservationSettings.excludedOrigins);
 }
 
 // The switch takes effect at once, with the excluded sites last saved.
@@ -319,7 +336,7 @@ async function persistObservationControls() {
   }
   try {
     savedObservationSettings = await saveObservationSettings(validation.settings);
-    excludedOrigins.value = savedObservationSettings.excludedOrigins.join("\n");
+    showExcludedSites(savedObservationSettings.excludedOrigins);
     setStatus(t("statusObservationSettingsSaved"));
   } catch {
     setStatus(t("statusStorageFailed"), true);

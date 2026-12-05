@@ -106,6 +106,9 @@ test("three steps: pin the icon from the puzzle-piece menu, click it on any site
     assert.match(pin, locale === "ko" ? /퍼즐 조각/ : /puzzle-piece/);
     assert.match(pin, locale === "ko" ? /핀/ : /pin/);
     assert.match(realT("welcomeStep2Title"), locale === "ko" ? /아무 사이트/ : /any site/);
+    // R33: "answers", not "words"; "No concerns found".
+    assert.match(realT("welcomeStep3Detail"), locale === "ko" ? /네 가지 중 하나/ : /one of four answers/);
+    assert.equal(realT("welcomeLevelMeaning_low"), locale === "ko" ? "걱정할 점을 찾지 못했어요" : "No concerns found");
     const words = ["low", "medium", "high", "unknown"].map((level) => realT(`verdictLevel_${level}`));
     assert.deepEqual(words, locale === "ko" ? ["낮음", "주의", "높음", "판단 보류"] : ["Low", "Caution", "High", "Not enough information"]);
   }
@@ -131,13 +134,13 @@ test("the privacy promise says what is looked at, what is fetched and how to sto
   const expected = {
     ko: [
       [/이 브라우저 안에서/, /보내지 않아요/],
-      [/어떤 회사와 연결하는지/, /쿠키 이름/, /입력한 내용이나 쿠키 안에 든 값은 보지 않아요/],
+      [/어떤 회사와 연결하는지/, /쿠키 이름/, /입력한 내용이나 쿠키 안에 든 값은 보지 않고/, /페이지 글은 개인정보처리방침이나 이용약관인지 알아보는 데만 읽어요/],
       [/팝업을 열면/, /처리방침과 이용약관 페이지/, /한 번씩/, /쿠키 없이/],
       [/설정에서/, /끄거나/, /사이트를 뺄 수 있어요/]
     ],
     en: [
       [/in this browser/, /isn't sent/],
-      [/which companies/, /cookie names/, /never what you type or what's inside cookies/],
+      [/which companies/, /cookie names/, /never what you type or what's inside cookies/, /reads page text only to spot a privacy policy or terms\./],
       [/open the popup/, /privacy policy and terms pages/, /once/, /without cookies/],
       [/[Ss]ettings/, /turn (?:this|watching) off/, /leave sites out/]
     ]

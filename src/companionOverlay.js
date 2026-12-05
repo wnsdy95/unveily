@@ -237,8 +237,11 @@
     const labels = workerLabels(rawLabels);
     const status = typeof state?.status === "string" ? state.status.toLowerCase() : "unknown";
     const score = normalizedScore(state?.score);
-    if (!AVAILABLE_STATUSES.has(status) || score === null) {
-      renderUnavailable(status, labels);
+    // An explicit "unknown" level is "?" whatever score comes with it, as on
+    // the toolbar; only a state with no level (an older worker) uses the score.
+    const unknownLevel = typeof state?.level === "string" && state.level.toLowerCase() === "unknown";
+    if (!AVAILABLE_STATUSES.has(status) || score === null || unknownLevel) {
+      renderUnavailable(AVAILABLE_STATUSES.has(status) ? "unknown" : status, labels);
       return;
     }
     if (!mount() || !indicator) return;

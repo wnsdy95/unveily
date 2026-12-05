@@ -52,7 +52,8 @@ const READY_LEVELS = new Set(["low", "medium", "high"]);
 export function companionOverlayLabels(state = {}, translate) {
   const title = translate("overlayTitle");
   const score = Number.isFinite(state?.score) ? state.score : null;
-  if (state?.status === "ready" && score !== null) {
+  // An explicit "unknown" level speaks as "no result yet", whatever the score.
+  if (state?.status === "ready" && score !== null && state.level !== "unknown") {
     // Same bands as the badge's own fallback.
     const level = READY_LEVELS.has(state.level) ? state.level : score >= 67 ? "high" : score >= 34 ? "medium" : "low";
     const levelText = translate(`verdictLevel_${level}`);

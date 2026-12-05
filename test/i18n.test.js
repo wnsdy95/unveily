@@ -209,7 +209,7 @@ test("respects manual locale override", async () => {
   assert.match(t("statusStorageIsolationUnavailable"), /paste text/);
   assert.match(t("statusStorageIsolationUnavailable"), /save results/);
   assert.match(t("statusStorageIsolationUnavailable"), /comparisons with a saved state stay empty/);
-  assert.equal(t("settingsWatchedTitle"), "Watched policies");
+  assert.equal(t("settingsWatchedTitle"), "Watched documents");
   assert.match(t("noSavedSnapshots"), /No watched documents yet/);
   assert.equal(
     t("policyCheckLastFailed", ["Jul 19", 2, t("policyCheckErrorTimeout")]),
@@ -254,7 +254,7 @@ test("respects manual locale override", async () => {
   assert.match(t("statusStorageIsolationUnavailable"), /붙여 넣은 글/);
   assert.match(t("statusStorageIsolationUnavailable"), /결과 저장/);
   assert.match(t("statusStorageIsolationUnavailable"), /저장해 둔 상태와 비교하는 기능은 비어/);
-  assert.equal(t("settingsWatchedTitle"), "변경 알림을 받는 처리방침");
+  assert.equal(t("settingsWatchedTitle"), "변경 알림을 받는 문서");
   assert.match(t("noSavedSnapshots"), /아직 알림을 받는 문서가 없어요/);
   assert.equal(
     t("policyCheckLastSucceeded", ["7월 19일"]),

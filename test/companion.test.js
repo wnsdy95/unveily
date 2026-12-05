@@ -344,6 +344,27 @@ test("shows the level as the toolbar's OK / ! / !! in the level colour, never a 
   });
   assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().text, "!!");
   assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().color, "#d92d20");
+
+  // An explicit "unknown" level is "?" whatever score comes with it, as on
+  // the toolbar (R33); only a state with no level at all (an older worker)
+  // falls back to the score's band.
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: revision + 2,
+    state: { status: "ready", level: "unknown", score: 85, source: "page-analysis", updatedAt: 1 }
+  });
+  let snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+  assert.equal(snapshot.text, "?");
+  assert.equal(snapshot.color, "#667085");
+  assert.equal(snapshot.level, "unknown");
+  assert.match(snapshot.ariaLabel, /safe/i);
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: revision + 3,
+    state: { status: "ready", score: 85, source: "page-analysis", updatedAt: 1 }
+  });
+  snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+  assert.equal(snapshot.text, "!!");
 });
 
 test("shows analyzing and unavailable states without pretending they are numeric risk", () => {
@@ -711,8 +732,11 @@ test("badge labels cover every status in plain words", async () => {
     }
     assert.equal(new Set(labels.slice(0, statuses.length).map((label) => label.ariaLabel)).size, statuses.length);
     assert.deepEqual(
-      labels.slice(statuses.length).map((label) => label.levelText),
-      locale === "ko" ? ["낮음", "주의", "높음", "높음"] : ["Low", "Caution", "High", "High"]
+      labels.slice(statuses.length, -1).map((label) => label.levelText),
+      locale === "ko" ? ["낮음", "주의", "높음"] : ["Low", "Caution", "High"]
     );
+    // An explicit "unknown" level with a score speaks as "no result yet",
+    // never as the score's band (R33).
+    assert.deepEqual(labels.at(-1), labels[0]);
   }
 });

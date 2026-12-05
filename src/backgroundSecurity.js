@@ -915,6 +915,19 @@ function isTrustedExtensionPageSender(sender, runtimeId) {
   }
 }
 
+// The extension pages that may run in a tab and speak for the user: the
+// settings page, the welcome page, and the popup when opened as a page.
+const TABBED_EXTENSION_PAGE_PATHS = new Set(["/src/options.html", "/src/welcome.html", "/src/popup.html"]);
+
+function isTabbedExtensionPageSender(sender, runtimeId) {
+  if (!isTrustedExtensionPageSender(sender, runtimeId) || sender.frameId !== 0) return false;
+  try {
+    return TABBED_EXTENSION_PAGE_PATHS.has(new URL(sender.url).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function validateRuntimeMessage(message, sender, runtimeId) {
   if (!isPlainObject(message) || !ALLOWED_MESSAGE_TYPES.has(message.type)) {
     return { ok: false, error: "Unsupported message type" };
@@ -975,9 +988,10 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
       "SET_ANALYSIS_MODE_PREFERENCE"
     ].includes(message.type);
     // The settings page is opened in a tab, so Chrome reports a tab for it as
-    // it does for a content script; its address (this extension's own page)
-    // tells them apart. It may send only the messages that act on no tab.
-    const tabbedExtensionPage = tablessMessage && isTrustedExtensionPageSender(sender, runtimeId);
+    // it does for a content script; its address (one of this extension's own
+    // pages, in the tab's top frame) tells them apart. It may send only the
+    // messages that act on no tab.
+    const tabbedExtensionPage = tablessMessage && isTabbedExtensionPageSender(sender, runtimeId);
     if (isContent && !tabbedExtensionPage) {
       return { ok: false, error: "Message requires an extension-page sender" };
     }
