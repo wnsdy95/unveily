@@ -505,7 +505,13 @@ test("privacy rules finish quickly on adversarial runs of trigger words", () => 
     "fingerprint to unlock ",
     "your fingerprint is stored in the secure ",
     "회사는 이용자의 게시물로 AI 모델을 학습시",
-    "right to object profiling , and we build advertising profiles about you "
+    "right to object profiling , and we build advertising profiles about you ",
+    // Fix round 1 additions.
+    "We use your fingerprint and keep your the data the data ",
+    "share information with US with us to us ",
+    "called a fingerprint of browser configuration identifier ",
+    "비 개인정보 및 개인정보 개인을 식별할 수 없는 ",
+    "AI 학습 목적 및 AI 학습 목적, "
   ]) {
     const started = performance.now();
     const result = analyzePolicy(/[가-힣]/u.test(unit) ? ko(fill(unit)) : en(fill(unit)));
@@ -513,4 +519,26 @@ test("privacy rules finish quickly on adversarial runs of trigger words", () => 
     assert.equal(result.ok, true, unit);
     assert.ok(elapsed < 1_000, `${unit.trim()}: ${elapsed.toFixed(0)} ms`);
   }
+});
+
+// Ruling R35: "does not give your data to other companies" next to sharing
+// with advertising networks or selling data contradicts itself for users.
+test("no-sale and no-provision positives are not credited next to ad sharing or a sale", () => {
+  const shares = analyzePolicy(en(
+    "We do not sell your personal information.",
+    "We do not share your personal information with third parties except as described below.",
+    "We shared each category to or with advertising networks, data analytics providers, and social networks."
+  ));
+  assert.ok(ids(shares.risks).includes("ad_partner_sharing"), JSON.stringify(ids(shares.risks)));
+  assert.equal(ids(shares.positives).includes("no_sale"), false);
+  assert.equal(ids(shares.positives).includes("no_third_party_provision"), false);
+  const sells = analyzePolicy(ko("회사는 개인정보를 제3자에게 제공하지 않습니다.", "회사는 개인정보를 데이터 브로커에게 판매합니다."));
+  assert.ok(ids(sells.risks).includes("sells_data"));
+  assert.equal(ids(sells.positives).includes("no_third_party_provision"), false);
+  // Without such a risk both positives stay.
+  const clean = analyzePolicy(en("We do not sell your personal information.", "We do not share your personal information with third parties."));
+  assert.ok(ids(clean.positives).includes("no_sale"));
+  assert.ok(ids(clean.positives).includes("no_third_party_provision"));
+  // "US companies" are not "us": the no-sale statement is credited.
+  assert.ok(ids(analyzePolicy(en("We do not sell personal information to US companies.")).positives).includes("no_sale"));
 });

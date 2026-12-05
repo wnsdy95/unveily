@@ -2,7 +2,8 @@
 // Accuracy evaluation harness: runs the analyzer over a local corpus of policy
 // texts (or, with --cookies, the behavior judgment over recorded homepages) and
 // compares its levels with a reviewer's ratings. With --assert it exits 1 when
-// the merge bar (design §8) is not met.
+// the merge bar (design §8) is not met or a group falls below the committed
+// baseline (test/fixtures/accuracy-baseline.json, ruling R34).
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,21 +164,61 @@ async function readJudgments(name) {
   return JSON.parse(await readFile(path.join(ROOT, "test", "fixtures", name), "utf8"));
 }
 
+// Ratchet (ruling R34): { group: { exact, total } } against the baseline's
+// groups. A group may not have fewer exact answers than the baseline, and every
+// baseline group must be measured.
+export function ratchetFailures(label, groups, baseline = {}) {
+  return Object.entries(baseline).flatMap(([group, base]) => {
+    const got = groups[group];
+    if (!got) return [`${label} ${group}: not measured (baseline ${base.exact}/${base.total})`];
+    return got.exact < base.exact ? [`${label} ${group} ${got.exact}/${got.total} exact is below the baseline of ${base.exact}/${base.total}`] : [];
+  });
+}
+
+// Each probe keeps its baseline level, in either direction.
+export function probeRatchetFailures(probes, baseline = {}) {
+  return Object.entries(baseline)
+    .filter(([file, level]) => probes[file]?.got !== level)
+    .map(([file, level]) => `probe ${file}: ${probes[file]?.got ?? "not measured"}, baseline ${level}`);
+}
+
+// Overall agreement plus one group per document kind.
+function policyGroups(results, judgments) {
+  const groups = { overall: scoreAgreement(results, judgments) };
+  const kinds = new Set(Object.values(results).map((result) => result.kind).filter(Boolean));
+  for (const kind of kinds) {
+    groups[kind] = scoreAgreement(Object.fromEntries(Object.entries(results).filter(([, result]) => result.kind === kind)), judgments);
+  }
+  return groups;
+}
+
+async function readBaseline() {
+  return readJudgments("accuracy-baseline.json");
+}
+
 export async function runPolicyBar(corpusDir = path.join(ROOT, "eval-data", "corpus")) {
   const judgments = await readJudgments("judgments.json");
+  const baseline = await readBaseline();
   const evaluation = await evaluatePolicyCorpus(corpusDir, judgments);
   const probes = await evaluateProbes();
+  const groups = policyGroups(evaluation.results, judgments);
   const failures = [
     ...policyBarFailures({ agreement: evaluation.agreement, missing: missingRated(evaluation.results, judgments) }),
-    ...probeBarFailures(probes)
+    ...probeBarFailures(probes),
+    ...ratchetFailures("policy", groups, baseline.policy),
+    ...probeRatchetFailures(probes, baseline.probes)
   ];
-  return { evaluation, judgments, probes, failures };
+  return { evaluation, judgments, probes, groups, failures };
 }
 
 export async function runCookieBar(cookieDir = path.join(ROOT, "eval-data", "cookies")) {
   const judgments = await readJudgments("cookie-judgments.json");
+  const baseline = await readBaseline();
   const evaluation = await evaluateCookieCorpus(cookieDir, judgments);
-  const failures = cookieBarFailures({ agreement: evaluation.agreement, missing: missingRated(evaluation.results, judgments) });
+  const failures = [
+    ...cookieBarFailures({ agreement: evaluation.agreement, missing: missingRated(evaluation.results, judgments) }),
+    ...ratchetFailures("cookies", { overall: evaluation.agreement }, baseline.cookies)
+  ];
   return { evaluation, judgments, failures };
 }
 
@@ -251,13 +292,15 @@ async function main() {
   const [dirArg] = args.filter((arg) => !arg.startsWith("--"));
   const dir = path.resolve(dirArg || path.join(ROOT, "eval-data", cookies ? "cookies" : "corpus"));
   if (!(await isDirectory(dir))) {
-    // The corpus is third-party text kept only on the maintainer's machine.
-    if (!assertBar) throw new Error(`No corpus at ${dir} (eval-data/ is local only).`);
+    // The corpus is third-party text kept only on the maintainer's machine, so
+    // only the default location may be absent (CI); a directory named on the
+    // command line must exist.
+    if (!assertBar || dirArg) throw new Error(`No corpus at ${dir} (eval-data/ is local only).`);
     console.log(`Skipped: no corpus at ${dir} (eval-data/ is local only, so the accuracy bar is not checked here).`);
     if (!cookies) {
       const probes = await evaluateProbes();
       printProbes(probes);
-      printBar(probeBarFailures(probes));
+      printBar([...probeBarFailures(probes), ...probeRatchetFailures(probes, (await readBaseline()).probes)]);
     }
     return;
   }
@@ -267,8 +310,9 @@ async function main() {
     if (assertBar) printBar(failures);
     return;
   }
-  const { evaluation, probes, failures } = await runPolicyBar(dir);
+  const { evaluation, probes, groups, failures } = await runPolicyBar(dir);
   printReport(evaluation);
+  console.log(`By kind: ${Object.entries(groups).map(([group, agreement]) => `${group} ${agreement.exact}/${agreement.total}`).join(", ")}.`);
   printProbes(probes);
   if (assertBar) printBar(failures);
 }

@@ -353,7 +353,12 @@ test("terms rules finish quickly on adversarial runs of trigger words", () => {
     "not liable for any damages of any kind arising from your use of the service, but we're ",
     "neither we nor any third-party provider will be liable to you or any other user or ",
     "credits will not expire or be forfeited or ",
-    "change these terms of any promotion at any time with two weeks' notice "
+    "change these terms of any promotion at any time with two weeks' notice ",
+    // Fix round 1 additions.
+    "In no event, the company shall be liable for any damages whatsoever, including loss caused by advertisers including ",
+    "you must give us one month's notice and we will notify you a week before you must give us ",
+    "다만 이용자의 고의 또는 중대한 과실로 인한 경우는 제외하고 회사의 고의 또는 과실 및 ",
+    "You and we may choose binding arbitration except that the company may elect "
   ];
   // A class waiver makes the arbitration matcher run on every sentence.
   const waiver = "You waive any right to participate in a class action against us.";

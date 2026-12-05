@@ -1986,6 +1986,312 @@
    "level": "high",
    "risk": "indefinite_retention",
    "source": "task-12 live check"
+  },
+  {
+   "text": "We share your personal information with US advertisers for their own marketing purposes.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We may share your personal information with US-based advertising partners for their own advertising.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We disclose personal data to US advertising networks for their own marketing.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We sell your personal information to US data brokers.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We do not sell personal information to US companies.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "Advertising partners may share data with us about ads you saw.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "Our ad partners share with us information about your purchases.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We collect fingerprints to prevent fraud.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We collect fingerprints from customers to prevent fraud at checkout.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We collect fingerprints for security purposes when you enter our facilities.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We may collect a fingerprint for security verification when you withdraw cash.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "For security purposes, we may collect fingerprints of employees and visitors.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use fingerprints to secure your account.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "For fraud prevention, a fingerprint is generated from your browser configuration.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "Our security systems create a fingerprint of your browser.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your voiceprint to sign you in when you call our support line.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use keystroke dynamics to log you in securely.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use facial recognition data to log you in to our website and to prevent fraud.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your face geometry to unlock new lenses and effects.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your voiceprint to unlock personalized voice features.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use facial recognition data to unlock rewards in the app.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your voiceprint, which we record when you call us, to log you in.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to unlock the app and to keep your account secure.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to log you in on your device, which helps keep your account safe.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to unlock the app so you can save time.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to verify you on your device, and we keep your password encrypted.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to sign you in on your device and to hold your place in the queue.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to unlock the app and store it in the secure enclave.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to unlock the app, and our servers store a hash of it.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "We use your fingerprint to log you in and save it to your account.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "Your face data is stored on the device and used to log you in.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 무기한 보관하고 공개하지 않습니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 영구적으로 보관하고 갱신하지 않습니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 영구 보관하고 분리하지 않습니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 이용자의 생체정보를 수집하고 암호화하지 않습니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 이용자의 개인정보를 데이터 브로커에게 판매하고 통보하지 않습니다.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 이용자의 개인정보를 데이터 브로커에게 판매하고 안내하지 않습니다.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 판매하고 이를 공개하지 않습니다.",
+   "level": "high",
+   "risk": "sells_data",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 수집하고 제3자에게 제공하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 판매하고 대여하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 얼굴 인식 정보를 수집하고 저장하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "이용자의 음성 데이터는 AI 학습 목적 및 서비스 개선에 이용됩니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "수집한 대화 내용은 AI 학습 목적 등으로 활용될 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "이용자의 게시물은 AI 모델 학습 목적 및 신규 서비스 개발에 이용됩니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 이용자의 상담 내용을 AI 학습 목적, 서비스 품질 개선을 위해 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 학습 목적 외로는 이용하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인을 식별할 수 없는 정보뿐 아니라 개인정보도 영구 보관합니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "비 개인정보 및 개인정보는 무기한 보관됩니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회원은 맞춤형 광고를 위한 성향 분석에 대해 거부할 권리가 있습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 광고를 위해 이용자의 성향을 분석하며, 이용자는 이에 대해 거부할 권리가 있습니다.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "task-12 fix-1"
+  },
+  {
+   "text": "회사는 개인정보를 익명 처리하여 통계 자료로 영구 보관할 수 있습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12 fix-1"
   }
  ]
 }

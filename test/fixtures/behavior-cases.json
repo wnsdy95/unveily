@@ -1487,6 +1487,12 @@
       "level": "high",
       "findings": ["ads_before_choice_optin", "ad_vendors"],
       "jurisdiction": "optin"
-    }
+    },
+    {"name": "task 12 fix 1: 'Essential cookies used on this site' describes, it does not refuse", "pageUrl": "https://www.example.com/", "pageLanguage": "en", "requests": ["connect.facebook.net"], "consent": {"banner": ["Accept all", "Essential cookies used on this site"]}, "level": "medium", "findings": ["ad_vendors"], "jurisdiction": "other"},
+    {"name": "task 12 fix 1: 'How we use essential cookies' describes, it does not refuse", "pageUrl": "https://www.example.com/", "pageLanguage": "en", "requests": ["connect.facebook.net"], "consent": {"banner": ["Accept all", "How we use essential cookies"]}, "level": "medium", "findings": ["ad_vendors"], "jurisdiction": "other"},
+    {"name": "task 12 fix 1: 'Necessary cookies help make a website usable' describes, it does not refuse", "pageUrl": "https://www.example.com/", "pageLanguage": "en", "requests": ["connect.facebook.net"], "consent": {"banner": ["Accept all", "Necessary cookies help make a website usable"]}, "level": "medium", "findings": ["ad_vendors"], "jurisdiction": "other"},
+    {"name": "task 12 fix 1: on a .de site 'Notwendige Cookies zur Nutzung' is not a reject option", "pageUrl": "https://www.example.de/", "pageLanguage": "de", "requests": [], "consent": {"banner": ["Alle akzeptieren", "Notwendige Cookies zur Nutzung"]}, "level": "high", "findings": ["no_reject_option_optin"], "jurisdiction": "optin"},
+    {"name": "task 12 fix 1 guard: 'Use necessary cookies only' is a refusal", "pageUrl": "https://www.example.com/", "pageLanguage": "en", "requests": ["connect.facebook.net"], "consent": {"banner": ["Accept all", "Use necessary cookies only"]}, "level": "high", "findings": ["ads_before_choice_optin", "ad_vendors"], "jurisdiction": "optin"},
+    {"name": "task 12 fix 1 guard: 'Nur notwendige Cookies verwenden' is a refusal", "pageUrl": "https://www.example.de/", "pageLanguage": "de", "requests": [], "consent": {"banner": ["Alle akzeptieren", "Nur notwendige Cookies verwenden"]}, "level": "low", "findings": [], "jurisdiction": "optin"}
   ]
 }

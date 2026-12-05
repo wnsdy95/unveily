@@ -90,11 +90,12 @@ const NEGATION_PATTERNS = [
 // 다만/그러나/하지만/반면, Korean connective endings that close a negated
 // clause (않고, 않으며, 않지만, 않으나), and the affirmative connectives
 // …하며/…되며/…이며/…있으며 (so "처리하며, … 포함되지 않아요" keeps the first
-// clause affirmative). A bare predicate negated right after …하고 shares the
-// negation ("수집하고 저장하지 않습니다", "판매하고 공유하지 않습니다"), except a
-// verb that undoes the first one ("보관하고 파기하지 않습니다" keeps it, and
-// "변경하고 고지하지 않습니다" changes it). "없이" is not a negator: "동의 없이
-// 제공합니다" states that data is provided. "and share it" after a negated data-practice verb
+// clause affirmative). A parallel data-practice verb negated right after
+// …하고 shares the negation ("수집하고 저장하지 않습니다", "판매하고 공유하지
+// 않습니다"); any other verb is its own clause ("보관하고 파기하지 않습니다"
+// keeps it, "수집하고 암호화하지 않습니다" collects it, "판매하고 이를 공개하지
+// 않습니다" sells it). "없이" is not a negator: "동의 없이 제공합니다" states
+// that data is provided. "and share it" after a negated data-practice verb
 // with its own object starts a new predicate ("We do not sell your data and
 // share it"), but "never take your data and sell it" stays one predicate.
 // "…되지 않도록" (so that … does not) negates only its own purpose clause.
@@ -113,7 +114,7 @@ const CLAUSE_BOUNDARY = new RegExp([
   "(?<=않도록|않게)(?:[,，]\\s*|\\s+)",
   "(?<=(?:하|되|이|있으)며)(?:[,，]\\s*|\\s+)",
   "(?<=(?:하|되|이|있|었|였)지만|(?:하|되)나|있으나)(?:[,，]\\s*|\\s+)",
-  "(?<=(?:하|되)고)(?![,，]?\\s*있)(?![,，]?\\s*(?!(?:삭제|파기|폐기|환불|반환|통지|고지|공지)(?:하|되)지)[가-힣·]{1,8}(?:하|되)지\\s*(?:않|아니|못))(?:[,，]\\s*|\\s+)"
+  "(?<=(?:하|되)고)(?![,，]?\\s*있)(?![,，]?\\s*(?:수집|저장|보관|보유|이용|활용|제공|공유|판매|대여|전송|처리|기록)(?:하|되)지\\s*(?:않|아니|못))(?:[,，]\\s*|\\s+)"
 ].join("|"), "giu");
 
 function splitClauses(text) {

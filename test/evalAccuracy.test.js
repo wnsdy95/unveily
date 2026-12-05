@@ -124,3 +124,42 @@ test("the local cookie corpus meets the accuracy bar", async (t) => {
   const { failures } = await runCookieBar();
   assert.deepEqual(failures, []);
 });
+
+// Ruling R34: --assert is also a ratchet against a committed baseline.
+test("the ratchet fails when any group falls below its committed baseline", async () => {
+  const { ratchetFailures } = await import("../scripts/eval-accuracy.mjs");
+  const baseline = { overall: { exact: 48, total: 50 }, privacy: { exact: 25, total: 27 }, terms: { exact: 22, total: 22 } };
+  const group = (exact, total) => ({ exact, total });
+  assert.deepEqual(ratchetFailures("policy", { overall: group(48, 50), privacy: group(25, 27), terms: group(22, 22) }, baseline), []);
+  assert.deepEqual(ratchetFailures("policy", { overall: group(49, 50), privacy: group(26, 27), terms: group(22, 22) }, baseline), []);
+  const dropped = ratchetFailures("policy", { overall: group(47, 50), privacy: group(25, 27), terms: group(21, 22) }, baseline);
+  assert.equal(dropped.length, 2);
+  assert.match(dropped.join(" "), /overall 47\/50.*48/u);
+  assert.match(dropped.join(" "), /terms 21\/22.*22/u);
+  assert.match(ratchetFailures("policy", { overall: group(48, 50), privacy: group(25, 27) }, baseline).join(" "), /terms/u);
+});
+
+test("the probe ratchet fails when a probe leaves its baseline level in either direction", async () => {
+  const { probeRatchetFailures } = await import("../scripts/eval-accuracy.mjs");
+  const baseline = { "model-policy-ko.txt": "low", "hostile-policy-en.txt": "high" };
+  assert.deepEqual(probeRatchetFailures({ "model-policy-ko.txt": { got: "low" }, "hostile-policy-en.txt": { got: "high" } }, baseline), []);
+  assert.match(probeRatchetFailures({ "model-policy-ko.txt": { got: "medium" }, "hostile-policy-en.txt": { got: "high" } }, baseline).join(" "), /model-policy-ko/u);
+  assert.match(probeRatchetFailures({ "model-policy-ko.txt": { got: "low" } }, baseline).join(" "), /hostile-policy-en/u);
+});
+
+test("the committed baseline covers every group and probe", async () => {
+  const baseline = JSON.parse(await (await import("node:fs/promises")).readFile(new URL("./fixtures/accuracy-baseline.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(baseline.policy).sort(), ["overall", "privacy", "terms"]);
+  assert.deepEqual(Object.keys(baseline.cookies), ["overall"]);
+  assert.deepEqual(Object.keys(baseline.probes).sort(), ["hostile-policy-en.txt", "hostile-terms-en.txt", "model-policy-ko.txt", "model-terms-ko.txt"]);
+});
+
+test("--assert with an explicit corpus directory that does not exist fails instead of skipping", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("../scripts/eval-accuracy.mjs", import.meta.url).pathname;
+  for (const extra of [[], ["--cookies"]]) {
+    const run = spawnSync(process.execPath, [script, "--assert", ...extra, "/nonexistent/unveily-corpus"], { encoding: "utf8" });
+    assert.equal(run.status, 1, `${extra.join(" ")}: ${run.stdout}${run.stderr}`);
+    assert.match(`${run.stdout}${run.stderr}`, /No corpus at/u);
+  }
+});

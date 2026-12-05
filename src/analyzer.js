@@ -931,11 +931,21 @@ const NOT_FROM = String.raw`(?<!\b(?:from|by)\s+(?:(?:our|the|its|their|other|so
 const INBOUND_SPAN = /(?:으로|로)부터[^.]{0,30}?(?:제공\s*받|수집|수령|받)|에게서/u;
 // "Our partners share information with us about … advertisers": the verb's
 // own recipient is "us", so the data comes in. A "to us" inside a relative
-// clause ("information you provide to us") does not count.
-const RECIPIENT_IS_US = /^[\w'’-]+\s+(?:(?!you\b)[\w'’-]+\s+){0,4}?(?:with|to)\s+us\b/iu;
+// clause ("information you provide to us") does not count, and "US" / "US-based"
+// (the United States) is not "us", so the pronoun is matched in lower case only.
+const RECIPIENT_IS_US = /^[\w'’-]+\s+(?:(?![Yy]ou\b)[\w'’-]+\s+){0,4}?(?:with|With|WITH|to|To|TO)\s+us\b(?!-)/u;
 const outbound = (sentence, match) => !INBOUND_SPAN.test(match[0]) && !RECIPIENT_IS_US.test(match[0]);
-// Non-personal data (Korean too: "비(非) 개인 정보", "개인을 식별할 수 없는 정보").
-const AGGREGATE_ONLY = /\baggregat|\bde-?identified|\banonymi[sz]|\bnon-?personal|\bpseudonymi[sz]|통계\s*(?:정보|자료|목적)|익명|가명\s*정보|비식별|(?<![가-힣])비\s*개인\s*(?:정보|데이터)|개인을\s*식별할\s*수\s*없는/iu;
+// Non-personal data. The Korean forms ("비(非) 개인 정보", "개인을 식별할 수
+// 없는 정보") skip a sentence only when it does not also name personal data on
+// its own ("…정보뿐 아니라 개인정보도 영구 보관합니다"). A tester with .test(),
+// usable as a rule's skip; anyOf() combines testers.
+const AGGREGATE_TERMS = /\baggregat|\bde-?identified|\banonymi[sz]|\bnon-?personal|\bpseudonymi[sz]|통계\s*(?:정보|자료|목적)|익명|가명\s*정보|비식별/iu;
+const KO_NON_PERSONAL = /(?<![가-힣])비\s*개인\s*(?:정보|데이터)|개인을\s*식별할\s*수\s*없는/u;
+const KO_PERSONAL_DATA_ITSELF = /(?<!비\s{0,2})개인\s*정보/u;
+const AGGREGATE_ONLY = {
+  test: (sentence) => AGGREGATE_TERMS.test(sentence) || (KO_NON_PERSONAL.test(sentence) && !KO_PERSONAL_DATA_ITSELF.test(sentence))
+};
+const anyOf = (...testers) => ({ test: (sentence) => testers.some((tester) => tester.test(sentence)) });
 const CONSENT_ONLY = /\bwith\s+your\s+(?:prior\s+|explicit\s+|express\s+|separate\s+)?consent\b|\bif\s+you\s+(?:consent|agree|opt\s*in|choose\s+to)\b|\b(?:only\s+)?(?:when|where)\s+you\s+(?:consent|agree|opt\s*in)\b|\bopt(?:ed)?[- ]in\b|동의(?:한|하신|하는)\s*경우|동의를\s*(?:받아|받은|얻어|얻은)|동의\s*(?:하에|시에?)/iu;
 const LAW_ONLY = /\b(?:required|permitted|authori[sz]ed|compelled)\s+by\s+(?:applicable\s+)?law\b|\bto\s+comply\s+with\s+(?:a\s+|the\s+|applicable\s+)?(?:law|legal)|법령(?:에\s*(?:따라|의해|의한|근거)|상)|법률(?:에\s*(?:특별한\s*규정|따라|의해|의한))|법에\s*따라/iu;
 const OPT_OUT_BEFORE = /\b(?:opt(?:-|\s)?outs?\s+(?:of|from)|limit|object\s+to|turn\s+off|disable|refuse|reject)\s+(?:[\w'’-]+\s+){0,2}$/iu;
@@ -985,11 +995,15 @@ const POLICY_OBJECT = /\b(?:policy|policies|statement|terms|agreement)\b|\b(?:pr
 // as "… on our servers, not on your device" or "by your phone number". The
 // phone's secure hardware or operating system ("stored in the Secure
 // Enclave", "processed by your device's operating system") is the device too,
-// and so is unlocking or signing in itself ("to unlock the app", "to log you
-// in", "fingerprint sensor"), as 잠금 해제 / 간편 로그인 are in Korean.
+// and so is unlocking the app, phone or screen ("to unlock the app"), a
+// fingerprint sensor or login, and signing in with a fingerprint ("We use your
+// fingerprint to log you in", checked in the rule), as 잠금 해제 / 간편 로그인
+// are in Korean. Unlocking features ("to unlock new lenses") and signing in
+// with a voiceprint, face data or keystrokes are not the phone's own check.
 const DEVICE_PLACE = String.raw`(?:your|the)\s+(?:own\s+)?(?:device|i?phone|smartphone|handset)(?:['’]s\s+(?:operating\s+system|OS|secure\s+(?:enclave|element)))?\b|(?:your|the)\s+(?:(?:device|phone)['’]s\s+)?(?:secure\s+(?:enclave|element)|trusted\s+execution\s+environment|operating\s+system)\b`;
 const STAYS_ON_DEVICE = new RegExp(String.raw`\b(?:stays?|remains?|stored|kept|processed|saved|handled)\s+(?:only\s+)?(?:locally\b|(?:on|in|by|within)\s+(?:${DEVICE_PLACE}))|\bnever\s+leaves\s+your\s+(?:device|phone)\b`, "iu");
-const DEVICE_SIGN_IN = String.raw`\bto\s+(?:unlock|log\s*(?:you\s+)?in|sign\s*(?:you\s+)?in)\b|\bfingerprint\s+(?:sensor|reader|scanner|log-?in|sign-?in|unlock)\b|\bsecure\s+(?:enclave|element)\b|\btrusted\s+execution\s+environment\b`;
+const FINGERPRINT_SIGN_IN = /\bto\s+(?:log|sign)\s*(?:you\s+)?in\b/iu;
+const DEVICE_SIGN_IN = String.raw`\bto\s+unlock\s+(?:the|this|our|your)\s+(?:app|application|device|i?phone|smartphone|handset|screen)\b|\bfingerprint\s+(?:sensor|reader|scanner|log-?in|sign-?in|unlock)\b|\bsecure\s+(?:enclave|element)\b|\btrusted\s+execution\s+environment\b`;
 const ON_DEVICE_BIOMETRIC = new RegExp(String.raw`\bTouch\s+ID\b|\bFace\s+ID\b|\bon-device\b|${DEVICE_SIGN_IN}|\b(?:log\s*in|login|sign\s*in|unlock\w*|authenticat\w*|verif\w*|sensor|registered|matched)\b[^.;:]{0,40}(?<!\b(?:not|than)\s+)\b(?:on|by)\s+your\s+(?:device|phone)\b(?!\s+(?:number|carrier|provider|bill|plan))|${STAYS_ON_DEVICE.source}|FIDO|생체\s*(?:정보\s*)?인증|인증\s*수단|간편\s*(?:인증|로그인)|잠금\s*해제|(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|에|의)`, "iu");
 const REACHES_COMPANY = /\b(?:our|its|the\s+company['’]s)\s+(?:servers?|systems?|databases?|cloud|data\s*cent(?:er|re)s?|records)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|\b(?:collected|obtained|received|gathered|acquired|accessed|captured)\s+by\s+us\b|서버|데이터\s*베이스|전송|공유|제\s*3\s*자/giu;
 // "we do not transmit it to our servers" / "서버로 전송되지 않습니다" deny the upload.
@@ -1026,8 +1040,10 @@ const COMPANY_KEEPS_IT = new RegExp(String.raw`${COMPANY_SUBJECT}(${COMPANY_KEEP
 const PASSIVE_HANDLING = /\b(?:is|are|was|were|be|been|being)\s+(?:(?:also|then|first|\w+ly)\s+)?(?:collected|retained|stored|kept|recorded|saved|uploaded|processed)\b/giu;
 const DEVICE_KEEPING_VERB = /^(?:stor|keep|kept|retain|process|sav|hold|held|record)/iu;
 const KEPT_ON_DEVICE = new RegExp(String.raw`^(?:\s+(?:data|templates?|information|scans?|images?|geometry|patterns?|it|them|a\s+copy|copies))?(?:,?\s+(?:and|or)\s+(?:\w+ly\s+)?\w+ed)*\s+(?:(?:only|solely|entirely|exclusively|securely|safely|encrypted|temporarily)\s+)*(?:locally\b|on-device\b|(?:on|in|within|inside|by)\s+(?:${DEVICE_PLACE}))`, "iu");
-// Keeping or retaining it beside "use" ("… and retain it for 2 years").
-const KEEP_SIGNAL = /\b(?:keep|keeps|kept|retain|retains|retained|store|stores|stored|storing|save|saves|saved|hold|holds|held)\b/giu;
+// Keeping or retaining the biometric itself beside "use" ("… and retain it for
+// 2 years", "… and save it to your account"); keeping something else ("keep
+// your account secure", "save time") is not.
+const KEEP_SIGNAL = /\b(?:keep|keeps|kept|retain|retains|retained|store|stores|stored|storing|save|saves|saved|saving|hold|holds|held|upload|uploads|uploaded|uploading)\s+(?:it|them|a\s+copy|copies|(?:the|this|that|these|those|such|your)\s+(?:[\w-]+\s+){0,2}?(?:data|templates?|information|scans?|images?|geometry|prints?|fingerprints?|faceprints?|voiceprints?|biometrics?|recordings?))\b/giu;
 const KO_HANDLING_AFTER = /^\s*(?:을|를|도|(?:은|는)\s*(?:회사|당사)(?:가|에서))\s*((?:[^\s.]{1,20}\s+){0,3}?)(수집|보관|보유|저장|기록|처리|업로드|전송)(?:하|합|할|한|해|했)/u;
 const KO_DEVICE_PLACE = /(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|안)?\s*(?:에만|에서만|에|에서)\s*(?:[^\s.]{1,20}\s+)?$/u;
 const KO_PASSIVE_COMPANY = /(?:회사|당사)\s*(?:의\s*)?(?:(?:서버|시스템|데이터\s*베이스|DB)\s*)?(?:에\s*의해|에게|에서|에|로|으로)\s*(?:[^\s.]{1,20}\s+){0,2}?(?:수집|보관|보유|저장|기록|전달|제공)(?:되|됩|된|돼)/gu;
@@ -1060,21 +1076,24 @@ function companyHandlesBiometric(sentence, match) {
 }
 // "device fingerprint", "fingerprint of your browser": the device word must
 // modify the fingerprint itself, not just appear nearby ("a fingerprint
-// template created on your device" is biometric). In a clause about fraud,
-// bots or security, a fingerprint that is not the person's ("your
-// fingerprints") and not a scan, template or sensor is a device fingerprint
-// ("fraud-prevention fingerprints", "a device identifier, sometimes called a
-// fingerprint, to prevent fraud").
-const DEVICE_WORD_BEFORE = /\b(?:browser|device|digital|canvas|technical|computer)\s*$/iu;
+// template created on your device" is biometric). So does a fraud word right
+// before it ("fraud-prevention fingerprints"), naming something else a
+// fingerprint ("a device identifier, sometimes called a fingerprint"), or a
+// browser, configuration or identifier word right after a fingerprint that is
+// not the person's ("a fingerprint is generated from your browser
+// configuration"). A fraud or security purpose alone is not enough: "We
+// collect fingerprints to prevent fraud" is biometric.
+const DEVICE_WORD_BEFORE = /\b(?:browser|device|digital|canvas|technical|computer|fraud(?:[- ](?:prevention|detection))?|anti-?fraud)\s*$/iu;
+const NAMED_AS_FINGERPRINT = /\b(?:called|known\s+as|referred\s+to\s+as)\s+(?:a\s+|an\s+|the\s+)?["“'‘]?$/iu;
 const DEVICE_WORD_AFTER = /^s?\s+(?:of|for|from|based\s+on)\s+(?:your\s+|the\s+|a\s+|this\s+)?(?:browser|device|computer|phone|system|connection)/iu;
-const FRAUD_CONTEXT = /\bfraud\w*|\bbots?\b|\bspam\w*|\bsecurity\b|부정\s*(?:이용|사용|로그인)/iu;
+const BROWSER_WORD_AFTER = /^[^.;:]{0,40}?\b(?:browser|configuration|identifier)\b/iu;
 const PERSON_BEFORE = /\b(?:your|his|her|their|users?['’]?|customers?['’]?|members?['’]?|employees?['’]?|person['’]s)\s+$/iu;
 const BIOMETRIC_NOUN_AFTER = /^s?\s+(?:scans?|images?|templates?|data|sensors?|readers?|scanners?|log-?in|sign-?in|unlock\w*|authentication|verification|recognition)\b/iu;
 function deviceFingerprint(sentence, match) {
-  const before = sentence.slice(Math.max(0, match.index - 20), match.index);
-  const after = sentence.slice(match.index + match[0].length, match.index + match[0].length + 40);
-  if (DEVICE_WORD_BEFORE.test(before) || DEVICE_WORD_AFTER.test(after)) return true;
-  return FRAUD_CONTEXT.test(clauseAt(sentence, match.index)) && !PERSON_BEFORE.test(before) && !BIOMETRIC_NOUN_AFTER.test(after);
+  const before = sentence.slice(Math.max(0, match.index - 30), match.index);
+  const after = sentence.slice(match.index + match[0].length, match.index + match[0].length + 60);
+  if (DEVICE_WORD_BEFORE.test(before) || NAMED_AS_FINGERPRINT.test(before) || DEVICE_WORD_AFTER.test(after)) return true;
+  return !PERSON_BEFORE.test(before) && !BIOMETRIC_NOUN_AFTER.test(after) && BROWSER_WORD_AFTER.test(after);
 }
 const IRREVERSIBLE_HASH = /\b(?:cryptographic|one-way|irreversibl\w*)\s+hash|\bhash\w*\b[^.;:]{0,60}\bcannot\s+be\s+(?:reversed|deciphered|decrypted)/iu;
 const RULE_BREAKERS_ONLY = /\bif\s+(?:you|your\s+account)\b[^.;:]{0,100}\b(?:breach|violat|abus|fraud)|(?:위반|부정\s*이용)[^.]{0,30}경우/iu;
@@ -1084,7 +1103,7 @@ const AD_PURPOSE = /\badvertis\w*|\bads?\b|\bmarketing\b|광고|마케팅/giu;
 // What follows AI … 학습/훈련 when it means training a model, not studying
 // ("AI 학습 진단", "AI 학습 코칭" are study services, and "AI 학습 목적 설문" is a
 // survey of study goals): a use or purpose form (학습에 활용, 학습을 위해,
-// 학습을 목적으로, 학습 목적으로, 학습 용도로, 학습 데이터),
+// 학습을 목적으로, 학습 목적으로, 학습 용도로, 학습 목적 및 …, 학습 목적:, 학습 데이터),
 // "학습 등을/등에", or an enumeration that goes on to model work (학습 및 성능
 // 향상, 학습과 개선, 학습·개선, 학습, 서비스 개선). The enumerator must follow
 // 학습 itself: in "AI 학습 분석 및 맞춤형 학습 추천" it follows 분석.
@@ -1093,7 +1112,7 @@ const KO_TRAINING_TAIL = [
   String.raw`에\s*(?:이용|활용|사용)`,
   String.raw`용\s*(?:데이터|자료로)`,
   String.raw`(?:을|를)\s*(?:위(?:해|하여|한)|목적)`,
-  String.raw`\s*(?:목적(?:으로|에|을|의|상)|용도(?:로|에|의)|데이터)`,
+  String.raw`\s*(?:(?:목적|용도)(?:으로|로|에|을|의|상|\s*(?:및|등|·|,|/|[:：]))|데이터)`,
   String.raw`\s*등(?:을|를|에|의|으로|\s+${KO_MODEL_WORK})`,
   String.raw`(?:\s*(?:및|·|,|/)\s*|(?:과|와)\s+)${KO_MODEL_WORK}`,
   "시키|시켜"
@@ -1122,7 +1141,7 @@ const AI_TRAINING_MATCHER = {
   requires: [TRAINING_INPUT],
   // Korean hypotheticals ("만약 … 경우") describe a rule, not a practice, and
   // bans on users training AI with the site's content are not the site's use.
-  skip: new RegExp(`^\\s*(?:[①-⑳]\\s*)?(?:만약|만일)|${AGGREGATE_ONLY.source}|\\bprohibit\\w*|\\bmay\\s+not\\b|\\bmust\\s+not\\b|\\bagree\\s+not\\s+to\\b|행위`, "iu"),
+  skip: anyOf(AGGREGATE_ONLY, /^\s*(?:[①-⑳]\s*)?(?:만약|만일)|\bprohibit\w*|\bmay\s+not\b|\bmust\s+not\b|\bagree\s+not\s+to\b|행위/iu),
   // "Our staff are trained in privacy" is about people.
   accept: (sentence, match) => !HUMAN_TRAINING_BEFORE.test(sentence.slice(Math.max(0, match.index - 40), match.index))
 };
@@ -1149,7 +1168,7 @@ const PRIVACY_RISK_RULES = [
     requires: [PERSONAL_DATA_MENTION],
     // Ad sharing the user opted into is behavioural advertising (medium),
     // judged under behavioral_ads below.
-    skip: new RegExp(`${AGGREGATE_ONLY.source}|${CONSENT_ONLY.source}`, "iu"),
+    skip: anyOf(AGGREGATE_ONLY, CONSENT_ONLY),
     accept: outbound
   },
   {
@@ -1160,7 +1179,8 @@ const PRIVACY_RISK_RULES = [
       /(?:생체\s*(?:인식\s*)?(?:정보|데이터|특징\s*정보)|얼굴\s*(?:인식|특징)\s*(?:정보|데이터)|안면\s*(?:인식\s*)?(?:정보|데이터)|지문\s*(?:인식\s*)?정보|홍채\s*(?:인식\s*)?정보|정맥\s*(?:인식\s*)?정보|성문\s*정보|키\s*입력\s*(?:패턴|정보|기록)|키스트로크)/gu
     ],
     accept: (sentence, match) => {
-      if (ON_DEVICE_BIOMETRIC.test(sentence) && !reachesCompany(sentence) && !companyHandlesBiometric(sentence, match)) return false;
+      const onDevice = ON_DEVICE_BIOMETRIC.test(sentence) || (/fingerprint/iu.test(match[0]) && FINGERPRINT_SIGN_IN.test(sentence));
+      if (onDevice && !reachesCompany(sentence) && !companyHandlesBiometric(sentence, match)) return false;
       // A browser or device "fingerprint" is tracking, not biometrics.
       return !/fingerprint/iu.test(match[0]) || !deviceFingerprint(sentence, match);
     }
@@ -1177,7 +1197,7 @@ const PRIVACY_RISK_RULES = [
     // Keeping non-personal data or an irreversible hash, or keeping records
     // only if the user breaks the rules, is not keeping everyone's data
     // forever. "permanently delete" is the opposite.
-    skip: new RegExp(`${AGGREGATE_ONLY.source}|${IRREVERSIBLE_HASH.source}|${RULE_BREAKERS_ONLY.source}`, "iu"),
+    skip: anyOf(AGGREGATE_ONLY, IRREVERSIBLE_HASH, RULE_BREAKERS_ONLY),
     accept: (sentence, match) => !/^\s*(?:delet|remov|eras|destroy|wip|삭제|파기)/iu.test(sentence.slice(match.index + match[0].length, match.index + match[0].length + 20))
   },
   {
@@ -1209,8 +1229,11 @@ const PRIVACY_RISK_RULES = [
           /(?:개인\s*)?맞춤(?:형)?\s*광고|(?:관심\s*(?:사\s*)?|행동\s*|행태\s*)기반\s*광고|타(?:겟|깃)(?:팅)?\s*광고|리타(?:겟|깃)팅/gu,
           new RegExp(String.raw`행태\s*정보(?:를|을)?\s*${KO_WORDS(2)}(?:수집|이용|활용|제공|처리)${KO_PREDICATE}`, "gu")
         ],
-        // "opt out of targeted advertising" alone describes a control, not a practice.
-        accept: (sentence, match) => !OPT_OUT_BEFORE.test(sentence.slice(Math.max(0, match.index - 60), match.index))
+        // "opt out of targeted advertising" alone, or a right to object in the
+        // same clause ("맞춤형 광고를 위한 성향 분석에 대해 거부할 권리"), describes a
+        // control, not a practice.
+        accept: (sentence, match) => !OPT_OUT_BEFORE.test(sentence.slice(Math.max(0, match.index - 60), match.index)) &&
+          !RIGHT_TO_OBJECT.test(matchClause(sentence, match))
       },
       {
         // Profiling: the company ("we") or its ad partners building interest or
@@ -1244,7 +1267,7 @@ const PRIVACY_RISK_RULES = [
       new RegExp(String.raw`(?:제휴사|협력사|제휴\s*업체|파트너사|계열사|그룹사|제\s*3\s*자|제삼자)(?:에게|에|와|과|의)?[^.]{0,40}?(?:마케팅|홍보|판촉|광고성\s*정보)[^.]{0,40}?(?:제공|공유)${KO_PREDICATE}`, "gu"),
       new RegExp(String.raw`(?:마케팅|홍보|판촉)[^.]{0,30}?(?:제휴사|협력사|제휴\s*업체|파트너사|계열사|그룹사|제\s*3\s*자|제삼자)(?:에게|에)\s*${KO_WORDS(2)}(?:제공|공유)${KO_PREDICATE}`, "gu")
     ],
-    skip: new RegExp(`${CONSENT_ONLY.source}|${LAW_ONLY.source}|${AGGREGATE_ONLY.source}`, "iu"),
+    skip: anyOf(CONSENT_ONLY, LAW_ONLY, AGGREGATE_ONLY),
     accept: outbound
   },
   {
@@ -1283,13 +1306,19 @@ const EN_RIGHTS = [/\baccess\b/iu, /\b(?:correct\w*|rectif\w*)\b/iu, /\b(?:delet
 // "not to sell" is an opt-out, not a promise.
 const OPT_OUT_OF_SALE = /\bdo\s+not\s+sell\s+(?:or\s+share\s+)?my\b|\bnot\s+to\s+["“]?(?:sell|share)\b/iu;
 
+// Ruling R35: a no-sale or no-provision statement is not credited in a policy
+// that also says it sells data or shares it with advertisers; the two would
+// contradict each other for the user.
+const OUTBOUND_HIGH_RISKS = ["sells_data", "ad_partner_sharing"];
 const PRIVACY_POSITIVE_RULES = [
   {
     id: "no_sale",
+    suppressedBy: OUTBOUND_HIGH_RISKS,
     test: ({ body }) => Boolean(findRuleMatch({ patterns: SALE_PATTERNS, skip: OPT_OUT_OF_SALE, accept: outbound }, body, true))
   },
   {
     id: "no_third_party_provision",
+    suppressedBy: OUTBOUND_HIGH_RISKS,
     test: ({ body }) => Boolean(findRuleMatch({ patterns: THIRD_PARTY_PROVISION_PATTERNS, accept: outbound }, body, true))
   },
   {
@@ -1320,19 +1349,27 @@ const MINOR_CHANGE = /\bminor\b|\bnon-?material\b|\bimmaterial\b|\beditorial\b|\
 const UNILATERAL_TIMING = /\bat\s+any\s+time\b|\bwhenever\s+(?:we|it|the\s+company)\s+(?:wants?|wish(?:es)?|chooses?|likes?|sees?\s+fit|deems?)\b|\b(?:in|at)\s+(?:our|its|the\s+company['’]s)\s+(?:sole\s+|absolute\s+|own\s+)?discretion\b|언제든(?:지)?|임의로/iu;
 const EN_DAY_COUNT_LONG = String.raw`(?:[7-9]|[1-9]\d{1,2}|seven|ten|fourteen|fifteen|twenty|thirty|forty[- ]five|sixty|ninety)(?:\s*\(\d+\))?`;
 const EN_DAY_COUNT_SHORT = String.raw`(?:[1-6]|one|two|three|four|five|six)(?:\s*\(\d\))?`;
-const enNoticePeriod = (count) => String.raw`\b${count}\s+(?:calendar\s+|business\s+|working\s+)?days?['’]?\s+(?:(?:advance|prior|written)\s+)*notice\b|\b${count}\s+(?:calendar\s+|business\s+|working\s+)?days?\s+(?:before|prior\s+to|in\s+advance|ahead|after\s+(?:(?:they|it|the\s+\w+)\s+(?:are|is|have\s+been|has\s+been)\s+)?(?:posted|published|announced|sent|e-?mailed|notified))\b`;
+const enNoticePeriod = (count) => String.raw`\b${count}\s+(?:calendar\s+|business\s+|working\s+)?days?['’]?\s+(?:(?:advance|prior|written)\s+)*notice\b|\b${count}\s+(?:calendar\s+|business\s+|working\s+)?days?\s+(?:before|prior\s+to|in\s+advance|ahead|after\s+(?:(?:(?:they|it|the\s+\w+)\s+(?:are|is|have\s+been|has\s+been)\s+)?(?:posted|published|announced|sent|e-?mailed|notified)|(?:being\s+)?(?:posting|publication|notification)))\b`;
 // Weeks and months are always at least seven days ("two weeks' notice", "one
-// month's notice", "a month before").
-const EN_WEEKS_OR_MONTHS = String.raw`\b(?:a|one|two|three|four|five|six|[1-9]\d?)\s+(?:weeks?|months?)(?:['’]s?)?\s+(?:(?:(?:advance|prior|written)\s+){0,3}notice\b|before|prior\s+to|in\s+advance|ahead|after\s+(?:(?:they|it|the\s+\w+)\s+(?:are|is|have\s+been|has\s+been)\s+)?(?:posted|published|announced|sent|e-?mailed|notified)\b)`;
+// month's notice", "notify you a week before", "a month before the changes
+// take effect"); a bare "two weeks before" may be about something else
+// ("orders placed two weeks before").
+const EN_WEEKS_OR_MONTHS = String.raw`\b(?:notify|tell|inform|e-?mail|alert)\s+you\s+(?:at\s+least\s+)?(?:a|one|two|three|four|five|six|[1-9]\d?)\s+(?:weeks?|months?)\s+(?:before|in\s+advance|ahead)\b|\b(?:a|one|two|three|four|five|six|[1-9]\d?)\s+(?:weeks?|months?)(?:['’]s?)?\s+(?:(?:(?:advance|prior|written)\s+){0,3}notice\b|in\s+advance|ahead|(?:before|prior\s+to)\s+(?:(?:the|any|such|these|those)\s+)?(?:changes?|updates?|amendments?|revisions?|modifications?|new\s+terms|it|they)\s+(?:take|takes|become|becomes|go|goes|come|comes|apply|applies|are|is|will)\b|after\s+(?:(?:(?:they|it|the\s+\w+)\s+(?:are|is|have\s+been|has\s+been)\s+)?(?:posted|published|announced|sent|e-?mailed|notified)|(?:being\s+)?(?:posting|publication|notification))\b)`;
 const koNoticePeriod = (count) => String.raw`(?<!\d)${count}\s*일\s*(?:이\s*)?전|(?<!\d)${count}\s*일\s*이상(?:의)?\s*(?:사전\s*)?(?:유예\s*)?(?:기간|예고)|(?<!\d)${count}\s*일\s*(?:이\s*)?(?:후|경과(?:한|된)?\s*(?:날|후|때))(?:부터|에)?\s*(?:효력|적용|시행)`;
 // A notice period of at least seven days (design: 7–30 day advance notice).
 const ADVANCE_PERIOD = new RegExp(`${enNoticePeriod(EN_DAY_COUNT_LONG)}|${EN_WEEKS_OR_MONTHS}|${koNoticePeriod(String.raw`(?:[7-9]|[1-9]\d{1,2})`)}`, "iu");
 const SHORT_PERIOD = new RegExp(`${enNoticePeriod(EN_DAY_COUNT_SHORT)}|\\b(?:24|48|72)\\s+hours?['’]?\\s+(?:(?:advance|prior|written)\\s+)*notice\\b|${koNoticePeriod("[1-6]")}`, "giu");
 const IMMEDIATE_EFFECT = /\b(?:take|takes|taking)\s+effect\s+(?:immediately|upon\s+posting|when\s+(?:they\s+are\s+|it\s+is\s+)?posted)\b|\b(?:effective|binding|apply|applies|become\s+effective|becomes\s+effective)\s+(?:immediately|upon\s+posting|as\s+soon\s+as\s+(?:they\s+are\s+|it\s+is\s+)?posted)\b|(?:공지|게시|고지|통지)(?:와|함과|하는\s*즉시|한\s*즉시)\s*(?:동시에\s*)?(?:바로\s*)?(?:효력|적용|시행)|(?:공지|게시|고지|통지)(?:한|된)\s*(?:날|때|시점)\s*(?:로)?부터\s*(?:바로\s*|즉시\s*)?(?:효력(?:이|을)?\s*(?:발생|생)|적용|시행)(?:합|됩|하며|한다|된다|되며)|즉시\s*(?:효력|적용|시행)/giu;
 
+// The user's own notice to the company ("you must give us one month's
+// notice if you want to cancel") is not the company's advance notice.
+const USER_GIVES_NOTICE = /\byou\s+(?:must|shall|will|should|need\s+to|have\s+to|agree\s+to)\s+(?:give|provide|send)\s+(?:us\s+)?(?:with\s+)?[^.;]{0,40}?notice\b|\byou\s+(?:must|shall|should|need\s+to|have\s+to)\s+notify\s+us\b[^.;]{0,60}/giu;
+const companyNoticeText = (sentence) => sentence.replace(USER_GIVES_NOTICE, " ");
+
 // A change sentence that announces a notice period of at least seven days.
 function givesAdvanceNotice(sentence) {
-  return CHANGE_WORD.test(sentence) && NOTICE_WORD.test(sentence) && ADVANCE_PERIOD.test(sentence);
+  const text = companyNoticeText(sentence);
+  return CHANGE_WORD.test(text) && NOTICE_WORD.test(text) && ADVANCE_PERIOD.test(text);
 }
 
 const EN_CHANGE_VERB = String.raw`(?:change|changes|changed|modify|modifies|modified|amend|amends|amended|revise|revises|revised|update|updates|updated|alter|alters|altered|replace|replaces|replaced)`;
@@ -1367,7 +1404,11 @@ function matchClause(sentence, match) {
 const ARBITRATION_ADJECTIVE = String.raw`(?:final|binding|individual|confidential|mandatory|compulsory)`;
 const ARBITRATION_ADJECTIVES = String.raw`(?:${ARBITRATION_ADJECTIVE}(?:\s*,\s*|\s+and\s+|\s+)){0,6}`;
 const MANDATORY_ADJECTIVE_RUN = new RegExp(String.raw`\b(?:${ARBITRATION_ADJECTIVE}(?:\s*,\s*|\s+and\s+|\s+)){1,6}arbitration\b`, "giu");
-const OPTIONAL_ARBITRATION = /\b(?:may|can)\s+(?:choose|elect|opt|decide)\b|\bif\s+(?:you|both\s+(?:of\s+us|parties)|the\s+parties)\s+(?:choose|elect|agree|consent)\b|\b(?:optional|voluntary)\s+(?:\w+\s+)?arbitration\b|\barbitration\b[^.;]{0,40}?\b(?:is|are|shall\s+be|will\s+be|remains?)\s+(?:entirely\s+|completely\s+)?(?:optional|voluntary)\b|\bvoluntarily\b|할\s*수\s*있/iu;
+// The choice must be the user's or both sides' ("You may choose binding
+// arbitration or court", "Either party may elect …"); "a location the company
+// may choose" or "We may elect to resolve any dispute by binding arbitration"
+// leaves arbitration mandatory for the user.
+const OPTIONAL_ARBITRATION = /\b(?:you|either\s+(?:party|of\s+us)|each\s+party|both\s+(?:parties|of\s+us)|the\s+parties|you\s+and\s+(?:we|us|the\s+company)|we\s+and\s+you)\s+(?:may|can)\s+(?:choose|elect|opt|decide)\b|\bif\s+(?:you|both\s+(?:of\s+us|parties)|the\s+parties)\s+(?:choose|elect|agree|consent)\b|\b(?:optional|voluntary)\s+(?:\w+\s+)?arbitration\b|\barbitration\b[^.;]{0,40}?\b(?:is|are|shall\s+be|will\s+be|remains?)\s+(?:entirely\s+|completely\s+)?(?:optional|voluntary)\b|\bvoluntarily\b|할\s*수\s*있/iu;
 // A small-claims or other carve-out ("…, except that either party may choose
 // to bring a claim in small claims court") offers its own option, not one
 // about the arbitration.
@@ -1376,8 +1417,15 @@ const NOTHING_IN_TERMS = /^\s*nothing\s+in\b/iu;
 const notNothingClause = (sentence, match) => !NOTHING_IN_TERMS.test(clauseAt(sentence, match.index));
 // Judged on the clause of the match: "If both parties agree, a dispute may be
 // submitted to binding arbitration", "…중재로 해결할 수 있습니다".
-const notOptionalArbitration = (sentence, match) =>
-  notNothingClause(sentence, match) && !OPTIONAL_ARBITRATION.test(matchClause(sentence, match).replace(ARBITRATION_CARVE_OUT, " "));
+// The clause splitter ends a clause before "… and we may choose …", so the
+// few words before the clause come along ("You and we may choose …").
+function notOptionalArbitration(sentence, match) {
+  if (!notNothingClause(sentence, match)) return false;
+  const clause = matchClause(sentence, match);
+  const start = Math.max(0, sentence.lastIndexOf(clause, negationIndex(match)));
+  const text = `${sentence.slice(Math.max(0, start - 12), start)}${clause}`.replace(ARBITRATION_CARVE_OUT, " ");
+  return !OPTIONAL_ARBITRATION.test(text);
+}
 const MANDATORY_ARBITRATION = {
   variants: [
     {
@@ -1482,8 +1530,8 @@ const USER_ACTS = /\byou\s+(?:may|can|are\s+able\s+to|have\s+the\s+right\s+to)\b
 // have not used will be forfeited", "사용하지 않은 포인트는 소멸됩니다". Forms
 // that are negative by nature ("no refunds", "will not refund", "환불하지
 // 않습니다") count as they stand.
-const FORFEIT_AFFIRMATIVE = /\bforfeit\w*|\b(?:lose|lost|loses)\s+(?:access\s+to\s+)?(?:any\s+|all\s+|your\s+)?(?:unused|remaining|purchased|paid|prepaid|outstanding|accrued|virtual)\b|\bnon-?refundable\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:소멸|몰수)/giu;
-const FORFEIT_NEGATIVE = /\bno\s+refunds?\b|\bnot\s+(?:be\s+)?(?:entitled\s+to|eligible\s+for|receive|get)\s+(?:a\s+|any\s+)?refunds?\b|\bwithout\s+(?:a\s+|any\s+)?refunds?\b|\b(?:will|do|does|shall)\s+not\s+(?:refund|issue\s+(?:a\s+|any\s+)?refunds?|provide\s+(?:a\s+|any\s+)?refunds?)\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:환불(?:하지|되지|받을\s*수\s*없|이\s*불가|\s*불가)|반환(?:하지|되지))/iu;
+const FORFEIT_AFFIRMATIVE = /\bforfeit\w*|\b(?:lose|lost|loses)\s+(?:access\s+to\s+)?(?:any\s+|all\s+|your\s+)?(?:unused|remaining|purchased|paid|prepaid|outstanding|accrued|virtual)\b|\bnon-?refundable\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|게임\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:소멸|몰수)/giu;
+const FORFEIT_NEGATIVE = /\bno\s+refunds?\b|\bnot\s+(?:be\s+)?(?:entitled\s+to|eligible\s+for|receive|get)\s+(?:a\s+|any\s+)?refunds?\b|\bwithout\s+(?:a\s+|any\s+)?refunds?\b|\b(?:will|do|does|shall)\s+not\s+(?:refund|issue\s+(?:a\s+|any\s+)?refunds?|provide\s+(?:a\s+|any\s+)?refunds?)\b|(?:잔액|포인트|적립금|캐시|충전금|이용권|사이버\s*머니|게임\s*머니|유료\s*(?:콘텐츠|서비스|아이템)|구매(?:한)?\s*(?:콘텐츠|아이템|상품))[^.]{0,40}?(?:환불(?:하지|되지|받을\s*수\s*없|이\s*불가|\s*불가)|반환(?:하지|되지))/iu;
 // "will not be forfeited", "cannot be forfeited", "are not subject to
 // forfeiture", "will not expire or be forfeited", "소멸되지는 않습니다".
 const EN_PREDICATE_NEGATED = /(?:\b(?:not|never|cannot)|n['’]t|\bno\s+longer)\s+(?:\w{1,20}\s+or\s+)?(?:(?:be|been|being|have|has)\s+){0,3}(?:subject\s+to\s+)?$/iu;
@@ -1534,6 +1582,7 @@ const LIABILITY_ADDRESSEE = /\bto\s+you\b(?:(?:\s*,\s*|\s+)(?:(?:or|and)\s+)?(?:
 // Only a subject without the company ("Third-party providers are not liable
 // …") is someone else's exclusion.
 const OUR_OWN_CAUSE = /\b(?:by|from)\s+us\b|\bour\s+own\b/iu;
+const INCLUDED_CAUSES = /\b(?:including|includes|such\s+as)\b[^.;]*/giu;
 const COMPANY_PARTY = /\b(?:we|us|its)\b|\bthe\s+company\b/iu;
 function narrowedLiability(sentence, match) {
   const end = match.index + match[0].length;
@@ -1542,7 +1591,9 @@ function narrowedLiability(sentence, match) {
   const word = /\b(?:liable|responsible|liability)\b/iu.exec(match[0]);
   const liabilityAt = Math.max(clauseStart, match.index + (word ? word.index : 0));
   const subject = sentence.slice(clauseStart, liabilityAt);
-  const cause = sentence.slice(liabilityAt, clauseStart + clause.length).replace(LIABILITY_ADDRESSEE, " ");
+  // "…, including loss caused by advertisers" lists one more cause under an
+  // exclusion that stays broad.
+  const cause = sentence.slice(liabilityAt, clauseStart + clause.length).replace(LIABILITY_ADDRESSEE, " ").replace(INCLUDED_CAUSES, " ");
   return (LIABILITY_SCOPED.test(cause) && !OUR_OWN_CAUSE.test(cause)) ||
     (LIABILITY_SCOPED.test(subject) && !COMPANY_PARTY.test(subject));
 }
@@ -1565,7 +1616,10 @@ function negatedLiability(sentence, match) {
   const negators = Array.from(before.matchAll(LIABILITY_NEGATOR));
   if (!negators.length) return false;
   const last = negators.at(-1);
-  return !AFFIRMATIVE_TURN.test(before.slice(last.index + last[0].length));
+  // "In no event, the Company shall …", "Under no circumstances, we will …":
+  // the comma closes the negator phrase itself and turns nothing.
+  const tail = before.slice(last.index + last[0].length).replace(/^\s*(?:event|case|circumstances?)\s*,/iu, " ");
+  return !AFFIRMATIVE_TURN.test(tail);
 }
 const LIABILITY_CAP = /\bliability\b[^.;]{0,120}?\b(?:exceed|exceeds|be\s+limited\s+to|is\s+limited\s+to|shall\s+not\s+be\s+more\s+than)\b[^.;]{0,120}?(?:[$€£₩]\s?\d|\d+\s*(?:dollars|USD|EUR|euros?|원)|\bamounts?\s+(?:that\s+)?(?:you\s+)?(?:have\s+)?paid|\bfees?\s+(?:that\s+)?(?:you\s+)?(?:have\s+)?paid|\bgreater\s+of|\blesser\s+of|\b(?:one|two|five)\s+(?:hundred|thousand))|(?:손해\s*배상|배상\s*책임)[^.]{0,40}(?:한도|상한|초과하지)/iu;
 const KO_SERVICE_SCOPE = /서비스\s*(?:의\s*)?(?:이용|사용|제공)?\s*(?:과|와|에)?\s*(?:관련(?:하여|된|한)?|관하여|관한|따른|으로\s*(?:인하여|인한|인해서?|발생)|로\s*(?:인하여|인한|인해서?|발생))|서비스를\s*(?:이용|사용)(?:하여|하며|함으로써|하면서|하는\s*(?:과정|중))/u;
@@ -1584,7 +1638,10 @@ function koExclusionClause(sentence, index) {
 // 고의·(중대한) 과실 carve-outs keep the statutory liability (약관규제법 §7).
 // "다만, 회사의 고의 또는 중대한 과실로 인한 경우에는 그러하지 아니합니다",
 // "… 경우는 제외하고", "… 손해는 제외합니다": the statutory carve-out (§7).
-const KO_CARVE_OUT = /(?:고의|과실|귀책\s*사유)[^.]{0,40}?(?:제외|예외|그러하지\s*(?:아니|않))/u;
+// The fault phrase starts at its first word and is not the user's ("이용자의
+// 고의 또는 과실로 인한 손해는 이용자가 부담합니다"), and "예외 없이" (without
+// exception) is no exception.
+const KO_CARVE_OUT = /(?<!(?:이용자|회원|고객)의?\s{0,2}(?:중대한\s{0,2})?)(?<!(?:또는|및|·)\s{0,2}(?:중대한\s{0,2})?)(?:고의|(?:중대한\s*)?과실|귀책\s*사유)[^.]{0,40}?(?:제외|예외(?!\s*없)|그러하지\s*(?:아니|않))/u;
 const KO_LIABILITY_SCOPED = /천재지변|불가항력|귀책\s*사유|고의|과실|무료|제\s*3\s*자|타인|다른\s*(?:이용자|회원)|이용자\s*(?:상호|간)|회원\s*(?:상호|간)|판매자|통신\s*판매\s*중개|게시물|링크|연결|피연결|법령에\s*(?:특별한\s*)?(?:규정|정함)|관련\s*법(?:령)?에\s*특별한/u;
 const DAMAGE_TYPE_EXCLUSION = /\b(?:indirect|consequential|incidental|special|punitive|exemplary)\b[^.;]{0,80}\bdamages\b|간접\s*손해|특별\s*손해|결과적\s*손해|징벌적\s*손해/iu;
 const LIABILITY_WORD = /\bliab\w*|\bresponsib\w*|책임|면책|배상/iu;
@@ -1593,7 +1650,7 @@ const LIABILITY_WORD = /\bliab\w*|\bresponsib\w*|책임|면책|배상/iu;
 // user's content, and not limited to running the service.
 const USER_GRANTS = /\b(?:you|users?|members?)\b[^.;]{0,80}?\bgrant\w*\b|\bby\s+(?:posting|submitting|uploading|sharing)\b|(?:이용자|회원)(?:은|는|이|가)[^.]{0,80}?(?:부여|허락|허용|동의)/iu;
 const USER_CONTENT = /\b(?:your|user|such)\s+(?:content|submissions?|materials?|posts?|photos?|videos?|works?)\b|\b(?:content|materials?|anything)\s+(?:that\s+)?you\s+(?:post|submit|upload|share|provide|create)\b|\bsubmissions?\b|\buser[- ]generated\b|게시물|콘텐츠|저작물|이용자가\s*(?:올린|작성한|게시한)/iu;
-const SERVICE_ONLY_LICENCE = /\b(?:solely|only|exclusively)\s+(?:for\s+(?:the\s+(?:limited\s+)?purposes?\s+of\s+)?|to\s+|as\s+(?:needed|necessary)\s+to\s+)(?:operat|provid|run|host|deliver|maintain|improv|display|stor)|\bfor\s+the\s+(?:limited\s+|sole\s+)?purposes?\s+of\s+(?:operat|provid|run|host|deliver|maintain|improv|display|stor)|서비스\s*(?:의\s*)?(?:운영|제공)[^.]{0,20}(?:한하여|한정|에만|범위\s*내)/iu;
+const SERVICE_ONLY_LICENCE = /\b(?:solely|only|exclusively)\s+(?:for\s+(?:the\s+(?:limited\s+)?purposes?\s+of\s+)?|to\s+|as\s+(?:needed|necessary)\s+to\s+)(?:operat|provid|run|host|deliver|maintain|improv|display|stor)|\bfor\s+the\s+(?:limited\s+|sole\s+)?purposes?\s+of\s+(?:operat|provid|run|host|deliver|maintain|display|stor)|서비스\s*(?:의\s*)?(?:운영|제공)[^.]{0,20}(?:한하여|한정|에만|범위\s*내)/iu;
 const BROAD_LICENCE_USE = /\bsell\w*|\bsold\b|\bresell|\bmarketing\b|\badvertis\w*|\bcommercial\w*|\bany\s+(?:other\s+)?(?:purpose|manner|media)\b|\binternal\s+purposes\b|판매|광고|마케팅|상업/iu;
 
 // Refunds and withdrawal with a concrete period.
@@ -1631,9 +1688,11 @@ const TERMS_RISK_RULES = [
           /관할\s*법원\s*(?:은|는)\s*(?:제\s*1\s*심\s*)?(?<![가-힣])[가-힣]{2,8}지방\s*법원(?:\s*[가-힣]{1,8}지원)?\s*(?:으로|로)\s*(?:합|한다|하며|정)/gu
         ],
         // The 민사소송법 courts offered anywhere in the sentence ("… 민사소송법상
-        // 관할법원에 제기하며, …") are the consumer's alternative, but not
-        // "민사소송법에도 불구하고" (notwithstanding it).
-        accept: (sentence, match) => companySeatVenue(/관할|제기|제소/u)(sentence, match) && !/민사\s*소송법(?![^.]{0,10}불구하고)/u.test(sentence) &&
+        // 관할법원에 제기하며, …") are the consumer's alternative, unless the
+        // named court is 전속 or the 민사소송법 is set aside ("…에도 불구하고",
+        // "…과 관계없이").
+        accept: (sentence, match) => companySeatVenue(/관할|제기|제소/u)(sentence, match) &&
+          (/전속/u.test(match[0]) || !/민사\s*소송법(?![^.]{0,16}(?:불구하고|관계없이|무관하게|상관없이))/u.test(sentence)) &&
           !/또는|혹은|중\s*(?:에서\s*)?(?:이용자|원고|회원)?\s*(?:가|이)?\s*선택/u.test(matchClause(sentence, match))
       },
       {
@@ -1701,7 +1760,7 @@ const TERMS_RISK_RULES = [
         documentGuard: (sentences) => !sentences.some(givesAdvanceNotice),
         accept: (sentence, match) => {
           const clause = matchClause(sentence, match);
-          return UNILATERAL_TIMING.test(clause) && !ADVANCE_PERIOD.test(sentence) && !MINOR_CHANGE.test(clause);
+          return UNILATERAL_TIMING.test(clause) && !ADVANCE_PERIOD.test(companyNoticeText(sentence)) && !MINOR_CHANGE.test(clause);
         }
       },
       {
@@ -2382,8 +2441,10 @@ function findPrivacyRisks({ body }) {
   });
 }
 
-function findPrivacyPositives(text, { all, body }) {
+function findPrivacyPositives(text, { all, body }, risks = []) {
+  const riskIds = new Set(risks.map((risk) => risk.id));
   return PRIVACY_POSITIVE_RULES
+    .filter((rule) => !(rule.suppressedBy || []).some((id) => riskIds.has(id)))
     .filter((rule) => rule.test({ text, sentences: all, body }))
     .map((rule) => ({ id: rule.id, title: positiveRuleLabel(rule.id) }));
 }
@@ -2573,10 +2634,11 @@ function judgePolicyText(kind, text) {
     return { dataCategories: [], risks, positives: findTermsPositives(ruleSentences, risks) };
   }
   const ruleSentences = policyRuleSentences(text);
+  const risks = findPrivacyRisks(ruleSentences);
   return {
     dataCategories: findDataCategories(text),
-    risks: findPrivacyRisks(ruleSentences),
-    positives: findPrivacyPositives(text, ruleSentences)
+    risks,
+    positives: findPrivacyPositives(text, ruleSentences, risks)
   };
 }
 
