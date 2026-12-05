@@ -73,7 +73,7 @@ function consent(spec = {}) {
     choiceAt: choice?.at ?? null,
     choiceKind: choice?.kind ?? null,
     choice,
-    containers: banner ? [{ text: "We use cookies", buttons: banner, toggles: [] }] : [],
+    containers: banner ? [{ text: "We use cookies", buttons: banner, toggles: [], ...(spec.hidden ? { hidden: true } : {}) }] : [],
     ...(spec.cmpFrames ? { cmpFrames: spec.cmpFrames } : {})
   };
 }
@@ -321,7 +321,7 @@ const CASE_KEYS = new Set([
 ]);
 const REQUEST_KEYS = new Set(["host", "url", "at", "type", "method"]);
 const COOKIE_KEYS = new Set(["name", "domain", "secure", "sameSite", "removed", "cause", "changedThisSession", "setAt"]);
-const CONSENT_KEYS = new Set(["banner", "choice", "at", "toggles", "cmpFrames"]);
+const CONSENT_KEYS = new Set(["banner", "choice", "at", "toggles", "cmpFrames", "hidden"]);
 const CONSENT_RESULT_KEYS = new Set(["present", "cmp", "rejectAvailable", "choice"]);
 
 // A misplaced expectation (for example under the input key "consent") would

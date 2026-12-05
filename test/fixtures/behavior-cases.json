@@ -1249,6 +1249,46 @@
       "jurisdiction": "optin"
     },
     {
+      "name": "R23: .com banner (Accept / Reject) hidden after the user accepted, Meta before the choice, is opt-in and high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 1000 }],
+      "consent": { "banner": ["Accept", "Reject"], "hidden": true, "choice": "accept_all", "at": 5000 },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": "R23: .com banner (Accept / Reject) hidden after the user rejected, Meta after the choice, is high",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 9000 }],
+      "consent": { "banner": ["Accept", "Reject"], "hidden": true, "choice": "reject_all", "at": 5000 },
+      "level": "high",
+      "findings": ["tracking_after_reject", "ad_vendors"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": "R23: a recorded reject_all choice proves a refusal was offered even with no banner snapshot",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 1000 }],
+      "consent": { "choice": "reject_all", "at": 5000 },
+      "level": "high",
+      "findings": ["ads_before_choice_optin", "ad_vendors"],
+      "jurisdiction": "optin"
+    },
+    {
+      "name": "R23: a hidden notice-only banner (Got it) is not opt-in",
+      "pageUrl": "https://www.example.com/",
+      "pageLanguage": "en",
+      "requests": [{ "host": "connect.facebook.net", "at": 1000 }],
+      "consent": { "banner": ["Got it"], "hidden": true, "choice": "accept_all", "at": 5000 },
+      "level": "medium",
+      "findings": ["ad_vendors"],
+      "jurisdiction": "other"
+    },
+    {
       "name": ".com with a OneTrust banner offering accept and settings but no refusal is not opt-in",
       "pageUrl": "https://www.example.com/",
       "pageLanguage": "en",

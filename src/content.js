@@ -35,6 +35,23 @@
   const MAX_CONSENT_SCAN_STYLES = 8_000;
   const MAX_CONSENT_SCAN_TIME_MS = 50;
   const CONSENT_ATTRIBUTE_WATCH_MS = 30000;
+  // Consent management platforms, matched by iframe src host (registrable
+  // domain or subdomain). Content scripts cannot import modules, so this list
+  // is duplicated from CONSENT_FRAMEWORK_HOSTS in behavior.js and in the popup
+  // fallback; test/popupFallbackRuntime.test.js keeps all three equal.
+  const CMP_FRAME_HOSTS = [
+    ["privacy-mgmt.com", "Sourcepoint"],
+    ["sp-prod.net", "Sourcepoint"],
+    ["cookielaw.org", "OneTrust"],
+    ["onetrust.com", "OneTrust"],
+    ["cookiebot.com", "Cookiebot"],
+    ["privacy-center.org", "Didomi"],
+    ["quantcast.mgr.consensu.org", "Quantcast"],
+    ["trustarc.com", "TrustArc"]
+  ];
+  const MAX_CMP_FRAME_SCAN = 50;
+  const MAX_CMP_FRAMES = 4;
+  const MAX_REMEMBERED_CONSENT_CONTAINERS = 8;
   const CONSENT_CANDIDATE_SELECTOR = [
     "[role='dialog']",
     "dialog",
@@ -123,6 +140,10 @@
   let consentDetectedAt = null;
   let consentChoiceAt = null;
   let consentChoice = null;
+  // Ruling R23: banners seen during this page load, kept after they leave the
+  // page so a choice made before the popup opened is still judged.
+  let rememberedConsentContainers = new Map();
+  let seenCmpFrames = [];
   let detectedConsentContainer = null;
   let consentPresenceObserver = null;
   let consentPresenceTimer = null;
@@ -604,6 +625,66 @@
     }
   }
 
+  function buildConsentItem(element, context) {
+    const text = boundedText(element, 3001, MAX_CONTAINER_NODES_VISITED, context);
+    const item = {
+      text: text.slice(0, 600),
+      buttons: getConsentButtons(element, context),
+      toggles: getConsentToggles(element, context)
+    };
+    return item.text || item.buttons.length || item.toggles.length ? item : null;
+  }
+
+  function consentItemKey(item) {
+    return `${item.text.slice(0, 80)}|${item.buttons.join("|")}`;
+  }
+
+  function rememberConsentItem(item) {
+    const key = consentItemKey(item);
+    rememberedConsentContainers.delete(key);
+    rememberedConsentContainers.set(key, item);
+    while (rememberedConsentContainers.size > MAX_REMEMBERED_CONSENT_CONTAINERS) {
+      for (const oldest of rememberedConsentContainers.keys()) {
+        rememberedConsentContainers.delete(oldest);
+        break;
+      }
+    }
+  }
+
+  function cmpNameForFrame(frame) {
+    const label = `${frame.getAttribute("id") || frame.id || ""} ${frame.getAttribute("name") || ""}`
+      .slice(0, 200)
+      .toLowerCase();
+    if (label.includes("sp_message_iframe")) return "Sourcepoint";
+    let host = "";
+    try {
+      host = new URL(String(frame.getAttribute("src") || "").slice(0, 2048), location.href).hostname
+        .toLowerCase()
+        .replace(/\.$/, "");
+    } catch {
+      return "";
+    }
+    for (const [domain, name] of CMP_FRAME_HOSTS) {
+      if (host === domain || host.endsWith(`.${domain}`)) return name;
+    }
+    return "";
+  }
+
+  // Banners drawn inside a CMP's iframe are invisible to the DOM scan above, so
+  // the iframe itself is the signal: a visible, non-empty frame from a known CMP.
+  function getCmpFrames(context) {
+    const frames = boundedElements(document, "iframe", MAX_CMP_FRAME_SCAN, MAX_DOM_NODES_VISITED, context);
+    for (const frame of frames) {
+      if (seenCmpFrames.length >= MAX_CMP_FRAMES) break;
+      const name = cmpNameForFrame(frame);
+      if (!name || seenCmpFrames.includes(name) || !isVisible(frame, context)) continue;
+      const rect = frame.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) continue;
+      seenCmpFrames.push(name);
+    }
+    return seenCmpFrames.slice(0, MAX_CMP_FRAMES);
+  }
+
   function getConsentSnapshot(context = consentScanContext()) {
     const containers = [];
     const candidates = boundedElements(
@@ -619,31 +700,37 @@
     } else if (detectedConsentContainer && !detectedConsentContainer.isConnected) {
       detectedConsentContainer = null;
     }
+    const liveKeys = new Set();
     for (const element of candidates) {
       if (!isVisible(element, context) || !looksLikeConsentElement(element, context)) continue;
-      const text = boundedText(element, 3001, MAX_CONTAINER_NODES_VISITED, context);
-      const item = {
-        text: text.slice(0, 600),
-        buttons: getConsentButtons(element, context),
-        toggles: getConsentToggles(element, context)
-      };
-      if (item.text || item.buttons.length || item.toggles.length) containers.push(item);
+      const item = buildConsentItem(element, context);
+      if (item) {
+        containers.push(item);
+        liveKeys.add(consentItemKey(item));
+        rememberConsentItem(item);
+      }
       if (!detectedConsentContainer) detectedConsentContainer = element;
       if (containers.length >= 8) break;
     }
+    for (const [key, item] of rememberedConsentContainers) {
+      if (containers.length >= 8) break;
+      if (!liveKeys.has(key)) containers.push({ ...item, hidden: true });
+    }
 
-    if (containers.length > 0 && !consentDetectedAt) {
+    const cmpFrames = getCmpFrames(context);
+    if ((containers.length > 0 || cmpFrames.length > 0) && !consentDetectedAt) {
       consentDetectedAt = new Date().toISOString();
       stopConsentPresenceObservation();
     }
 
     return {
-      detected: Boolean(consentDetectedAt || containers.length > 0),
+      detected: Boolean(consentDetectedAt || containers.length > 0 || cmpFrames.length > 0),
       detectedAt: consentDetectedAt,
       choiceAt: consentChoice?.at || consentChoiceAt,
       choiceKind: consentChoice?.kind || null,
       choice: consentChoice,
-      containers
+      containers,
+      cmpFrames
     };
   }
 
@@ -702,6 +789,8 @@
     const at = new Date().toISOString();
     if (!consentDetectedAt) consentDetectedAt = at;
     detectedConsentContainer = container;
+    const clicked = buildConsentItem(container, context);
+    if (clicked) rememberConsentItem(clicked);
     stopConsentPresenceObservation();
     consentChoiceAt = at;
     consentChoice = {
@@ -771,6 +860,8 @@
     }
     if (detectedContainer) {
       detectedConsentContainer = detectedContainer;
+      const seen = buildConsentItem(detectedContainer, context);
+      if (seen) rememberConsentItem(seen);
       consentDetectedAt = new Date().toISOString();
       stopConsentPresenceObservation();
     }
@@ -1190,6 +1281,8 @@
     consentChoiceAt = null;
     consentChoice = null;
     detectedConsentContainer = null;
+    rememberedConsentContainers = new Map();
+    seenCmpFrames = [];
   }
 
   function handleObservationPageHide(event) {
@@ -1230,6 +1323,8 @@
       consentChoiceAt = null;
       consentChoice = null;
       detectedConsentContainer = null;
+      rememberedConsentContainers = new Map();
+      seenCmpFrames = [];
       startConsentPresenceObservation();
       sendResponse({ ok: true });
       return false;

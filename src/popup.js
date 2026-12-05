@@ -984,6 +984,20 @@ function extractTextFallbackFromPage() {
   const MAX_FORM_CANDIDATES = 500;
   const MAX_CONSENT_CANDIDATES = 240;
   const MAX_DOM_NODES_VISITED = 20000;
+  // Duplicated from CONSENT_FRAMEWORK_HOSTS in behavior.js (injected functions
+  // cannot import); test/popupFallbackRuntime.test.js keeps the lists equal.
+  const CMP_FRAME_HOSTS = [
+    ["privacy-mgmt.com", "Sourcepoint"],
+    ["sp-prod.net", "Sourcepoint"],
+    ["cookielaw.org", "OneTrust"],
+    ["onetrust.com", "OneTrust"],
+    ["cookiebot.com", "Cookiebot"],
+    ["privacy-center.org", "Didomi"],
+    ["quantcast.mgr.consensu.org", "Quantcast"],
+    ["trustarc.com", "TrustArc"]
+  ];
+  const MAX_CMP_FRAME_SCAN = 50;
+  const MAX_CMP_FRAMES = 4;
   const MAX_CONTAINER_NODES_VISITED = 2000;
   const MAX_TEXT_NODES_VISITED = 50000;
   const MAX_FALLBACK_TOTAL_NODES = 100000;
@@ -1456,6 +1470,40 @@ function extractTextFallbackFromPage() {
       .slice(0, 20);
   }
 
+  function cmpNameForFrame(frame) {
+    const label = `${frame.getAttribute("id") || frame.id || ""} ${frame.getAttribute("name") || ""}`
+      .slice(0, 200)
+      .toLowerCase();
+    if (label.includes("sp_message_iframe")) return "Sourcepoint";
+    let host = "";
+    try {
+      host = new URL(String(frame.getAttribute("src") || "").slice(0, 2048), location.href).hostname
+        .toLowerCase()
+        .replace(/\.$/, "");
+    } catch {
+      return "";
+    }
+    for (const [domain, name] of CMP_FRAME_HOSTS) {
+      if (host === domain || host.endsWith(`.${domain}`)) return name;
+    }
+    return "";
+  }
+
+  function getCmpFrames() {
+    const names = [];
+    for (const frame of boundedElements(document, "iframe", MAX_CMP_FRAME_SCAN, MAX_DOM_NODES_VISITED)) {
+      if (names.length >= MAX_CMP_FRAMES) break;
+      const name = cmpNameForFrame(frame);
+      if (!name || names.includes(name) || !isVisible(frame)) continue;
+      const rect = frame.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) names.push(name);
+    }
+    return names;
+  }
+
+  // This fallback runs fresh on a page without the content script, so it can
+  // only report what is on screen now: unlike content.js it has no memory of a
+  // banner that was hidden earlier (ruling R23), and sets no hidden flag.
   function getConsentSnapshot() {
     const containers = [];
     const candidates = boundedElements(
@@ -1475,11 +1523,14 @@ function extractTextFallbackFromPage() {
       if (containers.length >= 8) break;
     }
 
+    const cmpFrames = getCmpFrames();
+    const detected = containers.length > 0 || cmpFrames.length > 0;
     return {
-      detected: containers.length > 0,
-      detectedAt: containers.length > 0 ? new Date().toISOString() : null,
+      detected,
+      detectedAt: detected ? new Date().toISOString() : null,
       choiceAt: null,
-      containers
+      containers,
+      cmpFrames
     };
   }
 

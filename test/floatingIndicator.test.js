@@ -101,7 +101,7 @@ test("records consent timing metadata without reading field or cookie values", (
   assert.match(contentSource, /return "reject_all"/);
   assert.match(contentSource, /return "accept_all"/);
   assert.match(contentSource, /return "save_preferences"/);
-  assert.match(contentSource, /detected:\s*Boolean\(consentDetectedAt \|\| containers\.length > 0\)/);
+  assert.match(contentSource, /detected:\s*Boolean\(consentDetectedAt \|\| containers\.length > 0 \|\| cmpFrames\.length > 0\)/);
   assert.match(contentSource, /detectedAt:\s*consentDetectedAt/);
   assert.match(contentSource, /choiceAt:\s*consentChoice\?\.at \|\| consentChoiceAt/);
   assert.match(contentSource, /choiceKind:\s*consentChoice\?\.kind \|\| null/);

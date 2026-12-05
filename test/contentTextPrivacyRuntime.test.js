@@ -91,6 +91,7 @@ class MockElement {
     if (selector.includes("[role='dialog']")) {
       return this.getAttribute("role") === "dialog" || this.tagName === "DIALOG";
     }
+    if (selector === "iframe") return this.tagName === "IFRAME";
     if (selector === "input, textarea, select") {
       return ["INPUT", "TEXTAREA", "SELECT"].includes(this.tagName);
     }
@@ -623,4 +624,100 @@ test("consent control locator ignores choice-like buttons outside a consent dial
 
   assert.deepEqual(plain(response), { ok: true, controls: [] });
   assert.equal(button.scrolledIntoView, undefined);
+});
+
+function framePage(frames) {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  body.appendChild(new MockText("A news article."));
+  for (const { rect = { x: 0, y: 0, width: 400, height: 300 }, style, ...attributes } of frames) {
+    const frame = body.appendChild(new MockElement("iframe", attributes));
+    frame._rect = rect;
+    if (style) frame._style = style;
+  }
+  return new MockDocument(html, body);
+}
+
+test("content script reports a Sourcepoint banner rendered inside an iframe", () => {
+  const document = framePage([
+    { id: "sp_message_iframe_123", src: "https://cdn.privacy-mgmt.com/index.html" }
+  ]);
+  const { consent } = loadContentRuntime(document).readPage();
+  assert.deepEqual(plain(consent.cmpFrames), ["Sourcepoint"]);
+  assert.equal(consent.detected, true);
+});
+
+test("content script names CMP iframes by src host or well-known id, and ignores the rest", () => {
+  const document = framePage([
+    { src: "https://geolocation.onetrust.com/frame" },
+    { id: "sp_message_iframe_9" },
+    { src: "https://evilprivacy-mgmt.com/x" },
+    { src: "https://cdn.privacy-mgmt.com/x", style: { display: "none" } },
+    { src: "https://cdn.privacy-mgmt.com/y", rect: { x: 0, y: 0, width: 0, height: 0 } },
+    { src: "https://ads.example.net/x" }
+  ]);
+  const { consent } = loadContentRuntime(document).readPage();
+  assert.deepEqual(plain(consent.cmpFrames), ["OneTrust", "Sourcepoint"]);
+});
+
+test("content script bounds the CMP iframe scan and output", () => {
+  const frames = [
+    "cdn.privacy-mgmt.com", "cdn.cookielaw.org", "consent.cookiebot.com", "sdk.privacy-center.org",
+    "quantcast.mgr.consensu.org", "consent.trustarc.com"
+  ].map((host) => ({ src: `https://${host}/f` }));
+  const { consent } = loadContentRuntime(framePage(frames)).readPage();
+  assert.equal(consent.cmpFrames.length, 4);
+  const many = Array.from({ length: 80 }, () => ({ src: "https://ads.example.net/x" }));
+  many.push({ src: "https://cdn.privacy-mgmt.com/x" });
+  assert.deepEqual(plain(loadContentRuntime(framePage(many)).readPage().consent.cmpFrames), []);
+});
+
+test("a page with no consent iframe reports an empty cmpFrames list", () => {
+  const { consent } = loadContentRuntime(framePage([])).readPage();
+  assert.deepEqual(plain(consent.cmpFrames), []);
+  assert.equal(consent.detected, false);
+});
+
+// Ruling R23: the visitor clicks the banner, it leaves the DOM, then the popup opens.
+test("the last banner seen survives its removal from the DOM, marked hidden", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  dialog.appendChild(new MockText("We use cookies to improve your experience."));
+  const accept = dialog.appendChild(new MockElement("button"));
+  accept.appendChild(new MockText("Accept"));
+  const reject = dialog.appendChild(new MockElement("button"));
+  reject.appendChild(new MockText("Reject"));
+  const document = new MockDocument(html, body);
+  const runtime = loadContentRuntime(document, { automaticAllowed: true });
+
+  const live = runtime.readPage().consent;
+  assert.equal(live.containers.length, 1);
+  assert.notEqual(live.containers[0].hidden, true);
+
+  document.dispatch("click", { isTrusted: true, target: accept });
+  dialog.remove();
+
+  const { consent } = runtime.readPage();
+  assert.equal(consent.detected, true);
+  assert.equal(consent.choiceKind, "accept_all");
+  assert.equal(consent.containers.length, 1);
+  assert.equal(consent.containers[0].hidden, true);
+  assert.deepEqual(plain(consent.containers[0].buttons), ["Accept", "Reject"]);
+});
+
+test("a banner hidden before any click is still reported from the live scan", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  dialog.appendChild(new MockText("We use cookies."));
+  dialog.appendChild(new MockElement("button")).appendChild(new MockText("Got it"));
+  const document = new MockDocument(html, body);
+  const runtime = loadContentRuntime(document, { automaticAllowed: true });
+  runtime.readPage();
+  dialog.remove();
+  const { consent } = runtime.readPage();
+  assert.equal(consent.containers.length, 1);
+  assert.equal(consent.containers[0].hidden, true);
+  assert.deepEqual(plain(consent.containers[0].buttons), ["Got it"]);
 });

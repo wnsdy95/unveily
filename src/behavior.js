@@ -232,7 +232,9 @@ export function isConsentFrameworkHost(host) {
 // opt-in consent choice was shown on this load: a banner offering an explicit
 // refusal next to accept (any banner, framework or self-built), or a consent
 // framework's iframe. A framework's network host alone (loaded everywhere,
-// shown only where required) is not enough.
+// shown only where required) is not enough. Ruling R23: a banner hidden after
+// the visitor's choice stays reported (hidden: true containers), and a recorded
+// reject-all choice proves a refusal was offered, so both count as shown.
 export function siteJurisdiction({ pageUrl, pageLanguage, optInConsentShown = false } = {}) {
   const { host } = pageParts(pageUrl);
   const tld = host.slice(host.lastIndexOf(".") + 1);
@@ -341,7 +343,9 @@ function readChoice(consent) {
   const record = raw && typeof raw === "object" ? raw : null;
   const kind = text(record ? record.kind : raw, 40).trim().toLowerCase() || text(consent.choiceKind, 40).trim().toLowerCase();
   const at = toTimestamp(record?.at) ?? toTimestamp(record?.timeStamp) ?? toTimestamp(consent.choiceAt);
-  if (REJECT_CHOICE_KINDS.has(kind)) return { choice: "rejected", at };
+  // A reject-all / necessary-only click proves a refusal was offered (R23),
+  // even when the banner has since left the page.
+  if (REJECT_CHOICE_KINDS.has(kind)) return { choice: "rejected", at, refusalOffered: true };
   if (ACCEPT_CHOICE_KINDS.has(kind)) return { choice: "accepted", at };
   if (SAVE_CHOICE_KINDS.has(kind)) {
     return { choice: togglesRejectTracking(record?.toggles) ? "rejected" : "accepted", at };
@@ -506,7 +510,7 @@ export function analyzeBehavior({
   const jurisdiction = siteJurisdiction({
     pageUrl,
     pageLanguage,
-    optInConsentShown: Boolean(frameCmp) || banner.optInBannerShown
+    optInConsentShown: Boolean(frameCmp) || banner.optInBannerShown || choice.refusalOffered === true
   });
 
   let trackingCookieCount = 0;
