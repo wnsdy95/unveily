@@ -614,6 +614,16 @@ export function riskTitle(id, locale) {
   return tA(`riskRuleTexts.${key}.short`, [], language) || tA(`riskRuleTexts.${key}.title`, [], language);
 }
 
+// Every risk and section id today's rules can store in a saved document's
+// snapshot, sorted. A test pins them next to POLICY_RULES_VERSION: renaming or
+// removing one needs a version bump so old baselines are re-read silently.
+export function policyRuleIds() {
+  return {
+    risks: [...riskRuleIdSet()].sort(),
+    sections: POLICY_SECTION_RULES.map((rule) => rule.id).sort()
+  };
+}
+
 // The plain name of a policy section id in `locale` (default: the chosen
 // language); "" for an id that is not a section.
 export function policySectionTitle(id, locale) {

@@ -21,6 +21,7 @@ import {
   savePolicySnapshot,
   withPolicyStorageLock
 } from "../src/policySnapshots.js";
+import { policyRuleIds } from "../src/analyzer.js";
 
 test("creates compact policy snapshots with origin and hashes", async () => {
   const snapshot = await createPolicySnapshot({
@@ -927,4 +928,104 @@ test("a snapshot from older rules is not compared: it is re-baselined silently",
   } finally {
     delete globalThis.chrome;
   }
+});
+
+// Important 3 (final review): the same text read by tuned rules (or with
+// its title) can yield other risks or sections. That is not a change to the
+// document, so it re-baselines silently like a rules-version change.
+test("an unchanged document read differently by today's rules is re-baselined, not reported", async () => {
+  const text = "Privacy Policy. We collect your email to run the service. We keep it for 30 days.";
+  const url = "https://example.com/privacy";
+  const analysis = (riskIds, excerpt = "We collect your email.") => ({
+    kind: "privacy",
+    level: riskIds.length ? "medium" : "low",
+    risks: riskIds.map((id) => ({ id })),
+    policySections: [{ id: "collected_data", found: true, evidence: [{ excerpt }] }]
+  });
+  const saved = await createPolicySnapshot({ title: "Privacy", url, text, policyAnalysis: analysis([]) });
+
+  const newRule = await createPolicySnapshot({ title: "Privacy", url, text, policyAnalysis: analysis(["behavioral_ads"]) });
+  const droppedRule = comparePolicySnapshot(newRule, saved);
+  const otherSection = await createPolicySnapshot({ title: "Privacy", url, text, policyAnalysis: analysis([], "We collect your email to run the service.") });
+  for (const [name, comparison] of [
+    ["a rule now matches", comparePolicySnapshot(saved, newRule)],
+    ["a rule no longer matches", droppedRule],
+    ["a section is read differently", comparePolicySnapshot(saved, otherSection)]
+  ]) {
+    assert.equal(comparison.hasPrevious, true, name);
+    assert.equal(comparison.changed, false, name);
+    assert.equal(comparison.rulesChanged, true, name);
+    assert.deepEqual(comparison.findings, [], name);
+    assert.deepEqual(comparison.riskChanges, { added: [], removed: [] }, name);
+  }
+
+  // A document now read as terms (its title names it) was a privacy
+  // baseline: its risks cannot be compared across kinds, changed text or not.
+  const asTerms = await createPolicySnapshot({
+    title: "Conditions of Use",
+    url,
+    text: `${text} Disputes go to binding arbitration.`,
+    policyAnalysis: { kind: "terms", level: "high", risks: [{ id: "forced_arbitration" }], policySections: [] }
+  });
+  const kindChanged = comparePolicySnapshot(saved, asTerms);
+  assert.equal(kindChanged.changed, false);
+  assert.equal(kindChanged.rulesChanged, true);
+  assert.deepEqual(kindChanged.findings, []);
+
+  // A real text change is still reported, with its new risks.
+  const edited = await createPolicySnapshot({
+    title: "Privacy",
+    url,
+    text: `${text} We use your activity to personalize ads.`,
+    policyAnalysis: analysis(["behavioral_ads"])
+  });
+  const realChange = comparePolicySnapshot(saved, edited);
+  assert.equal(realChange.changed, true);
+  assert.equal(realChange.rulesChanged, undefined);
+  assert.deepEqual(realChange.riskChanges.added, ["behavioral_ads"]);
+});
+
+// A snapshot stores risk and section ids. Tuning a rule re-baselines silently
+// (above); renaming or removing an id must bump POLICY_RULES_VERSION so old
+// baselines are not compared with ids they never had. Update this pin with
+// the version.
+test("the rule ids a snapshot can store are pinned to the rules version", () => {
+  assert.equal(POLICY_RULES_VERSION, 2);
+  assert.deepEqual(policyRuleIds(), {
+    risks: [
+      "ad_partner_sharing",
+      "affiliate_marketing_sharing",
+      "ai_training",
+      "behavioral_ads",
+      "biometric_or_keystroke",
+      "broad_liability_exclusion",
+      "change_without_notice",
+      "company_seat_venue",
+      "forced_arbitration",
+      "indefinite_retention",
+      "perpetual_content_license",
+      "retention_vague",
+      "sells_data",
+      "sensitive_health_location",
+      "short_notice_change",
+      "termination_forfeiture",
+      "terms_ai_training",
+      "terms_change_without_notice"
+    ],
+    sections: [
+      "automated_decision",
+      "children",
+      "collected_data",
+      "cookies_tracking",
+      "dispute_liability",
+      "legal_basis",
+      "overseas_transfer",
+      "processors",
+      "purpose",
+      "retention",
+      "security",
+      "third_party",
+      "user_rights"
+    ]
+  });
 });

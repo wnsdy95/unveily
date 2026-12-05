@@ -1625,3 +1625,46 @@ test("a watched terms document is saved as terms and a new hostile clause notifi
     await flushBackgroundWork();
   }
 });
+
+// Important 3 with Important 2: a terms document watched before titles were
+// used holds a privacy baseline. Read again as terms, its risks differ though
+// its text has not changed: the baseline is replaced without a notification.
+test("a watched document whose unchanged text is read differently today is re-baselined silently", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const notifications = mock.notifications;
+  const url = "https://shop.example.com/conditions-before-titles";
+  const lines = [...TERMS_BASE_LINES.slice(1), ...TERMS_ARBITRATION_LINES];
+  const text = lines.join("\n");
+  // Saved without the title: judged by privacy rules.
+  const before = await createPolicySnapshot({ title: "Conditions of Use", url, text, policyAnalysis: analyzePolicy(text) });
+  assert.equal(before.kind, "privacy");
+  mock.localData[POLICY_SNAPSHOTS_KEY] = { [url]: before };
+  notifications.length = 0;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(text, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+  try {
+    const result = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    const entry = result.results.find((item) => item.snapshotKey === url);
+    assert.equal(entry.ok, true);
+    assert.equal(entry.changed, false);
+    assert.equal(entry.notified, false);
+    assert.equal(entry.rebaselined, true);
+    assert.equal(notifications.length, 0, JSON.stringify(notifications));
+    const replaced = mock.localData[POLICY_SNAPSHOTS_KEY][url];
+    assert.equal(replaced.kind, "terms");
+    assert.deepEqual(replaced.riskSummary.riskIds, ["forced_arbitration"]);
+    assert.equal(replaced.textHash, before.textHash);
+    assert.equal(mock.localData[POLICY_CHECK_HEALTH_KEY][url].consecutiveFailures, 0);
+
+    // Checked again: nothing to report.
+    const again = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    const second = again.results.find((item) => item.snapshotKey === url);
+    assert.equal(second.changed, false);
+    assert.equal(second.rebaselined, undefined);
+    assert.equal(notifications.length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete mock.localData[POLICY_SNAPSHOTS_KEY];
+  }
+});

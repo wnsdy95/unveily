@@ -3181,8 +3181,9 @@ async function checkSinglePolicy(snapshotKey, previousSnapshot) {
   const changeAnalysis = comparePolicySnapshot(previousSnapshot, currentSnapshot);
 
   if (changeAnalysis.rulesChanged) {
-    // Ruling R8: saved under older rules, whose risk ids cannot be compared
-    // with today's. Today's reading becomes the baseline, without a
+    // Ruling R8: saved under older rules, as the other document kind, or the
+    // same text now read differently by today's rules: its risk ids cannot be
+    // compared with today's. Today's reading becomes the baseline, without a
     // notification; the check counts as a normal success.
     const rebaselined = await rebaselinePolicySnapshot(previousSnapshot, currentSnapshot);
     return {

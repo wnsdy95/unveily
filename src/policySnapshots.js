@@ -359,18 +359,11 @@ export function comparePolicySnapshot(previous, current) {
     };
   }
 
-  if (snapshotRulesVersion(previous) !== snapshotRulesVersion(current)) {
-    // Risk ids from other rules would all read as new or removed risks; the
-    // caller re-baselines silently instead (ruling R8).
-    return {
-      hasPrevious: true,
-      changed: false,
-      rulesChanged: true,
-      previousCapturedAt: previous.capturedAt,
-      sectionChanges: [],
-      riskChanges: { added: [], removed: [] },
-      findings: []
-    };
+  // Risk ids from other rules, or from the other document kind, would all
+  // read as new or removed risks; the caller re-baselines silently instead
+  // (ruling R8).
+  if (snapshotRulesVersion(previous) !== snapshotRulesVersion(current) || documentKindChanged(previous, current)) {
+    return rulesChangedComparison(previous);
   }
 
   const sectionChanges = compareSections(previous.policySections || [], current.policySections || []);
@@ -381,11 +374,14 @@ export function comparePolicySnapshot(previous, current) {
     previous.legacyTextHash,
     current.legacyTextHash
   );
-  const changed =
-    textChanged ||
+  const readDifferently =
     sectionChanges.length > 0 ||
     riskChanges.added.length > 0 ||
     riskChanges.removed.length > 0;
+  // The same text read with other risks or sections: today's rules (or the
+  // document's title) read it differently, the document did not change.
+  if (!textChanged && readDifferently) return rulesChangedComparison(previous);
+  const changed = textChanged || readDifferently;
   const findings = [];
 
   if (textChanged) {
@@ -426,6 +422,25 @@ export function comparePolicySnapshot(previous, current) {
     riskChanges,
     findings
   };
+}
+
+function rulesChangedComparison(previous) {
+  return {
+    hasPrevious: true,
+    changed: false,
+    rulesChanged: true,
+    previousCapturedAt: previous.capturedAt,
+    sectionChanges: [],
+    riskChanges: { added: [], removed: [] },
+    findings: []
+  };
+}
+
+// Kinds are compared only when both snapshots know theirs.
+function documentKindChanged(previous, current) {
+  const before = POLICY_DOCUMENT_KINDS.has(previous?.kind) ? previous.kind : "";
+  const after = POLICY_DOCUMENT_KINDS.has(current?.kind) ? current.kind : "";
+  return Boolean(before && after && before !== after);
 }
 
 function snapshotRulesVersion(snapshot) {
