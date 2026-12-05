@@ -40,7 +40,8 @@ test("updates the trusted toolbar badge from automatic scans and popup analysis"
   assert.match(popupSource, /async function updateToolbarRiskIndicator\(tabId, indicator\)/);
   assert.match(popupSource, /type:\s*"SET_RISK_INDICATOR"/);
   assert.match(popupSource, /source:\s*"popup-page"/);
-  assert.match(popupSource, /source:\s*"popup-cookie"/);
+  // The verdict is published with its canonical score (verdict.js levelScore).
+  assert.match(popupSource, /score:\s*levelScore\(level\)/);
 });
 
 test("checks observation settings before any automatic page scan", () => {

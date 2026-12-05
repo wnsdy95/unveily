@@ -1,13 +1,15 @@
+import { analyzeObservationDelta, analyzePolicy, analyzerText } from "./analyzer.js";
+import { analyzeBehavior } from "./behavior.js";
+import { buildVerdict, levelScore } from "./verdict.js";
 import {
-  analyzeClientStorage,
-  analyzeConsentCompliance,
-  analyzeBehaviorPolicyAlignment,
-  analyzeFormFields,
-  analyzeJurisdictionCompliance,
-  analyzeNetworkActivity,
-  analyzeObservationDelta,
-  analyzePolicy
-} from "./analyzer.js";
+  renderActions,
+  renderArea,
+  renderLoading,
+  renderMessage,
+  renderMoreMenu,
+  renderVerdict,
+  safeDocumentUrl
+} from "./popupView.js";
 import { loadCustomVendorRules } from "./customRulesStorage.js";
 import {
   buildJsonReport,
@@ -24,141 +26,80 @@ import {
   applyI18n,
   applyI18nWithoutStorage,
   getLocalePreference,
-  localeCode,
   setLocalePreference,
   t
 } from "./i18n.js";
 import { documentUrlFingerprint, sanitizeNetworkUrl } from "./backgroundSecurity.js";
 import { rankDocumentLinks } from "./documentLinks.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
-import { buildObservedSignals } from "./observedSignals.js";
-import {
-  DEFAULT_ANALYSIS_MODE,
-  normalizeAnalysisModePreference
-} from "./analysisModePreference.js";
 
-let latestSource = null;
-let latestReportPayload = null;
+// The popup answers first (design §7): on open it reads the page and its
+// observed activity, fetches the site's own privacy policy and terms, and
+// shows one verdict with three areas. It keeps only the raw inputs of the
+// current analysis (`lastInputs`) and re-runs the analyzers on every render,
+// so a language switch, or a document that lands after one, always renders in
+// the chosen language. No result text is cached.
+let analysisGeneration = 0;
+let lastInputs = null;
+let siteMessage = null;
 let latestPolicySaveContext = null;
 let latestPolicyMonitoringRequiresHttps = false;
-let latestAnalysisMode = "page";
-let analysisGeneration = 0;
+let lastPublishedIndicator = "";
+let lastMenuHtml = "";
+let viewMode = "site";
+let pasteAnalysisOk = false;
 let pastedAnalysisTimer = null;
 let trustedLocalStorageAvailable = false;
 let companionOverlayEnabled = false;
 let companionOverlayPreferenceAvailable = false;
+let companionOverlayBusy = false;
+let localePreference = "auto";
+const expandedAreas = new Set();
 
 const MAX_PASTED_POLICY_LENGTH = 120_000;
 const PASTED_ANALYSIS_DELAY_MS = 150;
+const MAX_DOCUMENT_TITLE_LENGTH = 512;
+const DOCUMENT_KINDS = Object.freeze(["privacy", "terms"]);
+const AREA_FOR_KIND = Object.freeze({ privacy: "policy", terms: "terms" });
+const KIND_FOR_AREA = Object.freeze({ policy: "privacy", terms: "terms" });
+const LOCALE_PREFERENCES = new Set(["auto", "ko", "en"]);
 
-const analyzePageButton = document.querySelector("#analyzePageButton");
-const analyzeCookiesButton = document.querySelector("#analyzeCookiesButton");
-const analyzePasteButton = document.querySelector("#analyzePasteButton");
-const saveSnapshotButton = document.querySelector("#saveSnapshotButton");
-const resetObservationButton = document.querySelector("#resetObservationButton");
-const exportMarkdownButton = document.querySelector("#exportMarkdownButton");
-const exportJsonButton = document.querySelector("#exportJsonButton");
-const savePolicyButton = document.querySelector("#savePolicyButton");
-const deletePolicyButton = document.querySelector("#deletePolicyButton");
-const checkPoliciesButton = document.querySelector("#checkPoliciesButton");
-const companionOverlayToggleButton = document.querySelector("#companionOverlayToggleButton");
-const openObservationSettingsButton = document.querySelector("#openObservationSettingsButton");
-const menuToggleButton = document.querySelector("#menuToggleButton");
-const actionsPanel = document.querySelector("#actionsPanel");
-const modeButtons = Array.from(document.querySelectorAll(".mode-button"));
+const siteHostEl = document.querySelector("#siteHost");
+const verdictEl = document.querySelector("#verdict");
+const areasEl = document.querySelector("#areas");
+const actionsEl = document.querySelector("#actions");
+const moreMenuButton = document.querySelector("#moreMenuButton");
+const moreMenu = document.querySelector("#moreMenu");
+const settingsButton = document.querySelector("#settingsButton");
 const pastePanel = document.querySelector("#pastePanel");
 const policyText = document.querySelector("#policyText");
 const statusEl = document.querySelector("#status");
-const resultEl = document.querySelector("#result");
-const sourceLabel = document.querySelector("#sourceLabel");
-const languageSelect = document.querySelector("#uiLanguageSelect");
 const storageIsolationWarning = document.querySelector("#storageIsolationWarning");
 
-const localStorageControls = [
-  languageSelect,
-  saveSnapshotButton,
-  resetObservationButton,
-  savePolicyButton,
-  deletePolicyButton,
-  checkPoliciesButton,
-  companionOverlayToggleButton
-].filter(Boolean);
-
-function setLocalStorageControlsEnabled(enabled) {
-  for (const control of localStorageControls) control.disabled = !enabled;
+function viewOptions() {
+  return { t, tA: analyzerText };
 }
 
 async function loadAnalysisVendorRules() {
   return trustedLocalStorageAvailable ? loadCustomVendorRules() : [];
 }
 
-function setActionMenuExpanded(isExpanded) {
-  actionsPanel.hidden = !isExpanded;
-  menuToggleButton.setAttribute("aria-expanded", String(isExpanded));
-  const label = isExpanded ? t("menuCollapse") : t("menuExpand");
-  menuToggleButton.setAttribute("aria-label", label);
-  menuToggleButton.textContent = label;
-}
-
-function setActiveAnalysisMode(mode) {
-  latestAnalysisMode = mode;
-  for (const button of modeButtons) {
-    button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
-  }
+function isCurrentAnalysis(generation) {
+  return generation === analysisGeneration;
 }
 
 function clearLatestAnalysisState() {
-  latestSource = null;
-  latestReportPayload = null;
+  lastInputs = null;
+  siteMessage = null;
   latestPolicySaveContext = null;
   latestPolicyMonitoringRequiresHttps = false;
+  lastPublishedIndicator = "";
 }
 
-function beginAnalysis(mode) {
-  if (mode !== "paste") {
-    window.clearTimeout(pastedAnalysisTimer);
-    pastedAnalysisTimer = null;
-  }
+function beginAnalysis() {
   analysisGeneration += 1;
-  setActiveAnalysisMode(mode);
   clearLatestAnalysisState();
   return analysisGeneration;
-}
-
-function rememberAnalysisMode(mode) {
-  if (!trustedLocalStorageAvailable || normalizeAnalysisModePreference(mode) !== mode) return;
-  let request;
-  try {
-    request = chrome.runtime.sendMessage({
-      type: "SET_ANALYSIS_MODE_PREFERENCE",
-      mode
-    });
-  } catch {
-    if (latestAnalysisMode === mode) setStatus(t("statusStorageFailed"), true);
-    return;
-  }
-  void Promise.resolve(request)
-    .then((response) => {
-      if (response?.ok === true && response.mode === mode) return;
-      if (latestAnalysisMode === mode) setStatus(t("statusStorageFailed"), true);
-    })
-    .catch(() => {
-      if (latestAnalysisMode === mode) setStatus(t("statusStorageFailed"), true);
-    });
-}
-
-function selectCurrentPageAnalysis() {
-  rememberAnalysisMode("page");
-  return analyzeCurrentPage();
-}
-
-function selectCookieAnalysis() {
-  rememberAnalysisMode("cookies");
-  return analyzeCookies();
-}
-
-function isCurrentAnalysis(generation) {
-  return generation === analysisGeneration;
 }
 
 function setStatus(message, isError = false) {
@@ -166,648 +107,216 @@ function setStatus(message, isError = false) {
   statusEl.classList.toggle("error", isError);
 }
 
-function severityLabel(severity) {
-  if (severity === "high") return t("severityHigh");
-  if (severity === "medium") return t("severityMedium");
-  return t("severityLow");
-}
-
-function formatNumber(value) {
-  const numericValue = Number(value);
-  if (!Number.isFinite(numericValue)) return t("notAvailable");
-  return new Intl.NumberFormat(localeCode()).format(numericValue);
-}
-
-function formatDate(value) {
-  if (!value) return t("notAvailable");
+function setSiteHost(url) {
   try {
-    return new Intl.DateTimeFormat(localeCode(), {
-      dateStyle: "medium",
-      timeStyle: "short"
-    }).format(new Date(value));
+    siteHostEl.textContent = new URL(String(url || "")).hostname;
   } catch {
-    return new Date(value).toLocaleString(localeCode());
+    siteHostEl.textContent = "";
   }
 }
 
-function changeTypeLabel(changeType) {
-  switch (changeType) {
-    case "added":
-      return t("changeTypeAdded");
-    case "removed":
-      return t("changeTypeRemoved");
-    case "modified":
-      return t("changeTypeModified");
-    default:
-      return changeType || t("notAvailable");
+// --- Rendering -------------------------------------------------------------
+
+function analyzeDocument(entry) {
+  if (!entry) return { state: "not_found" };
+  if (entry.state !== "ready") return { state: entry.state, url: entry.url, code: entry.code };
+  // Ruling R14: the document's own title helps tell terms from a privacy policy.
+  return analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true });
+}
+
+function computeSiteAnalysis(inputs) {
+  const observationOff = inputs.network.observationEnabled === false;
+  const behavior = observationOff
+    ? { level: "unknown" }
+    : analyzeBehavior({
+        pageUrl: inputs.pageUrl,
+        // Ruling R18: the page's own <html lang>, never the browser language.
+        pageLanguage: inputs.page.lang,
+        requests: inputs.network.requests,
+        cookies: inputs.network.cookies,
+        consent: inputs.page.consent,
+        customVendorRules: inputs.customVendorRules
+      });
+  const policy = analyzeDocument(inputs.documents.privacy);
+  const terms = analyzeDocument(inputs.documents.terms);
+  const verdict = buildVerdict({
+    behavior,
+    policy,
+    terms,
+    policyText: inputs.documents.privacy?.state === "ready" ? inputs.documents.privacy.text : ""
+  });
+  const behaviorArea = verdict.areas.find((area) => area.id === "behavior");
+  if (observationOff && behaviorArea) behaviorArea.observationOff = true;
+  if (!observationOff && behaviorArea?.state === "ready" && inputs.network.snapshot) {
+    const delta = analyzeObservationDelta(inputs.network.snapshot, inputs.network.requests, inputs.network.cookies);
+    if (delta.hasSnapshot) {
+      behaviorArea.facts.push({
+        key: "baselineDelta",
+        params: { requests: delta.requestDelta, cookies: delta.cookieDelta }
+      });
+    }
   }
+  return { policy, terms, verdict };
 }
 
-function renderAnalysis(
-  analysis,
-  networkAnalysis = null,
-  formAnalysis = null,
-  storageAnalysis = null,
-  consentAnalysis = null,
-  deltaAnalysis = null,
-  jurisdictionAnalysis = null,
-  alignmentAnalysis = null,
-  policyChangeAnalysis = null
-) {
-  if (!analysis.ok) {
-    resultEl.innerHTML = "";
-    setStatus(analysis.message, true);
-    return;
+function renderMenu() {
+  const html = renderMoreMenu({
+    t,
+    canWatchPolicy: viewMode === "site" && Boolean(latestPolicySaveContext),
+    canExport: viewMode === "paste" ? pasteAnalysisOk : Boolean(lastInputs),
+    storageAvailable: trustedLocalStorageAvailable,
+    locale: localePreference,
+    overlay: {
+      enabled: companionOverlayEnabled,
+      available: companionOverlayPreferenceAvailable && !companionOverlayBusy
+    }
+  });
+  // Re-rendering an open menu would close a language list the user is in.
+  if (html === lastMenuHtml) return;
+  lastMenuHtml = html;
+  const focusedAction = moreMenu.contains?.(document.activeElement) ? document.activeElement?.dataset?.action : "";
+  moreMenu.innerHTML = html;
+  if (focusedAction) moreMenu.querySelector?.(`[data-action="${focusedAction}"]`)?.focus?.();
+}
+
+function renderSite() {
+  if (!lastInputs) return null;
+  const { verdict } = computeSiteAnalysis(lastInputs);
+  if (viewMode === "site") {
+    const view = viewOptions();
+    verdictEl.innerHTML = renderVerdict(verdict, view);
+    areasEl.innerHTML = verdict.areas
+      .map((area) => renderArea(area, { ...view, expanded: expandedAreas.has(area.id) }))
+      .join("");
+    actionsEl.innerHTML = renderActions(verdict, view);
   }
-
-  setStatus(t("statusAnalysisComplete", [formatNumber(analysis.wordCount)]));
-
-  const dataItems = analysis.dataCategories.length
-    ? analysis.dataCategories
-        .map((item) => `<li><strong>${item.label}</strong><span>${item.matched.join(", ")}</span></li>`)
-        .join("")
-    : `<li>${t("noDetectedDataCategories")}</li>`;
-
-  const risks = analysis.risks.length
-    ? analysis.risks
-        .map(
-          (risk) => `
-            <article class="risk ${risk.severity}">
-              <div class="risk-heading">
-                <strong>${risk.title}</strong>
-                <span>${severityLabel(risk.severity)}</span>
-              </div>
-              ${risk.evidence ? `<blockquote>${escapeHtml(risk.evidence)}</blockquote>` : ""}
-              ${risk.detail ? `<p>${escapeHtml(risk.detail)}</p>` : ""}
-              <p>${risk.advice}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noPolicyRisks")}</p>`;
-
-  const positives = analysis.positives.length
-    ? analysis.positives.map((item) => `<li>${escapeHtml(item.title || item.id || "")}</li>`).join("")
-    : `<li>${t("noPositiveSignals")}</li>`;
-  const policyEvidenceSection = renderPolicyEvidence(analysis.policySections || []);
-  const networkSection = networkAnalysis ? renderNetworkAnalysis(networkAnalysis) : "";
-  const formSection = formAnalysis ? renderFormAnalysis(formAnalysis) : "";
-  const storageSection = storageAnalysis ? renderStorageAnalysis(storageAnalysis) : "";
-  const consentSection = consentAnalysis ? renderConsentAnalysis(consentAnalysis) : "";
-  const deltaSection = deltaAnalysis ? renderDeltaAnalysis(deltaAnalysis) : "";
-  const jurisdictionSection = jurisdictionAnalysis ? renderJurisdictionAnalysis(jurisdictionAnalysis) : "";
-  const alignmentSection = alignmentAnalysis ? renderAlignmentAnalysis(alignmentAnalysis) : "";
-  const policyChangeSection = policyChangeAnalysis ? renderPolicyChangeAnalysis(policyChangeAnalysis) : "";
-
-  resultEl.innerHTML = `
-    <section class="score-card level-${analysis.level}">
-      <div>
-        <span>${t("riskLevelTitle")}</span>
-        <strong>${escapeHtml(analysis.levelLabel || analysis.level)}</strong>
-      </div>
-      <meter min="0" max="100" value="${analysis.score}"></meter>
-      <p>${analysis.summary}</p>
-    </section>
-
-    <section class="panel">
-      <h2>${t("dataCategoriesTitle")}</h2>
-      <ul class="data-list">${dataItems}</ul>
-    </section>
-
-    <section class="panel">
-      <h2>${t("riskClausesTitle")}</h2>
-      <div class="risk-list">${risks}</div>
-    </section>
-
-    <section class="panel">
-      <h2>${t("protectionsTitle")}</h2>
-      <ul>${positives}</ul>
-    </section>
-
-    ${policyEvidenceSection}
-
-    ${networkSection}
-
-    ${formSection}
-
-    ${storageSection}
-
-    ${consentSection}
-
-    ${deltaSection}
-
-    ${jurisdictionSection}
-
-    ${alignmentSection}
-
-    ${policyChangeSection}
-  `;
+  renderMenu();
+  return verdict;
 }
 
-function renderPolicyChangeAnalysis(policyChangeAnalysis) {
-  if (!policyChangeAnalysis.hasPrevious) {
-    return `
-      <section class="panel">
-        <h2>${t("policyChangeTitle")}</h2>
-        <p class="empty">${t("noSavedPolicySnapshot")}</p>
-      </section>
-    `;
-  }
-
-  const findings = policyChangeAnalysis.findings.length
-    ? policyChangeAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noPolicyChanges")}</p>`;
-  const sectionDiffs = policyChangeAnalysis.sectionChanges?.length
-    ? policyChangeAnalysis.sectionChanges
-        .slice(0, 5)
-        .map(
-          (change) => `
-            <article class="diff-item">
-              <strong>${escapeHtml(change.label)} · ${escapeHtml(changeTypeLabel(change.changeType))}</strong>
-              ${change.before ? `<p><span>${t("before")}</span>${escapeHtml(change.before)}</p>` : ""}
-              ${change.after ? `<p><span>${t("after")}</span>${escapeHtml(change.after)}</p>` : ""}
-            </article>
-          `
-        )
-        .join("")
-    : "";
-
-  return `
-    <section class="panel">
-      <h2>${t("policyChangeTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("previousSavedAt")}</span>
-        <strong>${escapeHtml(formatDate(policyChangeAnalysis.previousCapturedAt))}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("changeStatus")}</span>
-        <strong>${policyChangeAnalysis.changed ? t("changed") : t("unchanged")}</strong>
-      </div>
-      <div class="risk-list">${findings}</div>
-      ${sectionDiffs ? `<h2 class="subheading">${t("sectionDiffsTitle")}</h2><div class="diff-list">${sectionDiffs}</div>` : ""}
-    </section>
-  `;
+function renderSiteMessage() {
+  if (!siteMessage || viewMode !== "site") return;
+  verdictEl.innerHTML = renderMessage({
+    title: t(siteMessage.titleKey),
+    detail: `${t(siteMessage.detailKey)}${siteMessage.hint || ""}`
+  });
+  areasEl.innerHTML = "";
+  actionsEl.innerHTML = "";
 }
 
-function renderAlignmentAnalysis(alignmentAnalysis) {
-  const findings = alignmentAnalysis.findings.length
-    ? alignmentAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noAlignmentFindings")}</p>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("behaviorAlignmentTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("alignmentScore")}</span>
-        <strong>${alignmentAnalysis.score}%</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("level")}</span>
-        <strong>${escapeHtml(alignmentAnalysis.levelLabel || alignmentAnalysis.level)}</strong>
-      </div>
-      <div class="risk-list">${findings}</div>
-    </section>
-  `;
+function showSiteMessage(titleKey, detailKey, hint = "") {
+  siteMessage = { titleKey, detailKey, hint };
+  renderSiteMessage();
+  renderMenu();
 }
 
-function renderJurisdictionAnalysis(jurisdictionAnalysis) {
-  const findings = jurisdictionAnalysis.findings.length
-    ? jurisdictionAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noJurisdictionFindings")}</p>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("jurisdictionTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("jurisdiction")}</span>
-        <strong>${escapeHtml(jurisdictionAnalysis.jurisdiction.label)}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("confidence")}</span>
-        <strong>${escapeHtml(jurisdictionAnalysis.jurisdiction.confidence)}</strong>
-      </div>
-      <blockquote>${escapeHtml(jurisdictionAnalysis.jurisdiction.basis)}</blockquote>
-      <div class="risk-list">${findings}</div>
-    </section>
-  `;
-}
-
-function renderPolicyEvidence(policySections) {
-  const importantSections = policySections
-    .filter((section) => section.found)
-    .slice(0, 8)
-    .map(
-      (section) => `
-        <article class="evidence-item">
-          <strong>${escapeHtml(section.label)}</strong>
-          <p>${escapeHtml(section.evidence[0]?.excerpt || "")}</p>
-        </article>
-      `
-    )
+function renderLoadingState() {
+  const view = viewOptions();
+  verdictEl.innerHTML = renderLoading(view);
+  areasEl.innerHTML = ["behavior", "policy", "terms"]
+    .map((id) => renderArea({ id, level: "unknown", state: "loading", facts: [], findings: [], positives: [] }, view))
     .join("");
-
-  const missingSections = policySections
-    .filter((section) => !section.found)
-    .slice(0, 6)
-    .map((section) => `<li>${escapeHtml(section.label)}</li>`)
-    .join("");
-
-  return `
-    <section class="panel">
-      <h2>${t("policyEvidenceTitle")}</h2>
-      <div class="evidence-list">
-        ${importantSections || `<p class="empty">${t("noPolicyEvidence")}</p>`}
-      </div>
-      ${missingSections ? `<h2 class="subheading">${t("missingEvidenceTitle")}</h2><ul>${missingSections}</ul>` : ""}
-    </section>
-  `;
+  actionsEl.innerHTML = "";
 }
 
-function renderDeltaAnalysis(deltaAnalysis) {
-  if (!deltaAnalysis.hasSnapshot) {
-    return `
-      <section class="panel">
-        <h2>${t("snapshotComparisonTitle")}</h2>
-        <p class="empty">${t("noSnapshot")}</p>
-      </section>
-    `;
+// Renders the current inputs and tells the toolbar badge the overall level
+// whenever it changes, so a popup closed before the documents land still
+// leaves the best verdict known so far.
+function renderAndPublish(generation) {
+  if (!isCurrentAnalysis(generation) || !lastInputs) return;
+  const verdict = renderSite();
+  const level = verdict?.overall?.level || "unknown";
+  if (level === lastPublishedIndicator) return;
+  lastPublishedIndicator = level;
+  const inputs = lastInputs;
+  void updateToolbarRiskIndicator(inputs.tabId, {
+    level,
+    score: levelScore(level),
+    label: t(`verdictLevel_${level}`),
+    source: "popup-page",
+    title: inputs.title,
+    url: inputs.documentUrl,
+    documentId: inputs.documentId
+  });
+}
+
+function rerenderInCurrentLanguage() {
+  if (viewMode === "paste") renderPaste();
+  else if (lastInputs) renderSite();
+  else if (siteMessage) renderSiteMessage();
+  renderMenu();
+}
+
+// --- Site documents ----------------------------------------------------------
+
+function firstDocumentLink(urls) {
+  for (const url of Array.isArray(urls) ? urls : []) {
+    const safe = safeDocumentUrl(url);
+    if (safe) return safe;
   }
-
-  const findings = deltaAnalysis.findings.length
-    ? deltaAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noDeltaTracking")}</p>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("snapshotComparisonTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("snapshotBaseline")}</span>
-        <strong>${escapeHtml(deltaAnalysis.snapshotLabel || t("snapshotBaseline"))}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("additionalRequests")}</span>
-        <strong>${formatNumber(deltaAnalysis.requestDelta)}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("additionalCookies")}</span>
-        <strong>${formatNumber(deltaAnalysis.cookieDelta)}</strong>
-      </div>
-      <div class="risk-list">${findings}</div>
-    </section>
-  `;
+  return "";
 }
 
-function renderConsentAnalysis(consentAnalysis) {
-  const findings = consentAnalysis.findings.length
-    ? consentAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noConsentConflict")}</p>`;
-  const choiceAnalyses = consentAnalysis.choiceAnalyses?.length
-    ? consentAnalysis.choiceAnalyses.map((choice) => renderConsentChoice(choice)).join("")
-    : `<p class="empty">${t("noCookieChoiceClassified")}</p>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("consentComparisonTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("consentUi")}</span>
-        <strong>${consentAnalysis.detected ? t("detected") : t("notDetected")}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("rejectOption")}</span>
-        <strong>${consentAnalysis.rejectAvailable ? t("exists") : t("unclear")}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("trackingActions")}</span>
-        <strong>${formatNumber(consentAnalysis.trackingRequestCount + consentAnalysis.trackingCookieCount)}</strong>
-      </div>
-      <h2 class="subheading">${t("cookieChoicesTitle")}</h2>
-      <div class="risk-list">${choiceAnalyses}</div>
-      <h2 class="subheading">${t("warningSignalsTitle")}</h2>
-      <div class="risk-list">${findings}</div>
-    </section>
-  `;
-}
-
-function renderConsentChoice(choice) {
-  const categories = choice.allowedCategories?.length
-    ? choice.allowedCategories
-        .map(
-          (category) => `
-            <li>
-              <strong>${escapeHtml(category.label)}</strong>
-              <span>${escapeHtml(category.reason)}${category.defaultEnabled ? escapeHtml(t("cookieDefaultEnabledSuffix")) : ""}${category.inferred ? escapeHtml(t("cookieInferredSuffix")) : ""}</span>
-            </li>
-          `
-        )
-        .join("")
-    : `<li>${t("noAllowedItems")}</li>`;
-  const concerns = choice.concerns?.length
-    ? choice.concerns.map((concern) => `<li>${escapeHtml(concern)}</li>`).join("")
-    : `<li>${t("noExtraConcerns")}</li>`;
-
-  return `
-    <article class="risk ${escapeHtml(choice.riskLevel)}">
-      <div class="risk-heading">
-        <strong>${escapeHtml(choice.label)}</strong>
-        <span>${t("riskLevelTitle")} ${escapeHtml(choice.safetyLabel)}</span>
-      </div>
-      <p>${escapeHtml(choice.summary)}</p>
-      <h2 class="microheading">${t("allowedItemsTitle")}</h2>
-      <ul class="data-list">${categories}</ul>
-      <h2 class="microheading">${t("checkPointsTitle")}</h2>
-      <ul>${concerns}</ul>
-    </article>
-  `;
-}
-
-function renderStorageAnalysis(storageAnalysis) {
-  const findings = storageAnalysis.findings.length
-    ? storageAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noStorageConflict")}</p>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("cookieStorageTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("cookieChanges")}</span>
-        <strong>${formatNumber(storageAnalysis.cookieCount)}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("storageKeys")}</span>
-        <strong>${formatNumber(storageAnalysis.localStorageKeyCount + storageAnalysis.sessionStorageKeyCount)}</strong>
-      </div>
-      <div class="risk-list">${findings}</div>
-    </section>
-  `;
-}
-
-function renderFormAnalysis(formAnalysis) {
-  const findings = formAnalysis.findings.length
-    ? formAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noFormConflict")}</p>`;
-
-  const categories = formAnalysis.categories.length
-    ? formAnalysis.categories
-        .map(
-          (category) => `
-            <li>
-              <strong>${escapeHtml(category.label)}</strong>
-              <span>${category.fields.slice(0, 6).map((field) => escapeHtml(field.name)).join(", ")}</span>
-            </li>
-          `
-        )
-        .join("")
-    : `<li>${t("noSensitiveFormFields")}</li>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("signupFormTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("allFields")}</span>
-        <strong>${formatNumber(formAnalysis.fieldCount)}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("sensitiveFields")}</span>
-        <strong>${formatNumber(formAnalysis.sensitiveFieldCount)}</strong>
-      </div>
-      <div class="risk-list">${findings}</div>
-      <h2 class="subheading">${t("detectedFieldsTitle")}</h2>
-      <ul class="data-list">${categories}</ul>
-    </section>
-  `;
-}
-
-function renderNetworkAnalysis(networkAnalysis) {
-  const findings = networkAnalysis.findings.length
-    ? networkAnalysis.findings
-        .map(
-          (finding) => `
-            <article class="risk ${finding.severity}">
-              <div class="risk-heading">
-                <strong>${escapeHtml(finding.title)}</strong>
-                <span>${severityLabel(finding.severity)}</span>
-              </div>
-              <blockquote>${escapeHtml(finding.detail)}</blockquote>
-              <p>${escapeHtml(finding.advice)}</p>
-            </article>
-          `
-        )
-        .join("")
-    : `<p class="empty">${t("noNetworkConflict")}</p>`;
-
-  const thirdPartyHosts = networkAnalysis.thirdPartyHosts.length
-    ? networkAnalysis.thirdPartyHosts.slice(0, 10).map((host) => `<li>${escapeHtml(host)}</li>`).join("")
-    : `<li>${t("noThirdPartyDomain")}</li>`;
-  const vendors = networkAnalysis.vendorSummary?.length
-    ? networkAnalysis.vendorSummary
-        .slice(0, 10)
-        .map(
-          (vendor) => `
-            <li>
-              <strong>${escapeHtml(vendor.vendor)}</strong>
-              <span>${escapeHtml(vendor.host)} · ${escapeHtml(vendor.category)}</span>
-            </li>
-          `
-        )
-        .join("")
-    : `<li>${t("noVendors")}</li>`;
-
-  return `
-    <section class="panel">
-      <h2>${t("networkTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("observedRequests")}</span>
-        <strong>${formatNumber(networkAnalysis.requestCount)}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("thirdPartyDomains")}</span>
-        <strong>${formatNumber(networkAnalysis.thirdPartyHosts.length)}</strong>
-      </div>
-      <div class="risk-list">${findings}</div>
-      <h2 class="subheading">${t("vendorClassificationTitle")}</h2>
-      <ul class="data-list">${vendors}</ul>
-      <h2 class="subheading">${t("detectedThirdPartyDomainsTitle")}</h2>
-      <ul>${thirdPartyHosts}</ul>
-    </section>
-  `;
-}
-
-function renderCookieFocusedAnalysis(source, consentAnalysis, storageAnalysis, networkAnalysis) {
-  const riskLevel = summarizeCookieRisk(consentAnalysis, storageAnalysis, networkAnalysis);
-  const score = scoreForRiskLevel(riskLevel);
-  const levelLabel = severityLabel(riskLevel);
-
-  setStatus(
-    t("statusCookieComplete", [
-      consentAnalysis.detected ? t("detected") : t("notDetected"),
-      formatNumber(storageAnalysis.cookieCount)
-    ])
-  );
-
-  resultEl.innerHTML = `
-    <section class="score-card level-${escapeHtml(riskLevel)}">
-      <div>
-        <span>${t("cookieRiskTitle")}</span>
-        <strong>${escapeHtml(levelLabel)}</strong>
-      </div>
-      <meter min="0" max="100" value="${score}"></meter>
-      <p>${escapeHtml(cookieRiskSummaryText(riskLevel, consentAnalysis, storageAnalysis, networkAnalysis))}</p>
-    </section>
-
-    <section class="panel">
-      <h2>${t("targetTitle")}</h2>
-      <div class="metric-row">
-        <span>${t("page")}</span>
-        <strong>${escapeHtml(source.title || t("currentPageSource"))}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("cookieChoicesCount")}</span>
-        <strong>${formatNumber(consentAnalysis.choiceAnalyses?.length || 0)}</strong>
-      </div>
-      <div class="metric-row">
-        <span>${t("trackingActions")}</span>
-        <strong>${formatNumber(consentAnalysis.trackingRequestCount + consentAnalysis.trackingCookieCount)}</strong>
-      </div>
-    </section>
-
-    ${renderConsentAnalysis(consentAnalysis)}
-    ${renderStorageAnalysis(storageAnalysis)}
-    ${renderNetworkAnalysis(networkAnalysis)}
-  `;
-}
-
-function summarizeCookieRisk(consentAnalysis, storageAnalysis, networkAnalysis) {
-  const severities = [
-    ...(consentAnalysis.findings || []).map((finding) => finding.severity),
-    ...(storageAnalysis.findings || []).map((finding) => finding.severity),
-    ...(networkAnalysis.findings || []).map((finding) => finding.severity),
-    ...(consentAnalysis.choiceAnalyses || []).map((choice) => choice.riskLevel)
-  ];
-
-  if (severities.includes("high")) return "high";
-  if (severities.includes("medium")) return "medium";
-  return "low";
-}
-
-function scoreForRiskLevel(riskLevel) {
-  return riskLevel === "high" ? 82 : riskLevel === "medium" ? 52 : 18;
-}
-
-function cookieRiskSummaryText(riskLevel, consentAnalysis, storageAnalysis, networkAnalysis) {
-  if (riskLevel === "high") {
-    return t("cookieBeforeChoiceSummaryHigh");
+async function loadSiteDocument(kind, generation) {
+  const inputs = lastInputs;
+  const entry = inputs?.documents?.[kind];
+  if (!inputs || !isCurrentAnalysis(generation) || entry?.state !== "loading" || !entry.url) return;
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "FETCH_SITE_DOCUMENT",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId,
+      url: entry.url
+    });
+  } catch {
+    // Review Focus 5: the service worker went away mid-request. The area says
+    // it couldn't read the document; the rest of the verdict still renders.
+    response = { ok: false, code: "FETCH_FAILED" };
   }
-
-  if (riskLevel === "medium") {
-    return t("cookieBeforeChoiceSummaryMedium");
-  }
-
-  if (!consentAnalysis.detected && storageAnalysis.cookieCount === 0 && networkAnalysis.requestCount <= 1) {
-    return t("cookieBeforeChoiceSummaryLowEmpty");
-  }
-
-  return t("cookieBeforeChoiceSummaryLow");
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  inputs.documents[kind] =
+    response?.ok === true && typeof response.text === "string"
+      ? {
+          state: "ready",
+          source: "fetched",
+          url: safeDocumentUrl(response.finalUrl) || safeDocumentUrl(response.url) || entry.url,
+          title: String(response.title || "").slice(0, MAX_DOCUMENT_TITLE_LENGTH),
+          text: response.text,
+          truncated: response.truncated === true
+        }
+      : {
+          state: "unreadable",
+          url: entry.url,
+          code: typeof response?.code === "string" ? response.code.slice(0, 40) : "FETCH_FAILED"
+        };
+  if (response?.code === "STALE_PAGE") setStatus(t("statusPageChangedDuringAnalysis"), true);
+  renderAndPublish(generation);
 }
 
-function escapeHtml(value) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+function retrySiteDocument(areaId) {
+  const kind = KIND_FOR_AREA[areaId];
+  const entry = kind ? lastInputs?.documents?.[kind] : null;
+  if (!entry || entry.state !== "unreadable" || !entry.url) return;
+  lastInputs.documents[kind] = { state: "loading", url: entry.url };
+  const generation = analysisGeneration;
+  renderAndPublish(generation);
+  void loadSiteDocument(kind, generation);
 }
+
+async function openDocumentInTab(url) {
+  const safe = safeDocumentUrl(url);
+  if (!safe) return;
+  try {
+    // Ruling R24: a redirected or script-rendered document opens in a tab,
+    // where the popup reads it directly.
+    await chrome.tabs.create({ url: safe });
+  } catch {
+    setStatus(t("statusPageReadFailed"), true);
+  }
+}
+
+// --- Page access (unchanged safety plumbing) ---------------------------------
 
 function isHttpOrHttpsTab(tab) {
   if (!tab?.url) return false;
@@ -1756,16 +1265,6 @@ function classifyPageReadFailure(error, tab) {
   return "statusPageReadFailed";
 }
 
-function getPageReadFailureMessage(error, tab) {
-  return t(classifyPageReadFailure(error, tab));
-}
-
-function getCookieFailureMessage(error, tab) {
-  const reason = classifyPageReadFailure(error, tab);
-  if (reason === "statusPageReadFailed" || reason === "statusNoPagePayload") return t("statusCookieFailed");
-  return t(reason);
-}
-
 function tabContextLabel(tab) {
   if (!tab?.url) return "";
   try {
@@ -1775,25 +1274,16 @@ function tabContextLabel(tab) {
   }
 }
 
-function withTabHint(message, tab) {
-  if (!tab?.url) return message;
-  return `${message}${tabContextLabel(tab)}`;
-}
-
 async function getActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   return tab;
 }
 
+// --- Page badge (companion overlay) ------------------------------------------
+// Ruling R2: kept as a ⋯ menu item until it moves to the settings page.
+
 function renderCompanionOverlayPreference() {
-  if (!companionOverlayToggleButton) return;
-  companionOverlayToggleButton.setAttribute("aria-pressed", String(companionOverlayEnabled));
-  companionOverlayToggleButton.textContent = t(
-    companionOverlayEnabled ? "disableCompanionOverlay" : "enableCompanionOverlay"
-  );
-  companionOverlayToggleButton.disabled = !(
-    trustedLocalStorageAvailable && companionOverlayPreferenceAvailable
-  );
+  renderMenu();
 }
 
 async function loadCompanionOverlayPreference() {
@@ -1814,16 +1304,13 @@ async function loadCompanionOverlayPreference() {
 }
 
 async function toggleCompanionOverlay() {
-  if (
-    !trustedLocalStorageAvailable ||
-    !companionOverlayPreferenceAvailable ||
-    !companionOverlayToggleButton
-  ) {
+  if (!trustedLocalStorageAvailable || !companionOverlayPreferenceAvailable || companionOverlayBusy) {
     return;
   }
 
   const enabled = !companionOverlayEnabled;
-  companionOverlayToggleButton.disabled = true;
+  companionOverlayBusy = true;
+  renderCompanionOverlayPreference();
   try {
     const response = await chrome.runtime.sendMessage({
       type: "SET_COMPANION_OVERLAY_PREFERENCE",
@@ -1838,16 +1325,14 @@ async function toggleCompanionOverlay() {
     companionOverlayPreferenceAvailable = false;
     setStatus(t("statusCompanionOverlayUpdateFailed"), true);
   }
+  companionOverlayBusy = false;
   renderCompanionOverlayPreference();
 }
 
-async function openObservationSettings() {
-  if (!openObservationSettingsButton) return;
-  openObservationSettingsButton.disabled = true;
+async function openSettings() {
   try {
     await chrome.runtime.openOptionsPage();
   } catch {
-    openObservationSettingsButton.disabled = false;
     setStatus(t("statusObservationSettingsOpenFailed"), true);
   }
 }
@@ -1876,20 +1361,22 @@ async function updateToolbarRiskIndicator(tabId, indicator) {
   }
 }
 
+// --- Analysis on open --------------------------------------------------------
+
 async function analyzeCurrentPage() {
-  const generation = beginAnalysis("page");
-  pastePanel.hidden = true;
-  sourceLabel.textContent = t("currentPageSource");
-  setStatus(t("statusAnalyzingPage"));
-  resultEl.innerHTML = "";
+  const generation = beginAnalysis();
+  showSiteView();
+  renderLoadingState();
+  renderMenu();
   let tab = null;
 
   try {
     tab = await getActiveTab();
     if (!isCurrentAnalysis(generation)) return;
     if (!tab?.id) throw new Error("No active tab");
+    setSiteHost(tab.url);
     if (!isHttpOrHttpsTab(tab)) {
-      setStatus(t("statusUnsupportedPageScheme"), true);
+      showSiteMessage("verdictUnsupported_title", "verdictUnsupported_detail");
       return;
     }
     if (tab.status === "loading") {
@@ -1900,12 +1387,12 @@ async function analyzeCurrentPage() {
     if (!isCurrentAnalysis(generation)) return;
     const documentUrl = tab.url || "";
     const documentId = tab.documentId;
-    if (!isCurrentAnalysis(generation)) return;
+    setSiteHost(documentUrl);
     await updateToolbarRiskIndicator(tab.id, {
       level: "analyzing",
       source: "popup-page",
       title: tab.title || "",
-      url: tab.url || "",
+      url: documentUrl,
       documentId
     });
     if (!isCurrentAnalysis(generation)) return;
@@ -1914,7 +1401,6 @@ async function analyzeCurrentPage() {
     if (!isCurrentAnalysis(generation)) return;
     tab = await requireCurrentPageContext(tab.id, documentUrl, documentId);
     if (!isCurrentAnalysis(generation)) return;
-    const sourceUrl = indicatorUrl(documentUrl);
     const network = await chrome.runtime.sendMessage({ type: "GET_NETWORK_ACTIVITY", tabId: tab.id });
     if (!isCurrentAnalysis(generation)) return;
     validateNetworkContext(network, documentUrl, documentId);
@@ -1922,217 +1408,65 @@ async function analyzeCurrentPage() {
     if (!isCurrentAnalysis(generation)) return;
     const customVendorRules = await loadAnalysisVendorRules();
     if (!isCurrentAnalysis(generation)) return;
-    const policyAnalysis = analyzePolicy(response.text || "", { truncated: response.textTruncated === true });
-    const networkAnalysis = analyzeNetworkActivity(
-      response.text || "",
-      network?.requests || [],
-      sourceUrl,
-      customVendorRules
-    );
-    const formAnalysis = analyzeFormFields(response.text || "", response.forms?.fields || []);
-    const storageAnalysis = analyzeClientStorage(response.text || "", response.storage || {}, network?.cookies || [], sourceUrl);
-    const latestSnapshot = (network?.snapshots || []).at(-1) || null;
-    const consentAnalysis = analyzeConsentCompliance(
-      {
-        ...(response.consent || {}),
-        observationStartedAt: network?.observationStartedAt,
-        snapshotAt: latestSnapshot?.createdAt
-      },
-      network?.requests || [],
-      network?.cookies || []
-    );
-    const deltaAnalysis = analyzeObservationDelta(latestSnapshot, network?.requests || [], network?.cookies || []);
-    const source = {
-      title: response.title || tab.title || "",
-      url: sourceUrl,
-      type: "page"
-    };
-    const observedSignals = buildObservedSignals(
-      networkAnalysis,
-      formAnalysis,
-      storageAnalysis,
-      consentAnalysis,
-      response.jurisdictionSignals || {},
-      source.url
-    );
-    const jurisdictionAnalysis = analyzeJurisdictionCompliance(response.text || "", {
-      signals: response.jurisdictionSignals || {},
-      observed: observedSignals
-    });
-    const alignmentAnalysis = analyzeBehaviorPolicyAlignment(response.text || "", observedSignals);
-    const policyChangeAnalysis = null;
-    const normalizedPolicyUrl = policyAnalysis.ok ? normalizePolicyUrl(documentUrl) : "";
-    const policyMonitoringRequiresHttps = policyAnalysis.ok && !normalizedPolicyUrl;
-    tab = await requireCurrentPageContext(tab.id, documentUrl, documentId);
-    if (!isCurrentAnalysis(generation)) return;
-    const reportPayload = buildReportPayload({
-      source,
-      policyAnalysis,
-      networkAnalysis,
-      formAnalysis,
-      storageAnalysis,
-      consentAnalysis,
-      deltaAnalysis,
-      jurisdictionAnalysis,
-      alignmentAnalysis,
-      policyChangeAnalysis
-    });
 
-    latestSource = source;
-    latestPolicySaveContext = policyAnalysis.ok && normalizedPolicyUrl
+    // The page itself may be the privacy policy or the terms: then it is that
+    // area's document, read with its own title (ruling R14).
+    const title = String(response.title || tab.title || "").slice(0, MAX_DOCUMENT_TITLE_LENGTH);
+    const pageDocument = {
+      state: "ready",
+      source: "page",
+      url: documentUrl,
+      title,
+      text: String(response.text || ""),
+      truncated: response.textTruncated === true
+    };
+    const pageAnalysis = analyzePolicy(pageDocument.text, { title, truncated: pageDocument.truncated });
+    const ownKind = pageAnalysis.ok ? (pageAnalysis.kind === "terms" ? "terms" : "privacy") : "";
+    const links = response.documentLinks || {};
+    const documents = {};
+    const pending = [];
+    for (const kind of DOCUMENT_KINDS) {
+      if (kind === ownKind) {
+        documents[kind] = pageDocument;
+        continue;
+      }
+      const url = firstDocumentLink(links[kind]);
+      documents[kind] = url ? { state: "loading", url } : { state: "not_found" };
+      if (url) pending.push(kind);
+    }
+
+    const normalizedPolicyUrl = ownKind ? normalizePolicyUrl(documentUrl) : "";
+    latestPolicySaveContext = ownKind && normalizedPolicyUrl
       ? {
           tabId: tab.id,
           documentId,
           policyUrl: normalizedPolicyUrl,
-          title: String(source.title || "").slice(0, 512)
+          title
         }
       : null;
-    latestPolicyMonitoringRequiresHttps = policyMonitoringRequiresHttps;
-    latestReportPayload = policyAnalysis.ok ? reportPayload : null;
-    sourceLabel.textContent = source.title || source.url || t("currentPageSource");
-    renderAnalysis(
-      policyAnalysis,
-      networkAnalysis,
-      formAnalysis,
-      storageAnalysis,
-      consentAnalysis,
-      deltaAnalysis,
-      jurisdictionAnalysis,
-      alignmentAnalysis,
-      policyChangeAnalysis
-    );
-    if (policyAnalysis.ok && network?.observationEnabled === false) {
-      setStatus(t("statusAnalysisCompleteNoObservation", [formatNumber(policyAnalysis.wordCount)]));
-    }
-    if (!isCurrentAnalysis(generation)) return;
-    await updateToolbarRiskIndicator(tab.id, {
-      level: policyAnalysis.level,
-      score: policyAnalysis.score,
-      label: policyAnalysis.levelLabel || policyAnalysis.level,
-      source: "popup-page",
-      title: source.title,
-      url: documentUrl,
-      documentId
-    });
-    if (!isCurrentAnalysis(generation)) return;
-  } catch (error) {
-    if (!isCurrentAnalysis(generation)) return;
-    if (!tab) {
-      tab = await getActiveTab();
-      if (!isCurrentAnalysis(generation)) return;
-    }
-    if (!isCurrentAnalysis(generation)) return;
-    await updateToolbarRiskIndicator(tab?.id, {
-      level: "unknown",
-      source: "popup-error",
-      title: "",
-      url: tab?.url || ""
-    });
-    if (!isCurrentAnalysis(generation)) return;
-    setStatus(withTabHint(getPageReadFailureMessage(error, tab), tab), true);
-  }
-}
-
-async function analyzeCookies() {
-  const generation = beginAnalysis("cookies");
-  pastePanel.hidden = true;
-  sourceLabel.textContent = t("cookieAnalysisSource");
-  setStatus(t("statusCookieAnalyzing"));
-  resultEl.innerHTML = "";
-  let tab = null;
-
-  try {
-    tab = await getActiveTab();
-    if (!isCurrentAnalysis(generation)) return;
-    if (!tab?.id) throw new Error("No active tab");
-    if (!isHttpOrHttpsTab(tab)) {
-      setStatus(t("statusUnsupportedPageScheme"), true);
-      return;
-    }
-    if (tab.status === "loading") {
-      await waitForTabComplete(tab.id);
-      if (!isCurrentAnalysis(generation)) return;
-    }
-    tab = await requireCurrentPageContext(tab.id);
-    if (!isCurrentAnalysis(generation)) return;
-    const documentUrl = tab.url || "";
-    const documentId = tab.documentId;
-    if (!isCurrentAnalysis(generation)) return;
-    await updateToolbarRiskIndicator(tab.id, {
-      level: "analyzing",
-      source: "popup-cookie",
-      title: tab.title || "",
-      url: tab.url || "",
-      documentId
-    });
-    if (!isCurrentAnalysis(generation)) return;
-
-    const response = await requestPageTextWithRetry(tab.id, documentId);
-    if (!isCurrentAnalysis(generation)) return;
-    tab = await requireCurrentPageContext(tab.id, documentUrl, documentId);
-    if (!isCurrentAnalysis(generation)) return;
-    const sourceUrl = indicatorUrl(documentUrl);
-    const network = await chrome.runtime.sendMessage({ type: "GET_NETWORK_ACTIVITY", tabId: tab.id });
-    if (!isCurrentAnalysis(generation)) return;
-    validateNetworkContext(network, documentUrl, documentId);
-    tab = await requireCurrentPageContext(tab.id, documentUrl, documentId);
-    if (!isCurrentAnalysis(generation)) return;
-    const customVendorRules = await loadAnalysisVendorRules();
-    if (!isCurrentAnalysis(generation)) return;
-    const source = {
-      title: response.title || tab.title || "",
-      url: sourceUrl,
-      type: "page-cookie"
-    };
-    const policyAnalysis = analyzePolicy(response.text || "", { truncated: response.textTruncated === true });
-    const networkAnalysis = analyzeNetworkActivity(
-      response.text || "",
-      network?.requests || [],
-      source.url,
-      customVendorRules
-    );
-    const storageAnalysis = analyzeClientStorage(response.text || "", response.storage || {}, network?.cookies || [], source.url);
-    const latestSnapshot = (network?.snapshots || []).at(-1) || null;
-    const consentAnalysis = analyzeConsentCompliance(
-      {
-        ...(response.consent || {}),
-        observationStartedAt: network?.observationStartedAt,
-        snapshotAt: latestSnapshot?.createdAt
+    latestPolicyMonitoringRequiresHttps = Boolean(ownKind) && !normalizedPolicyUrl;
+    lastInputs = {
+      generation,
+      tabId: tab.id,
+      documentId,
+      documentUrl,
+      pageUrl: indicatorUrl(documentUrl),
+      title,
+      page: {
+        lang: typeof response.lang === "string" ? response.lang : "",
+        consent: response.consent || {}
       },
-      network?.requests || [],
-      network?.cookies || []
-    );
-
-    const reportPayload = buildReportPayload({
-      source,
-      policyAnalysis,
-      networkAnalysis,
-      storageAnalysis,
-      consentAnalysis
-    });
-
-    tab = await requireCurrentPageContext(tab.id, documentUrl, documentId);
-    if (!isCurrentAnalysis(generation)) return;
-    latestSource = source;
-    latestPolicySaveContext = null;
-    latestReportPayload = reportPayload;
-    sourceLabel.textContent = source.title || source.url || t("cookieAnalysisSource");
-    renderCookieFocusedAnalysis(source, consentAnalysis, storageAnalysis, networkAnalysis);
-    if (network?.observationEnabled === false) {
-      setStatus(t("statusCookieObservationUnavailable"), true);
-    }
-    const cookieRiskLevel = summarizeCookieRisk(consentAnalysis, storageAnalysis, networkAnalysis);
-    if (!isCurrentAnalysis(generation)) return;
-    await updateToolbarRiskIndicator(tab.id, {
-      level: cookieRiskLevel,
-      score: scoreForRiskLevel(cookieRiskLevel),
-      label: severityLabel(cookieRiskLevel),
-      source: "popup-cookie",
-      title: source.title,
-      url: documentUrl,
-      documentId
-    });
-    if (!isCurrentAnalysis(generation)) return;
+      network: {
+        observationEnabled: network?.observationEnabled !== false,
+        requests: Array.isArray(network?.requests) ? network.requests : [],
+        cookies: Array.isArray(network?.cookies) ? network.cookies : [],
+        snapshot: (Array.isArray(network?.snapshots) ? network.snapshots : []).at(-1) || null
+      },
+      customVendorRules,
+      documents
+    };
+    renderAndPublish(generation);
+    for (const kind of pending) void loadSiteDocument(kind, generation);
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     if (!tab) {
@@ -2147,12 +1481,21 @@ async function analyzeCookies() {
       url: tab?.url || ""
     });
     if (!isCurrentAnalysis(generation)) return;
-    setStatus(withTabHint(getCookieFailureMessage(error, tab), tab), true);
+    const reason = classifyPageReadFailure(error, tab);
+    if (reason === "statusUnsupportedPageScheme") {
+      showSiteMessage("verdictUnsupported_title", "verdictUnsupported_detail");
+    } else if (reason === "statusPageChangedDuringAnalysis") {
+      showSiteMessage("verdictPageChanged_title", reason);
+    } else {
+      showSiteMessage("verdictReadFailed_title", reason, tabContextLabel(tab));
+    }
   }
 }
+
+// --- Policy watch ------------------------------------------------------------
 
 async function saveCurrentPolicySnapshot() {
-  if (latestSource && (latestSource.type === "pasted-text" || !latestSource.url)) {
+  if (viewMode === "paste") {
     setStatus(t("statusPolicyRequiresUrl"), true);
     return;
   }
@@ -2163,7 +1506,7 @@ async function saveCurrentPolicySnapshot() {
   }
 
   if (!latestPolicySaveContext) {
-    setStatus(t(latestSource?.type === "page" ? "statusNeedPolicyAnalysis" : "statusNeedPageAnalysis"), true);
+    setStatus(t(lastInputs ? "statusNeedPolicyAnalysis" : "statusNeedPageAnalysis"), true);
     return;
   }
 
@@ -2218,25 +1561,50 @@ async function checkSavedPoliciesNow() {
   }
 }
 
+// --- Export ------------------------------------------------------------------
+
+// Built at export time from the current inputs, in the current language.
+function buildExportPayload() {
+  if (viewMode === "paste") {
+    const pasteAnalysis = currentPasteAnalysis();
+    if (!pasteAnalysis?.ok) return null;
+    return buildReportPayload({
+      source: { title: t("pastedTextSource"), url: "", type: "pasted-text" },
+      policyAnalysis: pasteAnalysis
+    });
+  }
+  if (!lastInputs) return null;
+  const { policy, terms, verdict } = computeSiteAnalysis(lastInputs);
+  const payload = buildReportPayload({
+    source: { title: lastInputs.title, url: lastInputs.pageUrl, type: "page" },
+    policyAnalysis: policy?.ok ? policy : terms?.ok ? terms : null
+  });
+  payload.verdict = verdict;
+  return payload;
+}
+
 function exportLatestReport(format) {
-  if (!latestReportPayload) {
+  const payload = buildExportPayload();
+  if (!payload) {
     setStatus(t("statusNeedPageAnalysis"), true);
     return;
   }
 
   if (format === "json") {
-    const content = buildJsonReport(latestReportPayload);
-    const fileName = buildReportFileName(latestReportPayload.source, "json");
+    const content = buildJsonReport(payload);
+    const fileName = buildReportFileName(payload.source, "json");
     downloadTextFile(content, fileName, "application/json;charset=utf-8");
     setStatus(t("statusJsonSaved"));
     return;
   }
 
-  const content = buildMarkdownReport(latestReportPayload);
-  const fileName = buildReportFileName(latestReportPayload.source, "md");
+  const content = buildMarkdownReport(payload);
+  const fileName = buildReportFileName(payload.source, "md");
   downloadTextFile(content, fileName, "text/markdown;charset=utf-8");
   setStatus(t("statusMarkdownSaved"));
 }
+
+// --- Observation baseline ----------------------------------------------------
 
 async function resetContentConsentTiming(tabId, fullReset = false, documentId = "") {
   try {
@@ -2277,7 +1645,7 @@ async function saveObservationSnapshot() {
     if (!isCurrentAnalysis(generation)) return;
     await resetContentConsentTiming(tab.id, false, pageContext.documentId);
     if (!isCurrentAnalysis(generation)) return;
-    setStatus(t("statusObservationSaved"));
+    setStatus(t("statusBaselineSaved"));
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     const stale = String(error?.message || "").includes("page context changed");
@@ -2285,9 +1653,11 @@ async function saveObservationSnapshot() {
   }
 }
 
+// The current analysis stays on screen until the record is actually cleared;
+// then the page is analysed again, which drops anything still loading for the
+// old record.
 async function resetObservation() {
-  const generation = analysisGeneration + 1;
-  analysisGeneration = generation;
+  const generation = analysisGeneration;
 
   try {
     const tab = await getActiveTab();
@@ -2311,12 +1681,11 @@ async function resetObservation() {
     if (!response?.ok) throw new Error(response?.error || "Observation reset failed");
     await requireCurrentPageContext(tab.id, pageContext.url, pageContext.documentId);
     if (!isCurrentAnalysis(generation)) return;
-    clearLatestAnalysisState();
-    resultEl.innerHTML = "";
-    sourceLabel.textContent = t("popupSourceDefault");
+    beginAnalysis();
     await resetContentConsentTiming(tab.id, true, pageContext.documentId);
-    if (!isCurrentAnalysis(generation)) return;
-    setStatus(t("statusObservationReset"));
+    // Look again right away, so the screen never stays empty.
+    void analyzeCurrentPage();
+    setStatus(t("statusRecordCleared"));
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     const stale = String(error?.message || "").includes("page context changed");
@@ -2324,30 +1693,44 @@ async function resetObservation() {
   }
 }
 
+// --- Pasted text -------------------------------------------------------------
+
+function currentPasteAnalysis() {
+  const text = String(policyText.value || "").slice(0, MAX_PASTED_POLICY_LENGTH);
+  return text.trim() ? analyzePolicy(text) : null;
+}
+
+// Pasted text is its own view: it never replaces or invalidates the site
+// analysis, whose documents may still be loading behind it.
+function renderPaste() {
+  if (viewMode !== "paste") return;
+  const analysis = currentPasteAnalysis();
+  pasteAnalysisOk = analysis?.ok === true;
+  if (!analysis) {
+    verdictEl.innerHTML = "";
+    areasEl.innerHTML = "";
+    actionsEl.innerHTML = "";
+    renderMenu();
+    return;
+  }
+  const kind = analysis.kind === "terms" ? "terms" : "privacy";
+  const verdict = buildVerdict({
+    policy: kind === "privacy" ? analysis : { state: "not_found" },
+    terms: kind === "terms" ? analysis : { state: "not_found" }
+  });
+  const area = verdict.areas.find((item) => item.id === AREA_FOR_KIND[kind]);
+  const documentVerdict = { ...verdict, areas: [area] };
+  const view = viewOptions();
+  verdictEl.innerHTML = renderVerdict(documentVerdict, view);
+  areasEl.innerHTML = renderArea(area, { ...view, expanded: true });
+  actionsEl.innerHTML = renderActions(documentVerdict, view);
+  renderMenu();
+}
+
 function analyzePastedText() {
   window.clearTimeout(pastedAnalysisTimer);
   pastedAnalysisTimer = null;
-  beginAnalysis("paste");
-  pastePanel.hidden = false;
-  const sourceTitle = t("pastedTextSource");
-  const text = String(policyText.value || "").slice(0, MAX_PASTED_POLICY_LENGTH);
-  const policyAnalysis = analyzePolicy(text);
-  const source = {
-    title: sourceTitle,
-    url: "",
-    type: "pasted-text"
-  };
-
-  latestSource = source;
-  latestPolicySaveContext = null;
-  latestReportPayload = policyAnalysis.ok
-    ? buildReportPayload({
-        source,
-        policyAnalysis
-      })
-    : null;
-  sourceLabel.textContent = sourceTitle;
-  renderAnalysis(policyAnalysis);
+  renderPaste();
 }
 
 function queuePastedTextAnalysis() {
@@ -2355,84 +1738,177 @@ function queuePastedTextAnalysis() {
   pastedAnalysisTimer = window.setTimeout(analyzePastedText, PASTED_ANALYSIS_DELAY_MS);
 }
 
-async function handleLanguageChange(event) {
-  const selectedLocale = event.target.value;
-  await setLocalePreference(selectedLocale);
+function showSiteView() {
+  window.clearTimeout(pastedAnalysisTimer);
+  pastedAnalysisTimer = null;
+  viewMode = "site";
+  pastePanel.hidden = true;
+}
+
+function openPastePanel() {
+  viewMode = "paste";
+  pastePanel.hidden = false;
+  setStatus("");
+  renderPaste();
+  policyText.focus();
+}
+
+function closePastePanel() {
+  showSiteView();
+  if (lastInputs) renderSite();
+  else if (siteMessage) renderSiteMessage();
+  renderMenu();
+}
+
+// --- Language ----------------------------------------------------------------
+
+// Review Focus 1: the choice applies at once to everything on screen, and a
+// document still loading renders in it when it lands, because rendering
+// always re-runs the analyzers on the raw inputs.
+async function handleLanguageChange(value) {
+  if (!trustedLocalStorageAvailable) return;
+  const selected = LOCALE_PREFERENCES.has(value) ? value : "auto";
+  localePreference = selected;
+  await setLocalePreference(selected);
   await applyI18n();
-  renderCompanionOverlayPreference();
-  setStatus(t("statusLanguageUpdated"));
+  refreshStaticLabels();
+  setStatus("");
+  rerenderInCurrentLanguage();
+}
+
+function refreshStaticLabels() {
+  for (const [button, key] of [
+    [settingsButton, "popupSettings"],
+    [moreMenuButton, "popupMore"]
+  ]) {
+    button.setAttribute("title", t(key));
+    button.setAttribute("aria-label", t(key));
+  }
+}
+
+// --- Menu and events ---------------------------------------------------------
+
+function setMoreMenuOpen(open) {
+  moreMenu.hidden = !open;
+  moreMenuButton.setAttribute("aria-expanded", String(open));
+  if (open) renderMenu();
+}
+
+function handleMenuAction(action) {
+  if (action === "language" || action === "overlay") return false;
+  setMoreMenuOpen(false);
+  // The chosen item is now hidden; keep keyboard focus on the ⋯ button.
+  if (action !== "paste") moreMenuButton.focus();
+  switch (action) {
+    case "paste":
+      openPastePanel();
+      return true;
+    case "export-markdown":
+      exportLatestReport("markdown");
+      return true;
+    case "export-json":
+      exportLatestReport("json");
+      return true;
+    default:
+      break;
+  }
+  if (!trustedLocalStorageAvailable) return true;
+  switch (action) {
+    case "watch-policy":
+      void saveCurrentPolicySnapshot();
+      break;
+    case "stop-watching":
+      void deleteCurrentPolicySnapshot();
+      break;
+    case "check-policies":
+      void checkSavedPoliciesNow();
+      break;
+    case "save-baseline":
+      void saveObservationSnapshot();
+      break;
+    case "reset-observation":
+      void resetObservation();
+      break;
+    default:
+      break;
+  }
+  return true;
+}
+
+function actionTarget(event) {
+  const target = event?.target;
+  const control = typeof target?.closest === "function" ? target.closest("[data-action]") : null;
+  return control && !control.disabled ? control : null;
+}
+
+function toggleArea(control) {
+  const areaId = control.dataset.area;
+  if (!["behavior", "policy", "terms"].includes(areaId)) return;
+  const open = !expandedAreas.has(areaId);
+  if (open) expandedAreas.add(areaId);
+  else expandedAreas.delete(areaId);
+  control.setAttribute("aria-expanded", String(open));
+  const details = areasEl.querySelector?.(`#area-${areaId}-details`);
+  if (details) details.hidden = !open;
 }
 
 function bindPopupEvents() {
-  analyzePageButton.addEventListener("click", selectCurrentPageAnalysis);
-  analyzeCookiesButton.addEventListener("click", selectCookieAnalysis);
-  analyzePasteButton.addEventListener("click", () => {
-    pastePanel.hidden = false;
-    policyText.focus();
-    analyzePastedText();
-  });
-  menuToggleButton.addEventListener("click", () => setActionMenuExpanded(actionsPanel.hidden));
-  exportMarkdownButton.addEventListener("click", () => exportLatestReport("markdown"));
-  exportJsonButton.addEventListener("click", () => exportLatestReport("json"));
-  policyText.addEventListener("input", queuePastedTextAnalysis);
-  openObservationSettingsButton?.addEventListener("click", openObservationSettings);
-}
-
-function bindTrustedLocalStorageEvents() {
-  saveSnapshotButton.addEventListener("click", saveObservationSnapshot);
-  resetObservationButton.addEventListener("click", resetObservation);
-  savePolicyButton.addEventListener("click", saveCurrentPolicySnapshot);
-  deletePolicyButton.addEventListener("click", deleteCurrentPolicySnapshot);
-  checkPoliciesButton.addEventListener("click", checkSavedPoliciesNow);
-  companionOverlayToggleButton?.addEventListener("click", toggleCompanionOverlay);
-  languageSelect?.addEventListener("change", handleLanguageChange);
-}
-
-function initializePopupUi(mode = DEFAULT_ANALYSIS_MODE) {
-  if (normalizeAnalysisModePreference(mode) === "cookies") {
-    analyzeCookies();
-    return;
-  }
-  analyzeCurrentPage();
-}
-
-async function loadInitialAnalysisMode() {
-  try {
-    const response = await chrome.runtime.sendMessage({
-      type: "GET_ANALYSIS_MODE_PREFERENCE"
-    });
-    if (
-      response?.ok === true &&
-      normalizeAnalysisModePreference(response.mode) === response.mode
-    ) {
-      return response.mode;
+  moreMenuButton.addEventListener("click", () => setMoreMenuOpen(moreMenu.hidden));
+  settingsButton.addEventListener("click", openSettings);
+  moreMenu.addEventListener("click", (event) => {
+    const control = actionTarget(event);
+    if (!control) return;
+    if (control.dataset.action === "overlay") {
+      void toggleCompanionOverlay();
+      return;
     }
-  } catch {
-    // The default analysis remains available without persisted local state.
-  }
-  return DEFAULT_ANALYSIS_MODE;
+    handleMenuAction(control.dataset.action);
+  });
+  moreMenu.addEventListener("change", (event) => {
+    const control = actionTarget(event);
+    if (control?.dataset.action === "language") void handleLanguageChange(control.value);
+  });
+  areasEl.addEventListener("click", (event) => {
+    const control = actionTarget(event);
+    if (!control) return;
+    if (control.dataset.action === "toggle-area") toggleArea(control);
+    else if (control.dataset.action === "open-document") void openDocumentInTab(control.dataset.url);
+    else if (control.dataset.action === "retry-document") retrySiteDocument(control.dataset.area);
+  });
+  pastePanel.addEventListener("click", (event) => {
+    if (actionTarget(event)?.dataset.action === "close-paste") closePastePanel();
+  });
+  policyText.addEventListener("input", queuePastedTextAnalysis);
+  document.addEventListener?.("keydown", (event) => {
+    if (event.key !== "Escape" || moreMenu.hidden) return;
+    setMoreMenuOpen(false);
+    moreMenuButton.focus();
+  });
+  document.addEventListener?.("click", (event) => {
+    if (moreMenu.hidden) return;
+    // The path is fixed when the click starts, so a menu item that re-rendered
+    // the menu during this click still counts as inside it.
+    const path = typeof event.composedPath === "function" ? event.composedPath() : [event.target];
+    if (path.includes(moreMenu) || path.includes(moreMenuButton)) return;
+    setMoreMenuOpen(false);
+  });
 }
 
 async function startPopup() {
-  let initialAnalysisMode = DEFAULT_ANALYSIS_MODE;
-  setLocalStorageControlsEnabled(false);
   trustedLocalStorageAvailable = await ensureTrustedLocalStorage();
   if (trustedLocalStorageAvailable) {
     await applyI18n();
     const savedLocale = await getLocalePreference();
-    if (languageSelect) languageSelect.value = savedLocale;
-    initialAnalysisMode = await loadInitialAnalysisMode();
+    localePreference = LOCALE_PREFERENCES.has(savedLocale) ? savedLocale : "auto";
     void loadCompanionOverlayPreference();
-    bindTrustedLocalStorageEvents();
   } else {
     applyI18nWithoutStorage();
     if (storageIsolationWarning) storageIsolationWarning.hidden = false;
   }
+  refreshStaticLabels();
   bindPopupEvents();
-  setLocalStorageControlsEnabled(trustedLocalStorageAvailable);
-  renderCompanionOverlayPreference();
-  setActionMenuExpanded(!actionsPanel.hidden);
-  initializePopupUi(initialAnalysisMode);
+  renderMenu();
+  await analyzeCurrentPage();
 }
 
 startPopup();

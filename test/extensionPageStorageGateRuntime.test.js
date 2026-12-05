@@ -3,6 +3,16 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { rankDocumentLinks } from "../src/documentLinks.js";
+import { buildVerdict, levelScore } from "../src/verdict.js";
+import {
+  renderActions,
+  renderArea,
+  renderLoading,
+  renderMessage,
+  renderMoreMenu,
+  renderVerdict,
+  safeDocumentUrl
+} from "../src/popupView.js";
 
 const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
 const optionsSource = await readFile(new URL("../src/options.js", import.meta.url), "utf8");
@@ -132,33 +142,21 @@ test("popup and options import the shared storage gate and no-storage i18n path"
 
 test("popup fails closed before local reads while keeping value-free analysis available", async () => {
   const popupIds = [
-    "analyzePageButton",
-    "analyzeCookiesButton",
-    "analyzePasteButton",
-    "saveSnapshotButton",
-    "resetObservationButton",
-    "exportMarkdownButton",
-    "exportJsonButton",
-    "savePolicyButton",
-    "deletePolicyButton",
-    "checkPoliciesButton",
-    "companionOverlayToggleButton",
-    "menuToggleButton",
-    "actionsPanel",
+    "siteHost",
+    "verdict",
+    "areas",
+    "actions",
+    "moreMenuButton",
+    "moreMenu",
+    "settingsButton",
     "pastePanel",
     "policyText",
     "status",
-    "result",
-    "sourceLabel",
-    "uiLanguageSelect",
     "storageIsolationWarning"
   ];
-  const modeButtons = ["analyzePageButton", "analyzeCookiesButton", "analyzePasteButton"].map(
-    (id) => new MockElement(id, { dataset: { mode: id.replace("analyze", "").replace("Button", "").toLowerCase() } })
-  );
-  const { elements, document } = createDocument(popupIds, { modeButtons });
-  for (const button of modeButtons) elements.set(button.id, button);
-  elements.get("actionsPanel").hidden = false;
+  const { elements, document } = createDocument(popupIds);
+  elements.get("moreMenu").hidden = true;
+  elements.get("pastePanel").hidden = true;
   elements.get("storageIsolationWarning").hidden = true;
 
   const { local, operations } = localStorageFailureHarness();
@@ -184,6 +182,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
     title: "Privacy",
     url: tab.url,
     text: "ordinary page text",
+    lang: "en",
     forms: { fields: [] },
     storage: { localStorageKeys: [], sessionStorageKeys: [] },
     consent: { containers: [] },
@@ -222,8 +221,8 @@ test("popup fails closed before local reads while keeping value-free analysis av
           if (message.type === "GET_NETWORK_ACTIVITY") {
             return {
               ok: true,
-              observationEnabled: false,
-              requests: [],
+              observationEnabled: true,
+              requests: [{ url: "https://example.com/app.js", host: "example.com", timeStamp: 1 }],
               cookies: [],
               snapshots: []
             };
@@ -261,10 +260,6 @@ test("popup fails closed before local reads while keeping value-free analysis av
         return false;
       }
     },
-    DEFAULT_ANALYSIS_MODE: "page",
-    normalizeAnalysisModePreference(mode) {
-      return mode === "cookies" ? "cookies" : "page";
-    },
     async applyI18n() {
       await local.get("locale");
     },
@@ -278,8 +273,8 @@ test("popup fails closed before local reads while keeping value-free analysis av
     async setLocalePreference(value) {
       await local.set({ locale: value });
     },
-    localeCode: () => "en",
     t: translated,
+    analyzerText: translated,
     async loadCustomVendorRules() {
       state.customRuleLoads += 1;
       await local.get("customRules");
@@ -293,25 +288,22 @@ test("popup fails closed before local reads while keeping value-free analysis av
     documentUrlFingerprint: () => "0".repeat(32),
     sanitizeNetworkUrl: () => ({ url: "https://example.com/:segment" }),
     rankDocumentLinks,
-    analyzePolicy: () => ({ ok: false, message: "not policy", level: "unknown", score: 0 }),
-    analyzeNetworkActivity(_text, _requests, _url, customRules) {
-      state.customRulesPassed = structuredClone(customRules);
-      finishAnalysis();
-      return { requestCount: 0, thirdPartyHosts: [], trackerHosts: [], vendorSummary: [], findings: [] };
-    },
-    analyzeFormFields: () => ({ fieldCount: 0, sensitiveFieldCount: 0, categories: [], findings: [] }),
-    analyzeClientStorage: () => ({
-      localStorageKeyCount: 0,
-      sessionStorageKeyCount: 0,
-      cookieCount: 0,
-      thirdPartyCookieCount: 0,
-      classifiedStorage: [],
-      findings: []
-    }),
-    analyzeConsentCompliance: () => ({ trackingRequestCount: 0, trackingCookieCount: 0 }),
+    analyzePolicy: () => ({ ok: false, status: "not_policy", message: "not policy", level: "unknown", score: null }),
     analyzeObservationDelta: () => ({ hasSnapshot: false, findings: [] }),
-    analyzeJurisdictionCompliance: () => ({ findings: [] }),
-    analyzeBehaviorPolicyAlignment: () => ({ findings: [] }),
+    analyzeBehavior(input) {
+      state.customRulesPassed = structuredClone(input.customVendorRules);
+      finishAnalysis();
+      return { level: "low", jurisdiction: "other", facts: {}, findings: [], consent: {} };
+    },
+    buildVerdict,
+    levelScore,
+    renderActions,
+    renderArea,
+    renderLoading,
+    renderMessage,
+    renderMoreMenu,
+    renderVerdict,
+    safeDocumentUrl,
     buildReportPayload: () => ({}),
     buildJsonReport: () => "",
     buildMarkdownReport: () => "",
@@ -320,7 +312,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
   };
   sandbox.globalThis = sandbox;
 
-  const startup = vm.runInNewContext(sourceAfterImports(popupSource, "let latestSource"), sandbox, {
+  const startup = vm.runInNewContext(sourceAfterImports(popupSource, "let analysisGeneration"), sandbox, {
     filename: "popup-storage-gate-runtime.js"
   });
   await startup;
@@ -334,29 +326,32 @@ test("popup fails closed before local reads while keeping value-free analysis av
   assert.deepEqual(state.customRulesPassed, []);
   assert.deepEqual(state.pageMessageOptions, [{ documentId: "document-7" }]);
   assert.equal(elements.get("storageIsolationWarning").hidden, false);
-  for (const id of [
-    "uiLanguageSelect",
-    "saveSnapshotButton",
-    "resetObservationButton",
-    "savePolicyButton",
-    "deletePolicyButton",
-    "checkPoliciesButton",
-    "companionOverlayToggleButton"
-  ]) {
-    assert.equal(elements.get(id).disabled, true, `${id} should stay disabled`);
+  assert.match(elements.get("verdict").innerHTML, /data-level="low"/, "the value-free verdict still renders");
+
+  // Tools that read or write stored data are rendered disabled ...
+  const menu = elements.get("moreMenu").innerHTML;
+  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation", "overlay"]) {
+    assert.match(menu, new RegExp(`<button[^>]*data-action="${action}"[^>]*disabled`), `${action} should stay disabled`);
   }
-  assert.equal(elements.get("uiLanguageSelect").listenerCount("change"), 0);
-  assert.equal(elements.get("saveSnapshotButton").listenerCount("click"), 0);
-  assert.equal(elements.get("resetObservationButton").listenerCount("click"), 0);
-  assert.equal(elements.get("savePolicyButton").listenerCount("click"), 0);
-  assert.equal(elements.get("deletePolicyButton").listenerCount("click"), 0);
-  assert.equal(elements.get("checkPoliciesButton").listenerCount("click"), 0);
-  assert.equal(elements.get("analyzePageButton").listenerCount("click"), 1);
-  assert.equal(elements.get("analyzeCookiesButton").listenerCount("click"), 1);
-  assert.equal(elements.get("analyzePasteButton").listenerCount("click"), 1);
-  assert.equal(elements.get("companionOverlayToggleButton").disabled, true);
-  assert.equal(elements.get("companionOverlayToggleButton").getAttribute("aria-pressed"), "false");
-  assert.equal(elements.get("companionOverlayToggleButton").listenerCount("click"), 0);
+  assert.match(menu, /<select[^>]*data-action="language"[^>]*disabled/);
+  assert.doesNotMatch(menu, /<button[^>]*data-action="paste"[^>]*disabled/);
+
+  // ... and do nothing even if a click reaches them.
+  const messagesBefore = state.runtimeMessages.length;
+  const menuElement = elements.get("moreMenu");
+  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation", "overlay"]) {
+    for (const listener of menuElement.listeners.get("click") || []) {
+      await listener({ target: { closest: () => ({ dataset: { action }, disabled: false }) } });
+    }
+  }
+  for (const listener of menuElement.listeners.get("change") || []) {
+    await listener({ target: { closest: () => ({ dataset: { action: "language" }, value: "en", disabled: false }) } });
+  }
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(state.runtimeMessages.length, messagesBefore);
+  assert.deepEqual(operations, [
+    ["setAccessLevel", { accessLevel: "TRUSTED_CONTEXTS" }]
+  ]);
   assert.equal(
     state.runtimeMessages.some((message) =>
       [

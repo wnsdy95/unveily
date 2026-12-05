@@ -64,10 +64,9 @@ test("inferOverseasTransfer only reports a transfer when both countries are know
   });
 });
 
-test("popup imports the observed signal builder instead of defining it", async () => {
+test("popup does not define its own copy of the observed signal builder", async () => {
   const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
 
   assert.doesNotMatch(popupSource, /function buildObservedSignals/);
   assert.doesNotMatch(popupSource, /function inferOverseasTransfer/);
-  assert.match(popupSource, /from "\.\/observedSignals\.js"/);
 });

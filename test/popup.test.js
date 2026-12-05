@@ -31,104 +31,114 @@ function loadPageTextRetry(chrome) {
   return sandbox.pageTextRetry;
 }
 
-test("hides the paste panel when switching back to current page analysis", () => {
-  const match = popupSource.match(/async function analyzeCurrentPage\(\) \{([\s\S]*?)\n\}\n\nasync function analyzeCookies/);
+test("the popup shows the answer first: verdict, areas, actions, and tools behind ⋯", () => {
+  for (const id of ["siteHost", "verdict", "areas", "actions", "moreMenuButton", "moreMenu", "settingsButton", "pastePanel", "policyText", "status"]) {
+    assert.match(popupHtml, new RegExp(`id="${id}"`), id);
+  }
+  // Order on screen: header, verdict card, the three areas, what to do.
+  const order = ["moreMenuButton", "verdict", "areas", "actions"].map((id) => popupHtml.indexOf(`id="${id}"`));
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.match(popupHtml, /id="moreMenuButton"[\s\S]*?aria-expanded="false"[\s\S]*?aria-controls="moreMenu"/);
+  assert.match(popupHtml, /<div id="moreMenu" class="more-menu" hidden><\/div>/);
+  assert.match(popupHtml, /id="pastePanel" class="paste-panel" hidden/);
+  assert.match(popupHtml, /data-i18n="popupFooter">모든 분석은 내 브라우저 안에서만 해요 · 법률 자문이 아니에요</);
+  // The old controls and disclosures are gone from the popup.
+  for (const removed of [
+    "analyzePageButton",
+    "analyzeCookiesButton",
+    "analyzePasteButton",
+    "menuToggleButton",
+    "actionsPanel",
+    "openObservationSettingsButton",
+    "companionOverlayDisclosure",
+    "policyMonitoringDisclosure",
+    "sourceLabel",
+    "uiLanguageSelect"
+  ]) {
+    assert.doesNotMatch(popupHtml, new RegExp(`id="${removed}"`), removed);
+  }
+  assert.doesNotMatch(popupHtml, /컴패니언|상시 관찰|정합도|origin|메타데이터|스냅샷/);
+  assert.match(popupSource, /startPopup\(\);\s*$/);
+});
 
-  assert.ok(match, "analyzeCurrentPage function should be present");
-  assert.match(match[1], /pastePanel\.hidden\s*=\s*true;/);
-  assert.ok(
-    match[1].indexOf('beginAnalysis("page")') < match[1].indexOf("pastePanel.hidden = true;"),
-    "page analysis should invalidate stale state before changing the panel"
-  );
-  assert.ok(
-    match[1].indexOf("pastePanel.hidden = true;") < match[1].indexOf("try {"),
-    "paste panel should be hidden before page analysis starts"
-  );
+test("analysis runs on open, without remembered modes or a cookie-only analysis", () => {
+  assert.doesNotMatch(popupSource, /analysisModePreference|ANALYSIS_MODE_PREFERENCE|analyzeCookies|popup-cookie|mode-button/);
+  assert.match(popupSource, /async function startPopup\(\) \{[\s\S]*?await analyzeCurrentPage\(\);\s*\n\}/);
+  assert.match(popupSource, /bindPopupEvents\(\);[\s\S]*?renderMenu\(\);[\s\S]*?await analyzeCurrentPage\(\);/);
 });
 
 test("invalidates stale analysis state and ignores superseded async results", () => {
   assert.match(popupSource, /let analysisGeneration\s*=\s*0;/);
   assert.match(popupSource, /function clearLatestAnalysisState\(\)/);
-  assert.match(popupSource, /latestReportPayload\s*=\s*null;/);
+  assert.match(popupSource, /lastInputs\s*=\s*null;/);
   assert.match(popupSource, /latestPolicySaveContext\s*=\s*null;/);
-  assert.match(popupSource, /function beginAnalysis\(mode\)/);
+  assert.match(popupSource, /function beginAnalysis\(\)/);
   assert.match(popupSource, /function isCurrentAnalysis\(generation\)/);
 
-  const generationGuards = popupSource.match(/if \(!isCurrentAnalysis\(generation\)\) return;/g) || [];
-  assert.ok(generationGuards.length >= 8, "async page and cookie analysis should guard awaited results");
+  const analyze = popupSource.match(/async function analyzeCurrentPage\(\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(analyze, "analyzeCurrentPage should be present");
+  const generationGuards = analyze[1].match(/if \(!isCurrentAnalysis\(generation\)\) return;/g) || [];
+  assert.ok(generationGuards.length >= 10, "every await in the page analysis is followed by a generation check");
+
+  const load = popupSource.match(/async function loadSiteDocument\(kind, generation\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(load, "loadSiteDocument should be present");
+  assert.match(load[1], /type: "FETCH_SITE_DOCUMENT",\s*\n\s*tabId: inputs\.tabId,\s*\n\s*documentId: inputs\.documentId,/);
+  assert.match(load[1], /if \(!isCurrentAnalysis\(generation\) \|\| lastInputs !== inputs\) return;/);
+  assert.ok(
+    load[1].indexOf("lastInputs !== inputs") < load[1].indexOf("inputs.documents[kind] ="),
+    "a document for a replaced analysis is dropped before it is stored"
+  );
 });
 
-test("builds an exportable URL-less report for pasted text without retaining a page snapshot", () => {
-  const match = popupSource.match(/function analyzePastedText\(\) \{([\s\S]*?)\n\}/);
-  assert.ok(match, "analyzePastedText function should be present");
-  assert.match(match[1], /beginAnalysis\("paste"\);/);
-  assert.match(match[1], /type:\s*"pasted-text"/);
-  assert.match(match[1], /url:\s*""/);
-  assert.match(match[1], /latestSource\s*=\s*source;/);
-  assert.match(match[1], /latestPolicySaveContext\s*=\s*null;/);
-  assert.match(match[1], /latestReportPayload\s*=\s*policyAnalysis\.ok/);
-  assert.match(match[1], /buildReportPayload\(/);
-  assert.doesNotMatch(popupSource, /latestSourceText/);
-  assert.match(popupHtml, /id="policyText"[^>]*maxlength="120000"/);
-  assert.match(popupSource, /slice\(0, MAX_PASTED_POLICY_LENGTH\)/);
-  assert.match(popupSource, /policyText\.addEventListener\("input", queuePastedTextAnalysis\)/);
+test("keeps only raw inputs and re-runs the analyzers on every render and language change", () => {
+  assert.match(popupSource, /let lastInputs = null;/);
+  const compute = popupSource.match(/function computeSiteAnalysis\(inputs\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(compute);
+  assert.match(compute[1], /analyzeBehavior\(\{/);
+  // Ruling R18: the page's own language, never the browser's.
+  assert.match(compute[1], /pageLanguage: inputs\.page\.lang,/);
+  assert.doesNotMatch(popupSource, /pageLanguage:\s*navigator/);
+  assert.match(compute[1], /buildVerdict\(\{/);
+  // Ruling R14: every document is analysed with its own title.
+  assert.match(popupSource, /return analyzePolicy\(entry\.text, \{ title: entry\.title, truncated: entry\.truncated === true \}\);/);
+  assert.match(popupSource, /const pageAnalysis = analyzePolicy\(pageDocument\.text, \{ title, truncated: pageDocument\.truncated \}\);/);
+
+  const language = popupSource.match(/async function handleLanguageChange\(value\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(language);
+  assert.ok(language[1].indexOf("await setLocalePreference(selected)") < language[1].indexOf("rerenderInCurrentLanguage()"));
+  assert.doesNotMatch(language[1], /beginAnalysis|analysisGeneration/, "a language switch must not drop documents still loading");
+});
+
+test("publishes the verdict level to the toolbar badge with its canonical score", () => {
+  const publish = popupSource.match(/function renderAndPublish\(generation\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(publish);
+  assert.match(publish[1], /if \(!isCurrentAnalysis\(generation\) \|\| !lastInputs\) return;/);
+  assert.match(publish[1], /score: levelScore\(level\),/);
+  assert.match(publish[1], /source: "popup-page",/);
+  assert.match(publish[1], /url: inputs\.documentUrl,\s*\n\s*documentId: inputs\.documentId/);
 });
 
 test("requires a URL and delegates canonical policy snapshots to the background", () => {
-  assert.match(popupSource, /latestSource\.type === "pasted-text" \|\| !latestSource\.url/);
-  assert.match(popupSource, /statusPolicyRequiresUrl/);
-  assert.match(popupSource, /latestSource\?\.type === "page" \? "statusNeedPolicyAnalysis"/);
-  assert.match(popupSource, /const normalizedPolicyUrl = policyAnalysis\.ok \? normalizePolicyUrl\(documentUrl\) : "";/);
-  assert.match(popupSource, /latestPolicyMonitoringRequiresHttps = policyMonitoringRequiresHttps;/);
+  assert.match(popupSource, /if \(viewMode === "paste"\) \{\s*setStatus\(t\("statusPolicyRequiresUrl"\), true\)/);
+  assert.match(popupSource, /const normalizedPolicyUrl = ownKind \? normalizePolicyUrl\(documentUrl\) : "";/);
+  assert.match(popupSource, /latestPolicyMonitoringRequiresHttps = Boolean\(ownKind\) && !normalizedPolicyUrl;/);
   assert.match(popupSource, /if \(latestPolicyMonitoringRequiresHttps\) \{\s*setStatus\(t\("statusPolicyRequiresHttps"\), true\)/);
-  assert.match(popupSource, /latestPolicySaveContext = policyAnalysis\.ok && normalizedPolicyUrl/);
+  assert.match(popupSource, /latestPolicySaveContext = ownKind && normalizedPolicyUrl/);
   assert.match(popupSource, /tabId:\s*tab\.id,\s*\n\s*documentId,\s*\n\s*policyUrl:\s*normalizedPolicyUrl/);
   assert.match(popupSource, /type:\s*"SAVE_MONITORED_POLICY_SNAPSHOT"/);
   assert.match(popupSource, /const snapshotKey = latestPolicySaveContext\?\.policyUrl;/);
   assert.doesNotMatch(popupSource, /createPolicySnapshot|comparePolicySnapshot|loadPolicySnapshot/);
-  assert.doesNotMatch(popupSource, /let latestPolicySnapshot/);
   assert.doesNotMatch(popupSource, /savePolicySnapshot/);
-  assert.doesNotMatch(popupSource, /originFromUrl\(latestSource\?\.url\)/);
-});
-
-test("discloses the network and schedule effects beside policy monitoring consent", () => {
-  assert.match(
-    popupHtml,
-    /id="savePolicyButton"[\s\S]*?aria-describedby="policyMonitoringDisclosure"[\s\S]*?>정책 변경 감시 시작<\/button>/
-  );
-  assert.match(popupHtml, /id="policyMonitoringDisclosure"/);
-  assert.match(popupHtml, /최대 6시간에 한 번/);
-  assert.match(popupHtml, /6시간 안에도 다시 접속/);
-  assert.match(popupHtml, /IP 주소/);
-  assert.match(popupHtml, /User-Agent/);
-  assert.match(popupHtml, /요청 시각/);
-  assert.match(popupHtml, /삭제하면 이 URL의 감시가 중지/);
-  assert.match(popupHtml, /data-i18n="deletePolicy">감시 중지 및 저장본 삭제<\/button>/);
-  assert.match(popupSource, /setStatus\(t\("statusPolicySaved"\)\)/);
-  assert.match(popupSource, /setStatus\(t\(deleted \? "statusPolicyDeleted"/);
-});
-
-test("infers overseas transfer only from explicit, comparable country signals", async () => {
-  const observedSignalsSource = await readFile(new URL("../src/observedSignals.js", import.meta.url), "utf8");
-  assert.match(popupSource, /import \{ buildObservedSignals \} from "\.\/observedSignals\.js";/);
-  assert.match(observedSignalsSource, /function inferOverseasTransfer\(/);
-  assert.match(observedSignalsSource, /function explicitSourceCountry\(/);
-  assert.match(observedSignalsSource, /overseasTransferStatus:\s*overseasTransfer\.status/);
-  assert.doesNotMatch(observedSignalsSource, /thirdPartyHosts\?\.some\(\(host\) => !host\.endsWith\("\.kr"\)\)/);
-});
-
-test("passes observation and user-choice boundaries into consent analysis", () => {
-  assert.match(popupSource, /observationStartedAt:\s*network\?\.observationStartedAt/);
-  assert.match(popupSource, /snapshotAt:\s*latestSnapshot\?\.createdAt/);
-  assert.match(popupSource, /analyzeConsentCompliance\(\s*\{\s*\.\.\.\(response\.consent \|\| \{\}\)/);
+  // Watching is offered only when the open page is itself the document.
+  assert.match(popupSource, /canWatchPolicy: viewMode === "site" && Boolean\(latestPolicySaveContext\)/);
 });
 
 test("binds observation save and reset actions to the clicked document context", () => {
   const saveMatch = popupSource.match(
-    /async function saveObservationSnapshot\(\) \{([\s\S]*?)\n\}\n\nasync function resetObservation/
+    /async function saveObservationSnapshot\(\) \{([\s\S]*?)\n\}\n/
   );
   const resetMatch = popupSource.match(
-    /async function resetObservation\(\) \{([\s\S]*?)\n\}\n\nfunction analyzePastedText/
+    /async function resetObservation\(\) \{([\s\S]*?)\n\}\n/
   );
   assert.ok(saveMatch);
   assert.ok(resetMatch);
@@ -142,9 +152,15 @@ test("binds observation save and reset actions to the clicked document context",
   }
   assert.ok(
     resetMatch[1].indexOf('response?.code === "STALE_PAGE"') <
-      resetMatch[1].indexOf("clearLatestAnalysisState()"),
-    "a stale reset response must not clear the current popup result"
+      resetMatch[1].indexOf("beginAnalysis()"),
+    "a stale reset response must not drop the current popup result"
   );
+  assert.doesNotMatch(
+    resetMatch[1].slice(0, resetMatch[1].indexOf("beginAnalysis()")),
+    /analysisGeneration\s*=|analysisGeneration \+= 1/,
+    "a reset that fails keeps the current analysis and its loading documents"
+  );
+  assert.ok(resetMatch[1].indexOf("beginAnalysis()") < resetMatch[1].indexOf("void analyzeCurrentPage();"));
   assert.match(
     popupSource,
     /resetContentConsentTiming\(tab\.id, (?:false|true), pageContext\.documentId\)/
@@ -155,21 +171,23 @@ test("binds observation save and reset actions to the clicked document context",
   );
 });
 
-test("has a collapsible action menu in the popup", () => {
-  assert.match(popupHtml, /id="menuToggleButton"/);
-  assert.match(popupHtml, /aria-controls="actionsPanel"/);
-  assert.match(popupHtml, /id="actionsPanel"/);
-  assert.match(popupSource, /function setActionMenuExpanded\(isExpanded\)/);
-  assert.match(popupSource, /actionsPanel\.hidden\s*=\s*!isExpanded;/);
-  assert.match(popupSource, /menuToggleButton\.addEventListener\("click"/);
+test("the ⋯ menu routes every tool through data-action and keeps storage tools behind the gate", () => {
+  const menu = popupSource.match(/function handleMenuAction\(action\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(menu);
+  for (const action of ["paste", "export-markdown", "export-json", "watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation"]) {
+    assert.match(menu[1], new RegExp(`case "${action}":`), action);
+  }
+  assert.ok(
+    menu[1].indexOf("if (!trustedLocalStorageAvailable) return true;") < menu[1].indexOf('case "watch-policy":'),
+    "stored-data tools run only behind the trusted storage gate"
+  );
+  assert.match(popupSource, /if \(!trustedLocalStorageAvailable\) return;\s*\n\s*const selected = LOCALE_PREFERENCES/);
+  assert.match(popupSource, /moreMenuButton\.setAttribute\("aria-expanded", String\(open\)\)/);
+  assert.match(popupSource, /event\.key !== "Escape"/);
 });
 
 test("toggles the global companion overlay only through the trusted preference contract", () => {
-  assert.match(popupHtml, /id="companionOverlayToggleButton"/);
-  assert.match(popupHtml, /aria-pressed="false"/);
-  assert.match(popupHtml, /aria-describedby="companionOverlayDisclosure"/);
-  assert.match(popupHtml, /모든 지원 HTTP\(S\) 페이지/);
-  assert.match(popupHtml, /웹사이트 DOM/);
+  // Ruling R2: the page badge stays a ⋯ menu item until it moves to settings.
   assert.match(popupSource, /type:\s*"GET_COMPANION_OVERLAY_PREFERENCE"/);
   assert.match(
     popupSource,
@@ -179,68 +197,62 @@ test("toggles the global companion overlay only through the trusted preference c
   assert.match(popupSource, /response\.enabled !== enabled/);
   assert.match(
     popupSource,
-    /trustedLocalStorageAvailable && companionOverlayPreferenceAvailable/
+    /if \(!trustedLocalStorageAvailable \|\| !companionOverlayPreferenceAvailable \|\| companionOverlayBusy\)/
   );
+  assert.match(popupSource, /if \(control\.dataset\.action === "overlay"\) \{\s*void toggleCompanionOverlay\(\);/);
   assert.doesNotMatch(popupSource, /chrome\.sidePanel/);
-
-  const generalBindings = popupSource.match(/function bindPopupEvents\(\) \{([\s\S]*?)\n\}/);
-  const trustedBindings = popupSource.match(
-    /function bindTrustedLocalStorageEvents\(\) \{([\s\S]*?)\n\}/
-  );
-  assert.ok(generalBindings);
-  assert.ok(trustedBindings);
-  assert.doesNotMatch(generalBindings[1], /companionOverlayToggleButton/);
-  assert.match(
-    trustedBindings[1],
-    /companionOverlayToggleButton\?\.addEventListener\("click", toggleCompanionOverlay\)/
-  );
   assert.match(popupSource, /void loadCompanionOverlayPreference\(\);/);
+  const startup = popupSource.match(/async function startPopup\(\) \{([\s\S]*?)\n\}/);
+  assert.ok(startup);
+  assert.ok(
+    startup[1].indexOf("trustedLocalStorageAvailable = await ensureTrustedLocalStorage()") <
+      startup[1].indexOf("void loadCompanionOverlayPreference()"),
+    "the overlay preference is read only after the storage gate"
+  );
 });
 
-test("opens the always-on observation controls without mutating the default setting", () => {
-  assert.match(popupHtml, /id="openObservationSettingsButton"/);
-  assert.match(
-    popupHtml,
-    /aria-describedby="observationSettingsDefault observationSettingsDisclosure"/
-  );
-  assert.match(popupHtml, /id="observationSettingsDefault"[^>]*data-i18n="appDescription"/);
-  assert.match(
-    popupHtml,
-    /id="observationSettingsDisclosure"[^>]*data-i18n="observationControlsDescription"/
-  );
-  assert.match(popupHtml, /기본적으로 모든 HTTP\(S\) 사이트/);
-  assert.match(popupHtml, /관찰을 끄거나 정확한 origin을 제외/);
-
-  const openSettings = popupSource.match(
-    /async function openObservationSettings\(\) \{([\s\S]*?)\n\}/
-  );
-  assert.ok(openSettings, "observation settings opener should be present");
+test("opens settings from the ⚙ button without touching stored data", () => {
+  const openSettings = popupSource.match(/async function openSettings\(\) \{([\s\S]*?)\n\}/);
+  assert.ok(openSettings, "settings opener should be present");
   assert.match(openSettings[1], /await chrome\.runtime\.openOptionsPage\(\);/);
   assert.match(openSettings[1], /statusObservationSettingsOpenFailed/);
   assert.doesNotMatch(openSettings[1], /storage|sendMessage|tabs\.|window\.open/);
-
-  const generalBindings = popupSource.match(/function bindPopupEvents\(\) \{([\s\S]*?)\n\}/);
-  assert.ok(generalBindings);
-  assert.match(
-    generalBindings[1],
-    /openObservationSettingsButton\?\.addEventListener\("click", openObservationSettings\)/
-  );
+  assert.match(popupSource, /settingsButton\.addEventListener\("click", openSettings\)/);
 });
 
-test("scrolls the whole popup without collapsing long analysis results", () => {
+test("unreadable documents open in a tab only by web address", () => {
+  const open = popupSource.match(/async function openDocumentInTab\(url\) \{([\s\S]*?)\n\}/);
+  assert.ok(open);
+  assert.match(open[1], /const safe = safeDocumentUrl\(url\);\s*\n\s*if \(!safe\) return;/);
+  assert.match(open[1], /await chrome\.tabs\.create\(\{ url: safe \}\);/);
+});
+
+test("the paste panel is its own view and never opens with an error", () => {
+  const paste = popupSource.match(/function renderPaste\(\) \{([\s\S]*?)\n\}\n/);
+  assert.ok(paste);
+  assert.match(paste[1], /if \(!analysis\) \{\s*\n\s*verdictEl\.innerHTML = "";/);
+  assert.doesNotMatch(paste[1], /setStatus\(/);
+  assert.doesNotMatch(paste[1], /beginAnalysis|analysisGeneration/, "pasting must not drop the site analysis");
+  assert.match(popupHtml, /id="policyText"[^>]*maxlength="120000"/);
+  assert.match(popupSource, /slice\(0, MAX_PASTED_POLICY_LENGTH\)/);
+  assert.match(popupSource, /policyText\.addEventListener\("input", queuePastedTextAnalysis\)/);
+  assert.match(popupSource, /source: \{ title: t\("pastedTextSource"\), url: "", type: "pasted-text" \}/);
+});
+
+test("the popup fits 400-440px, scrolls as a whole, and keeps a visible focus ring", () => {
   const bodyRule = popupCss.match(/body\s*\{([^}]*)\}/)?.[1] || "";
   const appRule = popupCss.match(/\.app\s*\{([^}]*)\}/)?.[1] || "";
-  const resultRule = popupCss.match(/\.result\s*\{([^}]*)\}/)?.[1] || "";
-
+  const width = Number(/width:\s*(\d+)px/.exec(bodyRule)?.[1]);
+  assert.ok(width >= 400 && width <= 440, `popup width ${width}`);
+  assert.match(bodyRule, /overflow-x:\s*hidden/);
   assert.match(bodyRule, /overflow-y:\s*auto/);
   assert.doesNotMatch(bodyRule, /overflow:\s*hidden/);
   assert.match(appRule, /min-height:\s*600px/);
-  assert.match(appRule, /overflow:\s*visible/);
-  assert.doesNotMatch(appRule, /^\s*height:\s*600px/m);
-  assert.match(resultRule, /flex:\s*1 0 auto/);
-  assert.match(resultRule, /min-height:\s*120px/);
-  assert.match(resultRule, /overflow:\s*visible/);
-  assert.doesNotMatch(resultRule, /overflow-y:\s*auto/);
+  assert.match(popupCss, /button:focus-visible,[\s\S]*?outline:\s*3px solid/);
+  // Level colours follow riskColor.js and the store listing.
+  assert.match(popupCss, /--low:\s*#2f7a4f;/);
+  assert.match(popupCss, /--medium:\s*#b26a00;/);
+  assert.match(popupCss, /--high:\s*#c0362c;/);
 
   let braceDepth = 0;
   for (const character of popupCss) {
@@ -249,15 +261,6 @@ test("scrolls the whole popup without collapsing long analysis results", () => {
     assert.ok(braceDepth >= 0, "popup CSS must not contain a stray closing brace");
   }
   assert.equal(braceDepth, 0, "popup CSS blocks must be balanced");
-});
-
-test("has a dedicated cookie analysis menu action", () => {
-  assert.match(popupHtml, /id="analyzeCookiesButton"/);
-  assert.match(popupHtml, />쿠키 분석<\/button>/);
-  assert.match(popupSource, /const analyzeCookiesButton = document\.querySelector\("#analyzeCookiesButton"\);/);
-  assert.match(popupSource, /async function analyzeCookies\(\)/);
-  assert.match(popupSource, /function renderCookieFocusedAnalysis/);
-  assert.match(popupSource, /analyzeCookiesButton\.addEventListener\("click", selectCookieAnalysis\);/);
 });
 
 test("adds page-readability guards for unsupported schemes and content-script failures", () => {
@@ -295,8 +298,8 @@ test("adds page-readability guards for unsupported schemes and content-script fa
   assert.match(retryMatch[1], /collectPageDataByScripting\(tabId, documentId\)/);
   assert.equal(
     (popupSource.match(/requestPageTextWithRetry\(tab\.id, documentId\)/g) || []).length,
-    2,
-    "page and cookie analysis must bind reads to their captured document"
+    1,
+    "the page analysis binds its read to the captured document"
   );
 });
 
@@ -401,24 +404,6 @@ test("both page readers hand the popup ranked document links instead of raw cand
   assert.match(fallback[1], /resolve\(withDocumentLinks\(firstResult\)\)/);
 });
 
-test("discards page and observation results when navigation changes mid-analysis", () => {
-  assert.match(popupSource, /function documentUrlIdentity\(value\)/);
-  assert.match(
-    popupSource,
-    /async function requireCurrentPageContext\(tabId, expectedUrl, expectedDocumentId\)/
-  );
-  assert.match(popupSource, /function validateNetworkContext\(network, pageUrl, documentId\)/);
-  assert.match(popupSource, /page\.url !== network\.session\.navigationKey/);
-  assert.match(popupSource, /network\.session\.documentId !== documentId/);
-  assert.match(popupSource, /statusPageChangedDuringAnalysis/);
-  const contextChecks =
-    popupSource.match(/requireCurrentPageContext\(tab\.id, documentUrl, documentId\)/g) || [];
-  assert.ok(contextChecks.length >= 6, "page and cookie analysis should re-check the document after awaits");
-  assert.doesNotMatch(popupSource, /const sourceUrl = response\.url/);
-  const finalIndicatorUrls = popupSource.match(/source:\s*"popup-(?:page|cookie)",[\s\S]{0,180}?url:\s*documentUrl/g) || [];
-  assert.equal(finalIndicatorUrls.length, 2);
-});
-
 test("sanitizes indicator URLs and bounds fallback DOM traversal", () => {
   assert.match(popupSource, /function indicatorUrl\(value\)/);
   assert.match(popupSource, /parsed\.username = ""/);
@@ -443,185 +428,32 @@ test("sanitizes indicator URLs and bounds fallback DOM traversal", () => {
   assert.match(popupSource, /current\.getAttribute\("aria-hidden"\) === "true"/);
 });
 
+test("discards page and observation results when navigation changes mid-analysis", () => {
+  assert.match(popupSource, /function documentUrlIdentity\(value\)/);
+  assert.match(
+    popupSource,
+    /async function requireCurrentPageContext\(tabId, expectedUrl, expectedDocumentId\)/
+  );
+  assert.match(popupSource, /function validateNetworkContext\(network, pageUrl, documentId\)/);
+  assert.match(popupSource, /page\.url !== network\.session\.navigationKey/);
+  assert.match(popupSource, /network\.session\.documentId !== documentId/);
+  assert.match(popupSource, /statusPageChangedDuringAnalysis/);
+  const contextChecks =
+    popupSource.match(/requireCurrentPageContext\(tab\.id, documentUrl, documentId\)/g) || [];
+  assert.ok(contextChecks.length >= 2, "page analysis should re-check the document after awaits");
+  assert.doesNotMatch(popupSource, /const sourceUrl = response\.url/);
+});
+
 test("clears an in-progress page badge after analysis failures", () => {
   const errorIndicators = popupSource.match(/source:\s*"popup-error"/g) || [];
-  assert.equal(errorIndicators.length, 2);
+  assert.equal(errorIndicators.length, 1);
   assert.match(popupSource, /level:\s*"unknown",\s*\n\s*source:\s*"popup-error"/);
   const guardedErrorUpdates = popupSource.match(
     /if \(!isCurrentAnalysis\(generation\)\) return;\s*await updateToolbarRiskIndicator\([\s\S]{0,180}?source:\s*"popup-error"[\s\S]{0,180}?\);\s*if \(!isCurrentAnalysis\(generation\)\) return;/g
   ) || [];
-  assert.equal(guardedErrorUpdates.length, 2, "stale failures must not replace the current analysis status");
+  assert.equal(guardedErrorUpdates.length, 1, "stale failures must not replace the current analysis status");
 });
 
-test("highlights only the active analysis mode", () => {
-  assert.match(popupHtml, /id="analyzePageButton"[^>]*class="secondary mode-button"[^>]*data-mode="page"[^>]*aria-pressed="true"/);
-  assert.match(popupHtml, /id="analyzeCookiesButton"[^>]*class="secondary mode-button"[^>]*data-mode="cookies"[^>]*aria-pressed="false"/);
-  assert.match(popupHtml, /id="analyzePasteButton"[^>]*class="secondary mode-button"[^>]*data-mode="paste"[^>]*aria-pressed="false"/);
-  assert.match(popupSource, /function setActiveAnalysisMode\(mode\)/);
-  assert.match(popupSource, /beginAnalysis\("page"\);/);
-  assert.match(popupSource, /beginAnalysis\("cookies"\);/);
-  assert.match(popupSource, /beginAnalysis\("paste"\);/);
-});
-
-test("restores and persists the last page or cookie analysis mode", () => {
-  assert.match(
-    popupSource,
-    /import \{[\s\S]*?DEFAULT_ANALYSIS_MODE,[\s\S]*?normalizeAnalysisModePreference[\s\S]*?\} from "\.\/analysisModePreference\.js";/
-  );
-  assert.match(popupSource, /function rememberAnalysisMode\(mode\)/);
-  assert.match(
-    popupSource,
-    /if \(!trustedLocalStorageAvailable \|\| normalizeAnalysisModePreference\(mode\) !== mode\) return;/
-  );
-  assert.match(
-    popupSource,
-    /type:\s*"SET_ANALYSIS_MODE_PREFERENCE",\s*\n\s*mode/
-  );
-  assert.doesNotMatch(popupSource, /analysisModePreferenceWrite|saveAnalysisModePreference/);
-  assert.match(popupSource, /rememberAnalysisMode\("page"\);[\s\S]*?return analyzeCurrentPage\(\);/);
-  assert.match(popupSource, /rememberAnalysisMode\("cookies"\);[\s\S]*?return analyzeCookies\(\);/);
-  assert.match(popupSource, /analyzePageButton\.addEventListener\("click", selectCurrentPageAnalysis\)/);
-  assert.match(popupSource, /analyzeCookiesButton\.addEventListener\("click", selectCookieAnalysis\)/);
-  assert.doesNotMatch(
-    popupSource.match(/function analyzePastedText\(\) \{([\s\S]*?)\n\}/)?.[1] || "",
-    /rememberAnalysisMode|saveAnalysisModePreference/
-  );
-  assert.match(
-    popupSource,
-    /type:\s*"GET_ANALYSIS_MODE_PREFERENCE"[\s\S]*?initialAnalysisMode = await loadInitialAnalysisMode\(\);[\s\S]*?initializePopupUi\(initialAnalysisMode\);/
-  );
-  assert.match(
-    popupSource,
-    /function initializePopupUi\(mode = DEFAULT_ANALYSIS_MODE\) \{[\s\S]*?normalizeAnalysisModePreference\(mode\) === "cookies"[\s\S]*?analyzeCookies\(\);[\s\S]*?analyzeCurrentPage\(\);/
-  );
-});
-
-test("dispatches the last rapid mode intent before an earlier worker response settles", () => {
-  const start = popupSource.indexOf("function rememberAnalysisMode(mode) {");
-  const end = popupSource.indexOf("\nfunction isCurrentAnalysis", start);
-  assert.ok(start >= 0 && end > start, "mode selection helpers should be present");
-  const messages = [];
-  const analyses = [];
-  const pendingResponses = [];
-  const sandbox = {
-    Promise,
-    chrome: {
-      runtime: {
-        sendMessage(message) {
-          messages.push(structuredClone(message));
-          const pending = new Promise(() => {});
-          pendingResponses.push(pending);
-          return pending;
-        }
-      }
-    },
-    latestAnalysisMode: "page",
-    trustedLocalStorageAvailable: true,
-    normalizeAnalysisModePreference(mode) {
-      return mode === "cookies" ? "cookies" : "page";
-    },
-    analyzeCurrentPage() {
-      analyses.push("page");
-    },
-    analyzeCookies() {
-      analyses.push("cookies");
-    },
-    setStatus() {},
-    t: (key) => key
-  };
-  vm.runInNewContext(
-    `${popupSource.slice(start, end)}\n` +
-      "globalThis.selectCookie = selectCookieAnalysis; globalThis.selectPage = selectCurrentPageAnalysis;",
-    sandbox,
-    { filename: "popup-analysis-mode-dispatch-runtime.js" }
-  );
-
-  sandbox.selectCookie();
-  sandbox.selectPage();
-
-  assert.equal(pendingResponses.length, 2);
-  assert.deepEqual(messages, [
-    { type: "SET_ANALYSIS_MODE_PREFERENCE", mode: "cookies" },
-    { type: "SET_ANALYSIS_MODE_PREFERENCE", mode: "page" }
-  ]);
-  assert.deepEqual(analyses, ["cookies", "page"]);
-});
-
-test("restores the worker-committed mode on each fresh popup startup", async () => {
-  const start = popupSource.indexOf("function initializePopupUi(mode = DEFAULT_ANALYSIS_MODE) {");
-  assert.ok(start >= 0, "popup startup helpers should be present");
-
-  async function runStartup(response) {
-    const analyses = [];
-    const messages = [];
-    const sandbox = {
-      Promise,
-      DEFAULT_ANALYSIS_MODE: "page",
-      trustedLocalStorageAvailable: false,
-      companionOverlayPreferenceAvailable: false,
-      actionsPanel: { hidden: false },
-      languageSelect: { value: "" },
-      storageIsolationWarning: { hidden: true },
-      chrome: {
-        runtime: {
-          async sendMessage(message) {
-            messages.push(structuredClone(message));
-            return structuredClone(response);
-          }
-        }
-      },
-      normalizeAnalysisModePreference(mode) {
-        return mode === "cookies" ? "cookies" : "page";
-      },
-      analyzeCookies() {
-        analyses.push("cookies");
-      },
-      analyzeCurrentPage() {
-        analyses.push("page");
-      },
-      async ensureTrustedLocalStorage() {
-        return true;
-      },
-      async applyI18n() {},
-      async getLocalePreference() {
-        return "auto";
-      },
-      loadCompanionOverlayPreference() {},
-      bindTrustedLocalStorageEvents() {},
-      applyI18nWithoutStorage() {},
-      bindPopupEvents() {},
-      setLocalStorageControlsEnabled() {},
-      renderCompanionOverlayPreference() {},
-      setActionMenuExpanded() {}
-    };
-    await vm.runInNewContext(popupSource.slice(start), sandbox, {
-      filename: "popup-analysis-mode-startup-runtime.js"
-    });
-    return { analyses, messages };
-  }
-
-  assert.deepEqual(await runStartup({ ok: true, mode: "cookies" }), {
-    analyses: ["cookies"],
-    messages: [{ type: "GET_ANALYSIS_MODE_PREFERENCE" }]
-  });
-  assert.deepEqual(await runStartup({ ok: false, mode: "cookies" }), {
-    analyses: ["page"],
-    messages: [{ type: "GET_ANALYSIS_MODE_PREFERENCE" }]
-  });
-});
-
-test("the risk bar takes the risk level's colour instead of Chrome's default green", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const css = await readFile(new URL("../src/popup.css", import.meta.url), "utf8");
-  const colourOf = (level) => new RegExp(`\\.score-card\\.level-${level} meter::-webkit-meter-optimum-value \\{\\s*background: (#[0-9a-f]{6})`).exec(css)?.[1];
-  assert.equal(colourOf("high"), "#c0362c");
-  assert.equal(colourOf("medium"), "#b26a00");
-  assert.equal(colourOf("low"), "#2f7a4f");
-});
-
-test("page and cookie analysis tell the analyzer when the page text was cut", () => {
-  assert.equal(
-    (popupSource.match(/analyzePolicy\(response\.text \|\| "", \{ truncated: response\.textTruncated === true \}\)/g) || []).length,
-    2
-  );
+test("the page tells the analyzer when its text was cut", () => {
+  assert.match(popupSource, /truncated: response\.textTruncated === true/);
 });
