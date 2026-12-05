@@ -2,14 +2,51 @@
 // Pure: only ids and params, never user-visible text (text comes from t() at
 // render time).
 import { extractPolicySections } from "./analyzer.js";
-import { VENDOR_RULES } from "./vendorRules.js";
 
 const AREA_IDS = Object.freeze(["behavior", "policy", "terms"]);
 const SCORES = Object.freeze({ low: 15, medium: 50, high: 85 });
 const RANK = Object.freeze({ low: 1, medium: 2, high: 3 });
 const MAX_POLICY_TEXT = 120_000;
 const RECIPIENT_SECTION_IDS = new Set(["processors"]);
-const GENERIC_COMPANY_WORDS = new Set(["ads", "pixel", "login", "sdk", "analytics", "tag", "the"]);
+
+// Distinctive names a policy would use for a contacted vendor, keyed by the
+// display name in vendorRules.js. Latin and Hangul. Never ordinary words
+// (channel, index, segment, bare microsoft). Vendors without an entry match on
+// their full display name only.
+const ORDINARY_WORD_NAMES = new Set(["Segment"]);
+const VENDOR_ALIASES = Object.freeze({
+  "Google Analytics": ["google", "구글", "google llc", "구글 llc"],
+  "Google Ads / DoubleClick": ["google", "구글", "google llc", "doubleclick", "더블클릭"],
+  "Meta Pixel": ["meta", "meta platforms", "facebook", "메타", "메타 플랫폼스", "페이스북"],
+  Hotjar: ["hotjar ltd", "핫자"],
+  "Amplitude": ["amplitude, inc", "앰플리튜드"],
+  Mixpanel: ["믹스패널"],
+  "Kakao Pixel": ["kakao", "kakao corp", "카카오", "(주)카카오"],
+  "Kakao AdFit": ["kakao", "kakao corp", "카카오", "애드핏"],
+  "Kakao Tiara": ["kakao", "kakao corp", "카카오"],
+  "Kakao Login / Kakao SDK": ["kakao", "kakao corp", "카카오"],
+  "Naver Analytics": ["naver", "naver corp", "네이버"],
+  "Naver Ads": ["naver", "naver corp", "네이버"],
+  Dable: ["데이블"],
+  Criteo: ["크리테오"],
+  "Mobon / Enliple": ["mobon", "enliple", "모비온", "엔리플"],
+  Airbridge: ["ab180", "에어브릿지", "에어브리지", "에이비일팔공"],
+  "Microsoft Clarity": ["clarity", "클래리티", "클라리티"],
+  "Microsoft Advertising": ["bing ads", "microsoft advertising", "마이크로소프트 광고"],
+  "Amazon Ads": ["amazon ads", "아마존 광고", "아마존"],
+  "TikTok Pixel": ["tiktok", "틱톡", "bytedance", "바이트댄스"],
+  "LinkedIn Insight Tag": ["linkedin", "링크드인"],
+  "X Pixel / Twitter Pixel": ["twitter", "트위터", "x corp"],
+  "Channel Talk / Channel.io": ["channel talk", "channel.io", "channel corp", "채널톡", "채널코퍼레이션"],
+  Segment: ["twilio segment", "segment.io", "segment.com"],
+  Sentry: ["functional software", "sentry.io"],
+  Braze: ["브레이즈"],
+  "Karrot Pixel": ["karrot", "당근", "당근마켓"],
+  WiderPlanet: ["와이더플래닛"],
+  Taboola: ["타불라"],
+  Outbrain: ["아웃브레인"]
+});
+
 
 export function levelScore(level) {
   return SCORES[level] ?? null;
@@ -23,21 +60,18 @@ function escapeForWords(text) {
   return text.toLowerCase().replace(/\s+/g, " ").trim();
 }
 
-// Names a policy may use for a contacted vendor: its display name, the parts
-// of it split on "/" and the company name (its first word).
 function vendorNames(displayName) {
   const names = new Set();
   const add = (value) => {
     const name = escapeForWords(String(value || ""));
     if (name.length >= 2) names.add(name);
   };
-  add(displayName);
-  const rule = VENDOR_RULES.find((item) => item.vendor === displayName);
-  const full = rule?.vendor || displayName;
-  for (const part of String(full).split("/")) {
-    add(part);
-    const company = part.trim().split(/\s+/)[0]?.replace(/[^\p{L}\p{N}]/gu, "");
-    if (company && !GENERIC_COMPANY_WORDS.has(company.toLowerCase())) add(company);
+  const aliases = VENDOR_ALIASES[displayName];
+  if (!aliases) add(displayName);
+  else {
+    // The display name still counts unless it is an ordinary word.
+    if (displayName.includes(" ") || !ORDINARY_WORD_NAMES.has(displayName)) add(displayName);
+    for (const alias of aliases) add(alias);
   }
   return [...names];
 }
@@ -46,18 +80,29 @@ function isWordChar(ch) {
   return ch !== undefined && /[\p{L}\p{N}_]/u.test(ch);
 }
 
-// Whole-word search without regexes: both neighbours must not be word chars.
-// Hangul particles (Meta를) attach to the name, so a Hangul neighbour is allowed
-// when the name itself ends in a non-Hangul character.
+const PARTICLES = ["에서", "으로", "에게", "에는", "에도", "은", "는", "이", "가", "을", "를", "와", "과", "의", "로", "도", "에", "및"];
+
+function isHangul(ch) {
+  return ch !== undefined && /[가-힣]/u.test(ch);
+}
+
+// A Hangul run right after the name is allowed only when it is a particle
+// (카카오에, 메타를) so 메타데이터 and 구글링 do not match.
+function particleEndsWord(haystack, index) {
+  if (!isHangul(haystack[index])) return true;
+  return PARTICLES.some((p) => haystack.startsWith(p, index) && !isHangul(haystack[index + p.length]));
+}
+
+// Whole-word search without regexes.
 function containsWholeWord(haystack, needle) {
   let from = 0;
   while (from <= haystack.length) {
     const at = haystack.indexOf(needle, from);
     if (at === -1) return false;
     const before = haystack[at - 1];
-    const after = haystack[at + needle.length];
-    const hangulAfter = after !== undefined && /[가-힣]/u.test(after);
-    if (!isWordChar(before) && (!isWordChar(after) || hangulAfter)) return true;
+    const end = at + needle.length;
+    const after = haystack[end];
+    if (!isWordChar(before) && (!isWordChar(after) || particleEndsWord(haystack, end) && (isHangul(after) || !isWordChar(after)))) return true;
     from = at + 1;
   }
   return false;

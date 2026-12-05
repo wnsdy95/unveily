@@ -28,6 +28,30 @@ function policyResult(level, risks = [], over = {}) {
 }
 const risk = (id, severity) => ({ id, severity, title: id, detail: "d", advice: "a", evidence: "e" });
 
+test("Korean policy naming companies in Hangul names every vendor", () => {
+  const r = vendorsNamedInPolicy(
+    ["Kakao Pixel", "Naver Ads", "Meta Pixel", "Google Ads / DoubleClick"],
+    "1. 개인정보 처리위탁\n수탁자: (주)카카오, 네이버(주), 구글 코리아, 메타 플랫폼스"
+  );
+  assert.deepEqual(r.unnamed, []);
+});
+
+test("ordinary words never name a vendor", () => {
+  const r = vendorsNamedInPolicy(
+    ["Microsoft Clarity", "Channel Talk / Channel.io", "Segment", "Index Exchange", "Amazon Web Services"],
+    "we use a channel to contact; microsoft office; segment of users; index page; amazon"
+  );
+  assert.deepEqual(r.named, []);
+});
+
+test("Hangul particles match, look-alike words do not", () => {
+  assert.deepEqual(vendorsNamedInPolicy(["Kakao Pixel"], "카카오에 위탁합니다").named, ["Kakao Pixel"]);
+  assert.deepEqual(vendorsNamedInPolicy(["Naver Ads"], "네이버(주)는 수탁자입니다").named, ["Naver Ads"]);
+  assert.deepEqual(vendorsNamedInPolicy(["Meta Pixel"], "메타데이터를 수집합니다").named, []);
+  assert.deepEqual(vendorsNamedInPolicy(["Google Analytics"], "구글링으로 찾았습니다").named, []);
+  assert.deepEqual(vendorsNamedInPolicy(["Microsoft Clarity"], "Microsoft Clarity 사용").named, ["Microsoft Clarity"]);
+});
+
 const POLICY_TEXT = "1. 처리위탁\n개인정보 처리를 위탁받는 업체는 다음과 같습니다. Meta 에 광고 목적으로 위탁합니다.\n";
 
 test("policy names Meta only: Kakao Pixel unnamed, finding added with a processors section", () => {
@@ -168,7 +192,7 @@ test("new strings exist in both locales", () => {
     "verdictState_not_found", "verdictState_unreadable", "verdictState_loading", "verdictState_not_policy",
     "verdictAction_reject_in_banner", "verdictAction_block_third_party_cookies",
     "verdictAction_turn_off_personalized_ads", "verdictAction_read_terms_clause", "verdictAction_nothing_needed",
-    "verdictFinding_contacted_ad_vendor_unnamed_title", "verdictFinding_contacted_ad_vendor_unnamed_detail",
+    "verdictFinding_contacted_ad_vendor_unnamed_title", "verdictFinding_contacted_ad_vendor_unnamed_detail", "verdictFinding_contacted_ad_vendor_unnamed_action",
     "verdictFact_policyNamesVendors"
   ];
   for (const locale of ["ko", "en"]) {
