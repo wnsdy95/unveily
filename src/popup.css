@@ -9,7 +9,7 @@
   --text-soft: #344054;
   --accent: #155eef;
   --focus: #84adff;
-  /* Risk colours (riskColor.js / store listing): text and borders, plus a tint. */
+  /* Risk colours (store listing): text and borders, plus a tint. */
   --low: #2f7a4f;
   --low-tint: #ecf6f0;
   --medium: #b26a00;

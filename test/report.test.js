@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildJsonReport, buildMarkdownReport, buildReportFileName, buildReportPayload } from "../src/report.js";
+import {
+  buildJsonReport,
+  buildMarkdownReport,
+  buildReportFileName,
+  buildReportPayload,
+  downloadTextFile
+} from "../src/report.js";
 import { buildVerdict } from "../src/verdict.js";
 
 // One i18n module instance per language, so each translator keeps its own.
@@ -299,4 +305,72 @@ test("the JSON export keeps ids, levels and params next to the words shown", asy
   assert.ok(policy.facts.every((fact) => typeof fact.key === "string" && typeof fact.text === "string"));
   assert.equal(json.verdict.areas[2].stateLabel, "문서를 찾지 못했어요");
   assert.ok(json.verdict.actions.some((action) => action.id === "turn_off_personalized_ads" && /맞춤형 광고/.test(action.text)));
+});
+
+test("the consent section keeps bounded categories and timing and drops everything else", () => {
+  const payload = buildReportPayload({
+    source: { title: "example.com", url: "https://example.com/" },
+    consentAnalysis: {
+      detected: true,
+      bannerCount: 2,
+      choiceKind: "reject",
+      pageText: "never exported",
+      consentCategories: [{ id: "ads", label: "Ads", risk: "high", reason: "Tracks", defaultEnabled: 1 }],
+      choiceAnalyses: [
+        {
+          type: "reject_all",
+          riskLevel: "low",
+          allowedCategories: [{ id: "necessary", label: "Necessary" }],
+          concerns: ["none"],
+          summary: "Reject all"
+        }
+      ],
+      timing: { choiceAt: 100, choiceKind: "reject", secret: "dropped", nested: { a: 1 } },
+      findings: [{ id: "f", severity: "low" }]
+    }
+  });
+  const consent = payload.analysis.consent;
+
+  assert.equal(consent.bannerCount, 2);
+  assert.equal("pageText" in consent, false);
+  assert.deepEqual(consent.consentCategories[0], {
+    id: "ads",
+    label: "Ads",
+    risk: "high",
+    reason: "Tracks",
+    defaultEnabled: true
+  });
+  assert.equal(consent.choiceAnalyses[0].allowedCategories[0].id, "necessary");
+  assert.deepEqual(consent.timing, { choiceAt: 100, choiceKind: "reject" });
+  assert.equal(buildReportPayload({ source: {}, consentAnalysis: { timing: 5 } }).analysis.consent.timing, null);
+});
+
+test("a report file is named for its site and day, and downloading hands the browser a link to revoke", async () => {
+  assert.equal(
+    buildReportFileName({ url: "https://shop.example/a?b=1" }, "md", new Date("2026-03-04T05:06:07Z")),
+    "unveily-report-shop.example-2026-03-04.md"
+  );
+
+  const original = { Blob: globalThis.Blob, URL: globalThis.URL, document: globalThis.document, window: globalThis.window };
+  const calls = [];
+  const link = { click: () => calls.push(["click", link.download, link.href]) };
+  const RealURL = globalThis.URL;
+  function FakeURL(...args) {
+    return new RealURL(...args);
+  }
+  FakeURL.createObjectURL = () => "blob:report";
+  FakeURL.revokeObjectURL = (url) => calls.push(["revoke", url]);
+  globalThis.URL = FakeURL;
+  globalThis.document = { createElement: () => link };
+  globalThis.window = { setTimeout: (callback) => callback() };
+  try {
+    downloadTextFile("{}", "r.json", "application/json");
+  } finally {
+    globalThis.URL = original.URL;
+    for (const key of ["document", "window"]) {
+      if (original[key] === undefined) delete globalThis[key];
+      else globalThis[key] = original[key];
+    }
+  }
+  assert.deepEqual(calls, [["click", "r.json", "blob:report"], ["revoke", "blob:report"]]);
 });

@@ -58,7 +58,6 @@ test("builds a reproducible allowlisted extension ZIP", () => {
     "icons/icon-48.png",
     "_locales/ko/messages.json",
     "_locales/en/messages.json",
-    "src/analysisModePreference.js",
     "src/background.js",
     "src/content.js",
     "src/documentLinks.js",

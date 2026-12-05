@@ -234,7 +234,6 @@ function renderAndPublish(generation) {
   void updateToolbarRiskIndicator(inputs.tabId, {
     level,
     score: levelScore(level),
-    label: t(`verdictLevel_${level}`),
     source: "popup-page",
     title: inputs.title,
     url: inputs.documentUrl,

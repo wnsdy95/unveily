@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
-  analyzeBehaviorPolicyAlignment,
   analyzePolicy,
   MAX_POLICY_ANALYSIS_CHARS
 } from "../src/analyzer.js";
@@ -186,43 +185,6 @@ test("risks and positives carry ids with plain-language text in both languages",
       assert.equal(typeof positive.id, "string");
       assert.match(positive.title, /[가-힣]/u, positive.id);
     }
-  } finally {
-    await setLocalePreference("auto");
-  }
-});
-
-test("behaviour-policy alignment uses its own level words", async () => {
-  const policy = `
-    Information we collect
-    We collect your name and email.
-
-    Cookies
-    We use analytics cookies and provide opt-out choices.
-
-    Retention
-    We delete your data 30 days after you close your account.
-  `;
-  try {
-    await setLocalePreference("ko");
-    const aligned = analyzeBehaviorPolicyAlignment(policy, { hasFormData: true, hasTracking: true });
-    assert.equal(aligned.score, 100);
-    assert.equal(aligned.level, "aligned");
-    assert.notEqual(aligned.levelLabel, "높음");
-    assert.equal(aligned.levelLabel, "잘 일치");
-
-    const misaligned = analyzeBehaviorPolicyAlignment("We collect your email.", {
-      hasThirdParty: true,
-      hasOverseasTransfer: true,
-      hasSensitiveData: true
-    });
-    assert.equal(misaligned.level, "misaligned");
-    assert.equal(misaligned.levelLabel, "불일치");
-
-    await setLocalePreference("en");
-    const partial = analyzeBehaviorPolicyAlignment(policy, { hasFormData: true, hasThirdParty: true });
-    assert.ok(partial.score >= 50 && partial.score < 80, String(partial.score));
-    assert.equal(partial.level, "partial");
-    assert.equal(partial.levelLabel, "Partly aligned");
   } finally {
     await setLocalePreference("auto");
   }

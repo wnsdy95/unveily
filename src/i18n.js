@@ -11,7 +11,7 @@ let effectiveLocale = null;
 const FALLBACK_MESSAGES = {
   ko: {
     appName: "unveily",
-    appDescription: "기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고 약관·개인정보 위험을 로컬에서 분석합니다.",
+    appDescription: "기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고, 개인정보·약관 위험을 로컬에서 판정해 알려 줘요.",
     actionTitle: "unveily",
     languageLabel: "언어",
     languageAuto: "자동",
@@ -449,7 +449,7 @@ const FALLBACK_MESSAGES = {
   },
   en: {
     appName: "unveily",
-    appDescription: "By default, observes value-free request and cookie metadata on all HTTP(S) sites and analyzes terms and privacy risks locally.",
+    appDescription: "By default, observes value-free request and cookie metadata on all HTTP(S) sites and rates their privacy and terms risk locally.",
     actionTitle: "unveily",
     languageLabel: "Language",
     languageAuto: "Auto",
@@ -995,11 +995,6 @@ async function trustedLocaleStorage() {
     storage: trusted ? storage : null,
     gateFailed: !trusted
   };
-}
-
-export async function initI18n(root = document) {
-  await loadLocalePreference();
-  await applyI18n(root);
 }
 
 export function localeCode() {

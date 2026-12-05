@@ -1,12 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { analyzeNetworkActivity } from "../src/analyzer.js";
+import { analyzeObservationDelta } from "../src/analyzer.js";
 import { minimizePathname } from "../src/backgroundSecurity.js";
 import { normalizeCustomVendorRule } from "../src/customRulesStorage.js";
 import { classifyVendorHost, VENDOR_RULES } from "../src/vendorRules.js";
 
-const POLICY_TEXT = "Privacy Policy. We collect your email address to provide the service.";
-const PAGE_URL = "https://shop.example.co.kr/";
 
 function observedRequest(url) {
   const parsed = new URL(url);
@@ -17,14 +15,17 @@ function observedRequest(url) {
     scheme: parsed.protocol.replace(/:$/, ""),
     method: "GET",
     type: "image",
-    timeStamp: Date.now(),
+    timeStamp: 2,
     queryKeys: [],
     bodyKeys: []
   };
 }
 
-function trackerHostsFor(url) {
-  return analyzeNetworkActivity(POLICY_TEXT, [observedRequest(url)], PAGE_URL).trackerHosts;
+// The tracker check a later observation snapshot uses: a request made after
+// the snapshot that the known-tracker rules flag.
+function isReportedAsTracker(url) {
+  const delta = analyzeObservationDelta({ createdAt: 1 }, [observedRequest(url)], []);
+  return delta.trackingRequestDelta === 1;
 }
 
 // Request hosts confirmed from vendor documentation, the vendor's own published script, or a
@@ -181,14 +182,14 @@ test("classifies documented Korean and global vendor hosts", () => {
 test("reports advertising and analytics vendor hosts as trackers, but not login or support widget hosts", () => {
   for (const { url, tracker } of VENDOR_HOST_CASES) {
     const host = new URL(url).hostname;
-    assert.equal(trackerHostsFor(url).includes(host), tracker, url);
+    assert.equal(isReportedAsTracker(url), tracker, url);
   }
 });
 
 test("does not classify or flag unrelated Naver, Daum, Kakao, or shared CDN traffic", () => {
   for (const url of UNRELATED_URLS) {
     assert.equal(classifyVendorHost(url).vendor, "Unknown", url);
-    assert.deepEqual(trackerHostsFor(url), [], url);
+    assert.equal(isReportedAsTracker(url), false, url);
   }
 });
 

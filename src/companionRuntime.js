@@ -1,7 +1,6 @@
 const COMPANION_RISK_SOURCES = new Map([
   ["page-scan", "automatic-policy"],
-  ["popup-page", "page-analysis"],
-  ["popup-cookie", "cookie-analysis"]
+  ["popup-page", "page-analysis"]
 ]);
 
 const COMPANION_STATUSES = new Set([

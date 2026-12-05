@@ -1,6 +1,6 @@
 {
   "appName": { "message": "unveily" },
-  "appDescription": { "message": "By default, observes value-free request and cookie metadata on all HTTP(S) sites and analyzes terms and privacy risks locally." },
+  "appDescription": { "message": "By default, observes value-free request and cookie metadata on all HTTP(S) sites and rates their privacy and terms risk locally." },
   "actionTitle": { "message": "unveily" },
   "enableCompanionOverlay": { "message": "Turn on the page risk badge" },
   "disableCompanionOverlay": { "message": "Turn off the page risk badge" },
@@ -12,15 +12,6 @@
   "observationControlsDescription": { "message": "unveily looks only at which companies a site connects to and its cookie names, never their values. Turning this off or leaving a site out also deletes what was recorded." },
   "statusObservationSettingsOpenFailed": { "message": "Couldn't open settings. Open unveily's options from the extensions page." },
   "companionTitle": { "message": "Page risk badge" },
-  "companionSubtitle": { "message": "The most recent result for this page. It isn't a live security check." },
-  "companionRecentRiskHeading": { "message": "Latest result" },
-  "companionRiskLow": { "message": "Low" },
-  "companionRiskCaution": { "message": "Caution" },
-  "companionRiskHigh": { "message": "High" },
-  "companionSourceLabel": { "message": "Checked from" },
-  "companionUpdatedLabel": { "message": "Last checked" },
-  "companionNotice": { "message": "Results come from automatic, rule-based checks. They aren't legal advice or a security audit." },
-  "companionChecking": { "message": "Looking for the latest result…" },
   "companionUnknown": { "message": "No result for this page yet. No result doesn't mean it's safe." },
   "companionAnalyzing": { "message": "Checking this page…" },
   "companionPaused": { "message": "Watching site activity is turned off." },
@@ -30,9 +21,5 @@
   "companionLowRisk": { "message": "unveily risk level: Low" },
   "companionCautionRisk": { "message": "unveily risk level: Caution" },
   "companionHighRisk": { "message": "unveily risk level: High" },
-  "companionSourceAutomatic": { "message": "Automatic check of a policy page" },
-  "companionSourcePopupPage": { "message": "Checked in the popup" },
-  "companionSourcePopupCookie": { "message": "Cookies checked in the popup" },
-  "companionSourceUnknown": { "message": "Unknown" },
-  "companionUpdatedUnknown": { "message": "Unknown" }
+  "companionSourceAutomatic": { "message": "Automatic check of a policy page" }
 }

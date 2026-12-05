@@ -1,6 +1,6 @@
 {
   "appName": { "message": "unveily" },
-  "appDescription": { "message": "기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고 약관·개인정보 위험을 로컬에서 분석합니다." },
+  "appDescription": { "message": "기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고, 개인정보·약관 위험을 로컬에서 판정해 알려 줘요." },
   "actionTitle": { "message": "unveily" },
   "enableCompanionOverlay": { "message": "페이지 위험도 배지 켜기" },
   "disableCompanionOverlay": { "message": "페이지 위험도 배지 끄기" },
@@ -12,15 +12,6 @@
   "observationControlsDescription": { "message": "사이트가 어떤 회사와 연결하는지와 쿠키 이름만 살펴보고 값은 보지 않아요. 끄거나 사이트를 빼면 그 기록도 지워요" },
   "statusObservationSettingsOpenFailed": { "message": "설정을 열지 못했어요. 확장 프로그램 관리 화면에서 unveily의 옵션을 열어 주세요" },
   "companionTitle": { "message": "페이지 위험도 배지" },
-  "companionSubtitle": { "message": "이 페이지에서 가장 최근에 살펴본 결과예요. 실시간 보안 검사는 아니에요" },
-  "companionRecentRiskHeading": { "message": "최근 결과" },
-  "companionRiskLow": { "message": "낮음" },
-  "companionRiskCaution": { "message": "주의" },
-  "companionRiskHigh": { "message": "높음" },
-  "companionSourceLabel": { "message": "살펴본 곳" },
-  "companionUpdatedLabel": { "message": "마지막으로 살펴본 때" },
-  "companionNotice": { "message": "규칙에 따라 자동으로 살펴본 결과예요. 법률 자문이나 보안 진단이 아니에요" },
-  "companionChecking": { "message": "최근 결과를 확인하는 중이에요" },
   "companionUnknown": { "message": "아직 이 페이지의 결과가 없어요. 결과가 없다고 안전하다는 뜻은 아니에요" },
   "companionAnalyzing": { "message": "이 페이지를 살펴보는 중이에요" },
   "companionPaused": { "message": "사이트 활동 살펴보기가 꺼져 있어요" },
@@ -30,9 +21,5 @@
   "companionLowRisk": { "message": "unveily 위험도 낮음" },
   "companionCautionRisk": { "message": "unveily 위험도 주의" },
   "companionHighRisk": { "message": "unveily 위험도 높음" },
-  "companionSourceAutomatic": { "message": "처리방침 페이지 자동 확인" },
-  "companionSourcePopupPage": { "message": "팝업에서 살펴본 결과" },
-  "companionSourcePopupCookie": { "message": "팝업에서 살펴본 쿠키" },
-  "companionSourceUnknown": { "message": "알 수 없음" },
-  "companionUpdatedUnknown": { "message": "알 수 없음" }
+  "companionSourceAutomatic": { "message": "처리방침 페이지 자동 확인" }
 }

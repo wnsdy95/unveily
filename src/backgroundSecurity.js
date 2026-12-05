@@ -20,8 +20,6 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "GET_COMPANION_OVERLAY_STATE",
   "GET_COMPANION_OVERLAY_PREFERENCE",
   "SET_COMPANION_OVERLAY_PREFERENCE",
-  "GET_ANALYSIS_MODE_PREFERENCE",
-  "SET_ANALYSIS_MODE_PREFERENCE",
   "PAGE_RISK_SCAN",
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
@@ -35,8 +33,6 @@ const POPUP_MESSAGE_TYPES = new Set([
   "SAVE_MONITORED_POLICY_SNAPSHOT",
   "GET_COMPANION_OVERLAY_PREFERENCE",
   "SET_COMPANION_OVERLAY_PREFERENCE",
-  "GET_ANALYSIS_MODE_PREFERENCE",
-  "SET_ANALYSIS_MODE_PREFERENCE",
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
   "FETCH_SITE_DOCUMENT"
@@ -989,9 +985,7 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
     const tablessMessage = [
       "CHECK_SAVED_POLICIES_NOW",
       "GET_COMPANION_OVERLAY_PREFERENCE",
-      "SET_COMPANION_OVERLAY_PREFERENCE",
-      "GET_ANALYSIS_MODE_PREFERENCE",
-      "SET_ANALYSIS_MODE_PREFERENCE"
+      "SET_COMPANION_OVERLAY_PREFERENCE"
     ].includes(message.type);
     // The settings page is opened in a tab, so Chrome reports a tab for it as
     // it does for a content script; its address (one of this extension's own
@@ -1015,24 +1009,6 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
       (!hasExactKeys(message, ["type", "enabled"]) || typeof message.enabled !== "boolean")
     ) {
       return { ok: false, error: "Invalid companion overlay preference request" };
-    }
-    if (
-      ["GET_ANALYSIS_MODE_PREFERENCE", "SET_ANALYSIS_MODE_PREFERENCE"].includes(message.type) &&
-      !isTrustedExtensionPageSender(sender, runtimeId)
-    ) {
-      return { ok: false, error: "Analysis mode requires a trusted extension-page sender" };
-    }
-    if (
-      message.type === "GET_ANALYSIS_MODE_PREFERENCE" &&
-      !hasExactKeys(message, ["type"])
-    ) {
-      return { ok: false, error: "Invalid analysis mode preference request" };
-    }
-    if (
-      message.type === "SET_ANALYSIS_MODE_PREFERENCE" &&
-      (!hasExactKeys(message, ["type", "mode"]) || !["page", "cookies"].includes(message.mode))
-    ) {
-      return { ok: false, error: "Invalid analysis mode preference request" };
     }
     if (["CLEAR_NETWORK_ACTIVITY", "SAVE_OBSERVATION_SNAPSHOT"].includes(message.type)) {
       const validDocumentId =
@@ -1105,7 +1081,6 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         isPlainObject(indicator) &&
         (indicator.level === undefined || (typeof indicator.level === "string" && indicator.level.length <= 40)) &&
         (indicator.score === undefined || indicator.score === null || Number.isFinite(indicator.score)) &&
-        (indicator.label === undefined || (typeof indicator.label === "string" && indicator.label.length <= 240)) &&
         (indicator.source === undefined || (typeof indicator.source === "string" && indicator.source.length <= 40)) &&
         (indicator.title === undefined || (typeof indicator.title === "string" && indicator.title.length <= 512)) &&
         typeof indicator.documentFingerprint === "string" &&

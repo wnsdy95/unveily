@@ -58,13 +58,6 @@ import {
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
-import {
-  ANALYSIS_MODE_PREFERENCE_KEY,
-  DEFAULT_ANALYSIS_MODE,
-  loadAnalysisModePreference,
-  normalizeAnalysisModePreference,
-  saveAnalysisModePreference
-} from "./analysisModePreference.js";
 
 const MAX_REQUESTS_PER_TAB = 300;
 const MAX_COOKIES_PER_TAB = 120;
@@ -116,7 +109,7 @@ const NOTIFIED_POLICY_CHANGES_KEY = "notifiedPolicyChanges";
 const POLICY_CHECK_INTERVAL_MINUTES = 360;
 const POLICY_CHECK_INTERVAL_MS = POLICY_CHECK_INTERVAL_MINUTES * 60 * 1000;
 const EXPLICIT_INDICATOR_PRIORITY_MS = 5 * 60 * 1000;
-const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page", "popup-cookie"]);
+const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page"]);
 // The site's own privacy policy and terms, fetched for the popup (design §5).
 const siteDocuments = createSiteDocumentFetcher({
   currentTopDocument: (tabId) => getCurrentTabDocument(tabId)
@@ -152,8 +145,6 @@ let observationMatcher = createObservationMatcher(observationSettings);
 let observationRuntimeState = "initializing";
 let localStorageTrustedContextsOnly = false;
 let companionOverlayEnabled = false;
-let analysisModePreference = DEFAULT_ANALYSIS_MODE;
-let analysisModePreferenceWrite = Promise.resolve();
 const companionOverlayGenerationReady = reserveCompanionOverlayGeneration(
   chrome.storage.session
 ).catch(() => null);
@@ -2292,7 +2283,6 @@ async function initializeObservationRuntime() {
     // cannot be hidden from content scripts. Explicit page analysis remains available.
     applyObservationSettings({ enabled: false });
     companionOverlayEnabled = false;
-    analysisModePreference = DEFAULT_ANALYSIS_MODE;
     observationRuntimeState = "paused";
     pendingInitializationRequests.length = 0;
     initializationNavigationTabs.clear();
@@ -2315,13 +2305,6 @@ async function initializeObservationRuntime() {
       loadCompanionOverlayEnabled(chrome.storage.local).then((enabled) => {
         companionOverlayEnabled = enabled;
       }),
-      loadAnalysisModePreference()
-        .then((mode) => {
-          analysisModePreference = normalizeAnalysisModePreference(mode);
-        })
-        .catch(() => {
-          analysisModePreference = DEFAULT_ANALYSIS_MODE;
-        }),
       getLocalePreference()
     ]);
     await hydrateObservationState();
@@ -2415,11 +2398,6 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
       void companionOverlayRuntime.broadcast();
     }
   }
-  if (changes[ANALYSIS_MODE_PREFERENCE_KEY]) {
-    analysisModePreference = normalizeAnalysisModePreference(
-      changes[ANALYSIS_MODE_PREFERENCE_KEY].newValue
-    );
-  }
   if (changes.uiLocaleOverride) {
     // Open pages get the badge's words again, in the new language.
     void setLocalePreference(changes.uiLocaleOverride.newValue).then(() => {
@@ -2466,7 +2444,6 @@ function createRiskIndicator(indicator = {}) {
   return {
     level: normalizeRiskLevel(indicator.level),
     score: Number.isFinite(indicator.score) ? Math.max(0, Math.min(100, Math.round(indicator.score))) : null,
-    label: typeof indicator.label === "string" ? indicator.label.slice(0, 240) : "",
     source: typeof indicator.source === "string" ? indicator.source.slice(0, 40) : "unknown",
     title: "",
     url: normalizedUrl?.url || "",
@@ -2507,16 +2484,14 @@ function createRiskIndicatorFromPolicy(policyAnalysis, metadata = {}) {
     return createRiskIndicator({
       ...metadata,
       level: "unknown",
-      score: null,
-      label: policyAnalysis?.message || ""
+      score: null
     });
   }
 
   return createRiskIndicator({
     ...metadata,
     level: policyAnalysis.level,
-    score: policyAnalysis.score,
-    label: policyAnalysis.levelLabel || policyAnalysis.level
+    score: policyAnalysis.score
   });
 }
 
@@ -2778,31 +2753,6 @@ function ensureContentSenderSession(sender) {
   return touchSession(tabId) ? current : null;
 }
 
-function analysisModeStorageUnavailableResponse() {
-  return {
-    ok: false,
-    mode: DEFAULT_ANALYSIS_MODE,
-    code: "STORAGE_ISOLATION_UNAVAILABLE",
-    error: "Trusted local storage access is unavailable"
-  };
-}
-
-function queueAnalysisModePreferenceWrite(mode) {
-  const normalizedMode = normalizeAnalysisModePreference(mode);
-  const operation = analysisModePreferenceWrite.then(async () => {
-    const savedMode = await saveAnalysisModePreference(normalizedMode);
-    analysisModePreference = normalizeAnalysisModePreference(savedMode);
-    return analysisModePreference;
-  });
-  analysisModePreferenceWrite = operation.catch(() => undefined);
-  return operation;
-}
-
-async function currentAnalysisModePreference() {
-  await analysisModePreferenceWrite;
-  return normalizeAnalysisModePreference(analysisModePreference);
-}
-
 async function handleRuntimeMessage(message, sender, validation) {
   await observationStateReady;
 
@@ -2849,29 +2799,6 @@ async function handleRuntimeMessage(message, sender, validation) {
     companionOverlayEnabled = nextEnabled;
     if (changed) await companionOverlayRuntime.broadcast();
     return { ok: true, enabled: companionOverlayEnabled };
-  }
-
-  if (message?.type === "GET_ANALYSIS_MODE_PREFERENCE") {
-    if (!localStorageTrustedContextsOnly) return analysisModeStorageUnavailableResponse();
-    return {
-      ok: true,
-      mode: await currentAnalysisModePreference()
-    };
-  }
-
-  if (message?.type === "SET_ANALYSIS_MODE_PREFERENCE") {
-    if (!localStorageTrustedContextsOnly) return analysisModeStorageUnavailableResponse();
-    try {
-      const mode = await queueAnalysisModePreferenceWrite(message.mode);
-      return { ok: true, mode };
-    } catch {
-      return {
-        ok: false,
-        mode: await currentAnalysisModePreference(),
-        code: "STORAGE_FAILED",
-        error: "Analysis mode preference could not be saved"
-      };
-    }
   }
 
   if (message?.type === "GET_OBSERVATION_SETTINGS") {

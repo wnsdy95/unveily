@@ -231,7 +231,7 @@ test("the popup fits 400-440px, scrolls as a whole, and keeps a visible focus ri
   assert.doesNotMatch(bodyRule, /overflow:\s*hidden/);
   assert.match(appRule, /min-height:\s*600px/);
   assert.match(popupCss, /button:focus-visible,[\s\S]*?outline:\s*3px solid/);
-  // Level colours follow riskColor.js and the store listing.
+  // Level colours follow the store listing.
   assert.match(popupCss, /--low:\s*#2f7a4f;/);
   assert.match(popupCss, /--medium:\s*#b26a00;/);
   assert.match(popupCss, /--high:\s*#c0362c;/);

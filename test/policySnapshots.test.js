@@ -635,6 +635,37 @@ test("uses the browser-wide Web Lock when navigator.locks is available", async (
   }
 });
 
+test("without navigator.locks, storage tasks still run one at a time and a failure does not block the next", async () => {
+  const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+  Object.defineProperty(globalThis, "navigator", { configurable: true, value: {} });
+  try {
+    const order = [];
+    let releaseFirst;
+    const first = withPolicyStorageLock(async () => {
+      order.push("first start");
+      await new Promise((resolve) => {
+        releaseFirst = resolve;
+      });
+      order.push("first end");
+      throw new Error("first failed");
+    });
+    const second = withPolicyStorageLock(async () => {
+      order.push("second");
+      return "done";
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(order, ["first start"]);
+    releaseFirst();
+    await assert.rejects(first, /first failed/);
+    assert.equal(await second, "done");
+    assert.deepEqual(order, ["first start", "first end", "second"]);
+    await assert.rejects(() => withPolicyStorageLock(null), TypeError);
+  } finally {
+    if (navigatorDescriptor) Object.defineProperty(globalThis, "navigator", navigatorDescriptor);
+    else delete globalThis.navigator;
+  }
+});
+
 test("does not compare a different policy path merely because the origin matches", async () => {
   globalThis.chrome = {
     storage: {

@@ -356,9 +356,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
     state.runtimeMessages.some((message) =>
       [
         "GET_COMPANION_OVERLAY_PREFERENCE",
-        "SET_COMPANION_OVERLAY_PREFERENCE",
-        "GET_ANALYSIS_MODE_PREFERENCE",
-        "SET_ANALYSIS_MODE_PREFERENCE"
+        "SET_COMPANION_OVERLAY_PREFERENCE"
       ].includes(message.type)
     ),
     false
