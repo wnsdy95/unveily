@@ -49,3 +49,6 @@ snapshots/
 .cache/
 .tmp/
 tmp/
+
+# Local accuracy corpus (third-party policy texts; never committed)
+eval-data/
