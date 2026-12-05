@@ -207,3 +207,45 @@ test("documents reproducible allowlisted release packaging without treating it a
   assert.match(readme, /not yet a reviewed or published store release/);
   assert.match(manualTesting, /Extract the generated `dist\/unveily-<version>\.zip`/);
 });
+
+// R38 (final review): the docs describe today's findings, where custom vendor
+// rules are managed, and the sister domains in the store's own words.
+test("the README lists today's privacy and terms findings, not the old rule list", () => {
+  const section = readme.slice(readme.indexOf("**Reads each document on its own scale.**"), readme.indexOf("**Judges what the site does.**"));
+  assert.ok(section.length > 100, "the README describes how documents are read");
+  assert.doesNotMatch(section, /broad third-party sharing|overseas transfer, arbitration, liability limits/);
+  for (const finding of [
+    /sells? (?:your )?personal data|selling personal data/i,
+    /data brokers/,
+    /biometric/,
+    /indefinitely/,
+    /without notice/,
+    /personali[sz]ed ads/,
+    /AI/,
+    /class-action waiver/,
+    /company's (?:seat|home court)/,
+    /forfeit/,
+    /liability/,
+    /licen[cs]e/
+  ]) {
+    assert.match(section, finding);
+  }
+  assert.match(section, /not counted as risks|never count as risks|are not risks/);
+});
+
+test("privacy controls say custom vendor rules are managed in settings under Advanced", () => {
+  const section = privacy.slice(privacy.indexOf("## User controls"), privacy.indexOf("## Remote features"));
+  assert.match(section, /settings[^.]*Advanced[^.]*custom vendor rules|custom vendor rules[^.]*settings[^.]*Advanced/i);
+  assert.doesNotMatch(section, /⋯ menu[^.]*custom vendor rules/);
+  assert.match(section, /stop watching/i);
+});
+
+test("the store guide's host-permission and data-usage text name the sister domains", () => {
+  const hostRow = storeGuide.split("\n").find((line) => line.startsWith("| Host permissions"));
+  assert.ok(hostRow, "the store guide justifies host permissions");
+  assert.doesNotMatch(hostRow, /their own hosts/);
+  assert.match(hostRow, /own domain or a listed sister domain/);
+  const dataUsage = storeGuide.split("\n").find((line) => line.startsWith("**Data usage.**"));
+  assert.doesNotMatch(dataUsage, /go to that site and/);
+  assert.match(dataUsage, /own domain or a listed sister domain/);
+});

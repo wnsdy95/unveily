@@ -104,7 +104,7 @@ Markdown and JSON reports (the popup's ⋯ menu) are generated locally and downl
 
 ## User controls
 
-Users can pause passive observation globally, maintain a validated exact-origin exclusion list of up to 100 sites, and explicitly enable or disable the display-only page badge in settings. From the popup's ⋯ menu they can reset the active observation session, delete saved policy snapshots, and remove custom vendor rules. Invalid or over-limit exclusion input is rejected rather than silently broadened or truncated. Analysis of the current page's policy text remains available when passive observation is paused because it is initiated by the user.
+Users can pause passive observation globally, maintain a validated exact-origin exclusion list of up to 100 sites, and explicitly enable or disable the display-only page badge in settings. Settings also list the documents being watched, where users can stop watching any of them (which deletes its saved snapshot), and, under Advanced, add or remove custom vendor rules. From the popup's ⋯ menu they can reset the active observation session and stop watching the document that is open. Invalid or over-limit exclusion input is rejected rather than silently broadened or truncated. Analysis of the current page's policy text remains available when passive observation is paused because it is initiated by the user.
 
 ## Remote features
 
