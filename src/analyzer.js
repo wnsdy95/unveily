@@ -738,6 +738,12 @@ function tA(path, params = [], locale = analyzerLocale()) {
   return formatTemplate(String(template), params);
 }
 
+// Read-only access to the analyzer's own strings (e.g. "analysisTruncated")
+// for renderers outside this module, in the current locale.
+export function analyzerText(path, params = []) {
+  return tA(String(path || ""), Array.isArray(params) ? params : []);
+}
+
 function riskLevelLabel(level) {
   return tA(`riskLevels.${level}`);
 }

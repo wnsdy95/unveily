@@ -45,6 +45,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/popup.css",
   "src/popup.html",
   "src/popup.js",
+  "src/popupView.js",
   "src/publicSuffixRules.js",
   "src/report.js",
   "src/riskColor.js",
