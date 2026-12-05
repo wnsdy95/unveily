@@ -161,3 +161,27 @@ test("escapes page-controlled Markdown syntax in exported findings", () => {
   assert.doesNotMatch(markdown, /<img src=/);
   assert.match(markdown, /- Source: example\\\.com/);
 });
+
+test("keeps the triggering sentence of a policy risk next to its plain-language detail", () => {
+  const markdown = buildMarkdownReport(buildReportPayload({
+    source: { title: "Privacy Policy", url: "https://service.example.com/privacy" },
+    policyAnalysis: {
+      level: "high",
+      score: 85,
+      summary: "",
+      risks: [{
+        id: "sells_data",
+        severity: "high",
+        title: "Says it may sell your personal data",
+        detail: "Your information can be sold to other companies.",
+        advice: "Enter only the information this site really needs.",
+        evidence: "We sell personal information to data brokers."
+      }],
+      policySections: []
+    }
+  }));
+
+  assert.match(markdown, /Detail: Your information can be sold to other companies/);
+  assert.match(markdown, /Evidence: We sell personal information to data brokers/);
+  assert.match(markdown, /Advice: Enter only the information this site really needs/);
+});

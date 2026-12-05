@@ -16,19 +16,19 @@ import {
 import { classifyVendorHost } from "../src/vendorRules.js";
 import { setLocalePreference } from "../src/i18n.js";
 
-test("detects data categories and high-risk clauses", () => {
+test("detects data categories and user-hostile practices", () => {
   const result = analyzePolicy(`
     We collect your name, email, phone number, IP address, cookie identifiers, location, and payment information.
     We may share or transfer this information to third parties and partners for advertising and analytics.
-    Any dispute is subject to binding arbitration and class action waiver.
+    We sell personal information to data brokers.
   `);
 
   assert.equal(result.ok, true);
   assert.equal(result.level, "high");
   assert.ok(result.dataCategories.some((category) => category.id === "contact"));
   assert.ok(result.dataCategories.some((category) => category.id === "payment"));
-  assert.ok(result.risks.some((risk) => risk.id === "broad_data_sharing"));
-  assert.ok(result.risks.some((risk) => risk.id === "arbitration"));
+  assert.ok(result.risks.some((risk) => risk.id === "sells_data"));
+  assert.ok(result.risks.some((risk) => risk.id === "affiliate_marketing_sharing"));
   assert.ok(result.policySections.some((section) => section.id === "third_party" && section.found));
 });
 
@@ -42,8 +42,9 @@ test("handles Korean policy language", () => {
   assert.equal(result.ok, true);
   assert.ok(result.dataCategories.some((category) => category.id === "identity"));
   assert.ok(result.dataCategories.some((category) => category.id === "device"));
-  assert.ok(result.positives.some((item) => /삭제|탈퇴|delete|deletion/i.test(item)));
-  assert.ok(result.positives.some((item) => /보안|security/i.test(item)));
+  assert.ok(result.positives.some((item) => item.id === "rights_explained"));
+  assert.ok(result.risks.some((risk) => risk.id === "retention_vague"));
+  assert.equal(result.level, "medium");
 });
 
 test("rejects empty text", () => {
@@ -521,20 +522,23 @@ test("prefers IP country code when provided for jurisdiction", () => {
 test("requires sharing target and action in the same non-negated context", () => {
   const servicePurpose = analyzePolicy("We collect your email to provide the service.");
   const separatedSignals = analyzePolicy(
-    "We collect your email. We work with third parties. We provide a reliable service to customers."
+    "We collect your email. We work with advertisers. We provide a reliable service to customers."
   );
   const negativeDisclosure = analyzePolicy(
-    "We do not sell or share personal information with third parties."
+    "We do not sell or share personal information with advertisers."
   );
   const positiveDisclosure = analyzePolicy(
-    "We may share personal information with third parties for advertising."
+    "We may share personal information with advertisers for their own marketing."
   );
+  const hasRisk = (result, id) => result.risks.some((risk) => risk.id === id);
 
   assert.equal(servicePurpose.ok, true);
-  assert.equal(servicePurpose.risks.some((risk) => risk.id === "broad_data_sharing"), false);
-  assert.equal(separatedSignals.risks.some((risk) => risk.id === "broad_data_sharing"), false);
-  assert.equal(negativeDisclosure.risks.some((risk) => risk.id === "broad_data_sharing"), false);
-  assert.equal(positiveDisclosure.risks.some((risk) => risk.id === "broad_data_sharing"), true);
+  assert.deepEqual(servicePurpose.risks, []);
+  assert.deepEqual(separatedSignals.risks, []);
+  assert.equal(hasRisk(negativeDisclosure, "ad_partner_sharing"), false);
+  assert.equal(hasRisk(negativeDisclosure, "sells_data"), false);
+  assert.ok(negativeDisclosure.positives.some((item) => item.id === "no_sale"));
+  assert.equal(hasRisk(positiveDisclosure, "ad_partner_sharing"), true);
 });
 
 test("preserves a positive sharing action after a separately negated action", () => {
@@ -542,46 +546,51 @@ test("preserves a positive sharing action after a separately negated action", ()
     "We collect email. We do not sell and may share personal information with third parties for advertising."
   );
   const korean = analyzePolicy(
-    "회사는 이메일을 수집합니다. 개인정보를 판매하지 않으며 제3자와 공유합니다."
+    "회사는 이메일을 수집합니다. 개인정보를 판매하지 않으며 광고주에게 제공합니다."
   );
 
-  assert.equal(english.risks.some((risk) => risk.id === "broad_data_sharing"), true);
-  assert.equal(korean.risks.some((risk) => risk.id === "broad_data_sharing"), true);
+  assert.equal(english.risks.some((risk) => risk.id === "affiliate_marketing_sharing"), true);
+  assert.equal(english.risks.some((risk) => risk.id === "sells_data"), false);
+  assert.equal(korean.risks.some((risk) => risk.id === "ad_partner_sharing"), true);
+  assert.equal(korean.risks.some((risk) => risk.id === "sells_data"), false);
 });
 
 test("keeps a wrapped sharing sentence in one risk context", () => {
   const result = analyzePolicy(
-    "We collect email.\nWe may share personal information\nwith third parties for advertising."
+    "We collect email.\nWe may share personal information\nwith advertisers for their own marketing."
   );
 
-  assert.equal(result.risks.some((risk) => risk.id === "broad_data_sharing"), true);
+  assert.equal(result.risks.some((risk) => risk.id === "ad_partner_sharing"), true);
 });
 
-test("does not treat child-protection negations as high-risk child collection", () => {
+test("does not treat children's-privacy sections as risks", () => {
   const english = analyzePolicy(
     "We do not knowingly collect personal information from children under 13."
   );
   const korean = analyzePolicy(
     "회사는 만 14세 미만 아동의 개인정보를 수집하지 않습니다."
   );
-  const actualCollection = analyzePolicy(
-    "We knowingly collect personal information from children under 13."
+  const guardianConsent = analyzePolicy(
+    "회사는 만 14세 미만 아동의 개인정보를 처리하는 경우 법정대리인의 동의를 받습니다."
   );
 
-  assert.equal(english.risks.some((risk) => risk.id === "children"), false);
-  assert.equal(korean.risks.some((risk) => risk.id === "children"), false);
-  assert.equal(actualCollection.risks.some((risk) => risk.id === "children"), true);
+  for (const result of [english, korean, guardianConsent]) {
+    assert.equal(result.ok, true);
+    assert.deepEqual(result.risks, []);
+    assert.equal(result.level, "low");
+  }
 });
 
-test("keeps a high-severity finding from producing an overall low level", () => {
+test("makes any high-severity finding an overall high level", () => {
   const result = analyzePolicy(
-    "We may share personal information with third parties."
+    "We sell personal information to data brokers."
   );
 
   assert.equal(result.risks[0].severity, "high");
   assert.equal(result.overallSeverity, "high");
-  assert.notEqual(result.level, "low");
-  assert.match(result.summary, /Caution|High|주의|높음/);
+  assert.equal(result.level, "high");
+  assert.equal(result.score, 85);
+  assert.match(result.summary, /High|높음/);
 });
 
 test("returns an explicit unknown state for ordinary non-policy page text", () => {
@@ -779,8 +788,9 @@ test("recognizes request-style privacy rights and Korean liability disclaimers",
 
   assert.equal(deletionRight.status, "analyzed");
   assert.equal(combinedRights.status, "analyzed");
+  assert.ok(combinedRights.positives.some((item) => item.id === "rights_explained"));
+  // Liability clauses are judged by the terms rules (separate model), not here.
   assert.equal(koreanLiability.status, "analyzed");
-  assert.equal(koreanLiability.risks.some((risk) => risk.id === "liability_limit"), true);
 });
 
 test("does not treat account-help imperatives as privacy rights or data practices", () => {
@@ -1065,44 +1075,29 @@ test("does not equate every America or Europe timezone with US or EU jurisdictio
   assert.equal(detectJurisdiction({ timeZone: "Europe/Paris" }).code, "GDPR");
 });
 
-test("distinguishes user account closure from provider termination discretion", () => {
-  const userClosure = analyzePolicy(
-    "Terms of Service. You may terminate your account at any time."
-  );
-  const providerTermination = analyzePolicy(
-    "Terms of Service. We may suspend or terminate your account at our discretion."
-  );
-  const conditionalProviderTermination = analyzePolicy(
-    "Terms of Service. If you violate these terms, we may terminate your account."
-  );
-  const negatedProviderTermination = analyzePolicy(
-    "Terms of Service. We will not terminate your account without cause."
-  );
+test("detects personalised advertising only when it is not negated", () => {
   const noTargetedAds = analyzePolicy(
     "Privacy Policy. We collect email. We do not use personalized ads or targeted advertising."
   );
   const targetedAds = analyzePolicy(
     "Privacy Policy. We collect email. We use personalized ads for marketing."
   );
-  const koreanUserClosure = analyzePolicy(
-    "서비스 약관. 회원은 서비스 계정을 언제든지 해지할 수 있습니다."
+  const koreanNoTargetedAds = analyzePolicy(
+    "개인정보 처리방침. 회사는 이메일을 수집합니다. 회사는 맞춤형 광고를 위한 행태정보를 수집하지 않습니다."
   );
-  const koreanProviderTermination = analyzePolicy(
-    "서비스 약관. 회사는 위반 시 회원 계정을 해지할 수 있습니다."
+  const koreanTargetedAds = analyzePolicy(
+    "개인정보 처리방침. 회사는 이메일을 수집합니다. 회사는 맞춤형 광고를 위해 행태정보를 수집합니다."
   );
-  const koreanNegatedTermination = analyzePolicy(
-    "서비스 약관. 회사는 정당한 사유 없이 회원 계정을 해지하지 않습니다."
+  const optOutOnly = analyzePolicy(
+    "Privacy Policy. We collect email. Your browser can send a signal to opt out of targeted advertising."
   );
 
-  assert.equal(userClosure.risks.some((risk) => risk.id === "account_termination"), false);
-  assert.equal(providerTermination.risks.some((risk) => risk.id === "account_termination"), true);
-  assert.equal(conditionalProviderTermination.risks.some((risk) => risk.id === "account_termination"), true);
-  assert.equal(negatedProviderTermination.risks.some((risk) => risk.id === "account_termination"), false);
   assert.equal(noTargetedAds.risks.some((risk) => risk.id === "behavioral_ads"), false);
   assert.equal(targetedAds.risks.some((risk) => risk.id === "behavioral_ads"), true);
-  assert.equal(koreanUserClosure.risks.some((risk) => risk.id === "account_termination"), false);
-  assert.equal(koreanProviderTermination.risks.some((risk) => risk.id === "account_termination"), true);
-  assert.equal(koreanNegatedTermination.risks.some((risk) => risk.id === "account_termination"), false);
+  assert.equal(targetedAds.level, "medium");
+  assert.equal(koreanNoTargetedAds.risks.some((risk) => risk.id === "behavioral_ads"), false);
+  assert.equal(koreanTargetedAds.risks.some((risk) => risk.id === "behavioral_ads"), true);
+  assert.equal(optOutOnly.risks.some((risk) => risk.id === "behavioral_ads"), false);
 });
 
 test("separates consent tracking before and after a known choice time", () => {
@@ -1483,25 +1478,27 @@ test("does not turn negated or concrete policy safeguards into risks", () => {
     회사는 강제 중재를 요구하지 않습니다.
   `);
 
-  for (const riskId of ["overseas_transfer", "arbitration", "retention_unclear", "security_vague"]) {
-    assert.equal(result.risks.some((risk) => risk.id === riskId), false, riskId);
-  }
-  for (const riskId of ["overseas_transfer", "arbitration", "retention_unclear"]) {
-    assert.equal(korean.risks.some((risk) => risk.id === riskId), false, riskId);
-  }
+  assert.deepEqual(result.risks, []);
+  assert.equal(result.level, "low");
+  assert.deepEqual(korean.risks, []);
+  assert.equal(korean.level, "low");
 });
 
-test("keeps genuine unclear retention, vague security, transfer, and arbitration risks", () => {
-  const result = analyzePolicy(`
+test("flags vague retention but not mandated transfer or security sections", () => {
+  const vague = analyzePolicy(`
     Privacy Policy. We collect email and retain it as long as necessary.
     We use reasonable security measures.
     We may transfer personal information outside your country.
-    Disputes are subject to binding arbitration and a class action waiver.
+  `);
+  const concreteElsewhere = analyzePolicy(`
+    Privacy Policy. We collect email and retain it as long as necessary.
+    Account data is deleted 30 days after you close your account.
   `);
 
-  for (const riskId of ["retention_unclear", "security_vague", "overseas_transfer", "arbitration"]) {
-    assert.equal(result.risks.some((risk) => risk.id === riskId), true, riskId);
-  }
+  assert.deepEqual(vague.risks.map((risk) => risk.id), ["retention_vague"]);
+  assert.equal(vague.level, "medium");
+  assert.deepEqual(concreteElsewhere.risks, []);
+  assert.ok(concreteElsewhere.positives.some((item) => item.id === "concrete_retention"));
 });
 
 test("leaves events within one second of a consent choice unclassified", () => {
@@ -1662,12 +1659,16 @@ test("bounds attacker-controlled policy text and avoids repeated-token regex den
 
 test("keeps policy-change matching local while preserving normal clause detection", () => {
   const localClause = analyzePolicy(
-    "Privacy Policy. We collect personal data. We may change these terms after giving notice."
+    "Privacy Policy. We collect personal data. We may change this policy at any time without notice."
   );
   const distantTokens = analyzePolicy(
-    `Privacy Policy. We collect personal data. change ${"unrelated filler ".repeat(30)} terms.`
+    `Privacy Policy. We collect personal data. We may change ${"unrelated filler ".repeat(30)} this policy without notice.`
+  );
+  const withNotice = analyzePolicy(
+    "Privacy Policy. We collect personal data. We may change this policy after giving notice."
   );
 
-  assert.equal(localClause.risks.some((risk) => risk.id === "policy_change"), true);
-  assert.equal(distantTokens.risks.some((risk) => risk.id === "policy_change"), false);
+  assert.equal(localClause.risks.some((risk) => risk.id === "change_without_notice"), true);
+  assert.equal(distantTokens.risks.some((risk) => risk.id === "change_without_notice"), false);
+  assert.equal(withNotice.risks.some((risk) => risk.id === "change_without_notice"), false);
 });

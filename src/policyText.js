@@ -26,9 +26,26 @@ function isTitleCase(text) {
     TITLE_FUNCTION_WORDS.has(word.toLowerCase()) || !/^[A-Za-z]/u.test(word) || /^[A-Z]/u.test(word));
 }
 
+// A subject followed within two words by a data-practice verb reads as a
+// statement ("WE SELL YOUR DATA", "We May Share Your Data"), however it is
+// capitalised or numbered. Section titles put the verb after the object
+// ("Information We Collect") or behind How/What ("How We Use Your Information").
+const DATA_PRACTICE_VERB = String.raw`(?:sell|sells|sold|selling|share|shares|shared|sharing|disclose|discloses|disclosed|transfer|transfers|transferred|collect|collects|collected|use|uses|used|keep|keeps|kept|retain|retains|retained|store|stores|stored|process|processes|processed|provide|provides|provided|rent|rents|rented|trade|trades|traded)`;
+const ENGLISH_STATEMENT = new RegExp(
+  String.raw`^(?:we|our\s+company|the\s+company|you\s+agree)(?:\s+[\w'’-]+){0,2}?\s+${DATA_PRACTICE_VERB}\b`,
+  "iu"
+);
+const KOREAN_STATEMENT = /^(?:회사는|당사는|회사가)\s.*(?:판매|공유|제공|수집|이용|보관|보유|이전|처리|임대)/u;
+
+function readsAsStatement(text) {
+  const body = text.replace(/^(?:\d+(?:\.\d+)*[.)]?|[①-⑳]|[-•·*])\s*/u, "");
+  return ENGLISH_STATEMENT.test(body) || KOREAN_STATEMENT.test(body);
+}
+
 export function isHeadingLike(line) {
   const text = String(line ?? "").trim();
   if (!text) return false;
+  if (readsAsStatement(text)) return false;
   if (/^제\s*\d+\s*(?:조|장|절)\s*[(（]/u.test(text) && !/[.。]$/u.test(text)) return true;
   if (/^table of contents$/iu.test(text)) return true;
   if (/^\d+(?:\.\d+)*[.)]?\s+\S/u.test(text) && text.length <= 60 && !/[.。]$/u.test(text)) return true;
@@ -61,16 +78,19 @@ const NEGATION_PATTERNS = [
 
 // Clause boundaries: ; and :, a comma before a new subject or conjunction,
 // and/but/however/while/whereas before a new subject or negation, Korean
-// 다만/그러나/하지만/반면, and Korean connective endings that close a negated
-// clause (않고, 않으며, 않지만, 않으나). "없이" is not a negator: "동의 없이
-// 제공합니다" states that data is provided.
+// 다만/그러나/하지만/반면, Korean connective endings that close a negated
+// clause (않고, 않으며, 않지만, 않으나), and the affirmative connectives
+// …하며/…되며/…이며/…있으며 (so "처리하며, … 포함되지 않아요" keeps the first
+// clause affirmative). "없이" is not a negator: "동의 없이 제공합니다" states
+// that data is provided.
 const CLAUSE_BOUNDARY = new RegExp([
   "\\s*[;:]\\s*",
   ",\\s*(?=(?:we|you|our|they|it|the|this|these|those|and|but|however|while|whereas)\\b)",
   "\\s+(?:and|or)\\s+(?=(?:we|you|they|it|do|does|will|may|can)\\b)",
   "\\s*\\b(?:but|however|while|whereas)\\b\\s*",
   "\\s*(?:다만|그러나|하지만|반면)\\s*",
-  "(?<=않고|않으며|않지만|않으나)\\s+"
+  "(?<=않고|않으며|않지만|않으나)\\s+",
+  "(?<=(?:하|되|이|있으)며)[,，]?\\s+"
 ].join("|"), "giu");
 
 function splitClauses(text) {

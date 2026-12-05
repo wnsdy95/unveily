@@ -237,6 +237,7 @@ function renderAnalysis(
                 <span>${severityLabel(risk.severity)}</span>
               </div>
               ${risk.evidence ? `<blockquote>${escapeHtml(risk.evidence)}</blockquote>` : ""}
+              ${risk.detail ? `<p>${escapeHtml(risk.detail)}</p>` : ""}
               <p>${risk.advice}</p>
             </article>
           `
@@ -245,7 +246,7 @@ function renderAnalysis(
     : `<p class="empty">${t("noPolicyRisks")}</p>`;
 
   const positives = analysis.positives.length
-    ? analysis.positives.map((item) => `<li>${item}</li>`).join("")
+    ? analysis.positives.map((item) => `<li>${escapeHtml(item.title || item.id || "")}</li>`).join("")
     : `<li>${t("noPositiveSignals")}</li>`;
   const policyEvidenceSection = renderPolicyEvidence(analysis.policySections || []);
   const networkSection = networkAnalysis ? renderNetworkAnalysis(networkAnalysis) : "";

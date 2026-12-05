@@ -104,10 +104,9 @@ function markdownFindings(findings, emptyMessage) {
     .map((finding) => {
       const severity = finding.severity ? ` (${finding.severity})` : "";
       const detail = finding.detail || finding.evidence || "";
-      const advice = finding.advice ? `\n  - Advice: ${finding.advice}` : "";
-      return `- ${markdownInline(finding.title || finding.id)}${markdownInline(severity)}\n  - Detail: ${markdownInline(detail)}${
-        advice ? `\n  - Advice: ${markdownInline(finding.advice)}` : ""
-      }`;
+      const evidence = finding.detail && finding.evidence ? `\n  - Evidence: ${markdownInline(finding.evidence)}` : "";
+      const advice = finding.advice ? `\n  - Advice: ${markdownInline(finding.advice)}` : "";
+      return `- ${markdownInline(finding.title || finding.id)}${markdownInline(severity)}\n  - Detail: ${markdownInline(detail)}${evidence}${advice}`;
     })
     .join("\n");
 }

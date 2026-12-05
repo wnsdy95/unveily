@@ -95,10 +95,36 @@ test("isHeadingLike keeps Title Case section titles", () => {
     "Your Rights", "Your Privacy Rights", "Your Choices", "Our Commitment", "Use of Information",
     "Data We Collect", "Information You Provide", "Information We Share"
   ]) assert.equal(isHeadingLike(h), true, h);
-  // All-caps lines are treated as Title Case, so this is a heading (pinned behaviour).
-  assert.equal(isHeadingLike("WE SELL YOUR DATA"), true);
+  // An all-caps or Title Case statement is not a heading (R6): see below.
+  assert.equal(isHeadingLike("WE SELL YOUR DATA"), false);
   assert.equal(isHeadingLike("We sell your data to third parties"), false);
   assert.equal(isHeadingLike("We collect your email address"), false);
   assert.equal(isHeadingLike("Children's Privacy"), true);
   assert.equal(isHeadingLike("Contact us"), true);
+});
+
+test("isHeadingLike does not let capitalised statements pass as headings", () => {
+  for (const h of [
+    "Information We Collect", "How We Share Your Information", "How We Use Your Information",
+    "Your Rights", "Data We Collect", "Information You Provide", "Children's Privacy", "Contact us",
+    "YOUR RIGHTS", "HOW WE USE YOUR INFORMATION"
+  ]) assert.equal(isHeadingLike(h), true, h);
+  for (const s of [
+    "WE SELL YOUR DATA", "We Sell Your Data To Meta", "WE SHARE YOUR INFORMATION WITH ADVERTISERS",
+    "We May Sell Your Data", "Our Company Shares Your Data", "You Agree To Share Your Data",
+    "3. We Sell Your Data", "1. 회사는 개인정보를 판매함"
+  ]) assert.equal(isHeadingLike(s), false, s);
+});
+
+test("isNegatedMatch splits Korean affirmative connectives (…하며, …되며, …있으며)", () => {
+  const toss = "토스는 필요한 최소한의 행태정보만 처리하며, 민감한 정보는 포함되지 않아요.";
+  assert.equal(at(toss, "처리"), false);
+  assert.equal(at(toss, "포함"), true);
+  const model = "회사는 로그인 유지를 위한 필수 쿠키만 사용하며 맞춤형 광고를 위한 행태정보를 수집하지 않습니다.";
+  assert.equal(at(model, "사용"), false);
+  assert.equal(at(model, "맞춤형"), true);
+  const both = "회사는 개인정보를 수집하고 있으며, 제3자에게 제공하지 아니하며 판매하지 않습니다.";
+  assert.equal(at(both, "수집"), false);
+  assert.equal(at(both, "제공"), true);
+  assert.equal(at(both, "판매"), true);
 });
