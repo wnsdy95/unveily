@@ -1608,6 +1608,186 @@
    "level": "low",
    "risk": "none",
    "source": "fix-4"
+  },
+  {
+   "text": "We use your fingerprint to verify your identity on your device and retain it for 2 years.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-5"
+  },
+  {
+   "text": "We keep your fingerprint data to authenticate you on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-5"
+  },
+  {
+   "text": "Your fingerprint data is retained to verify you on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-5"
+  },
+  {
+   "text": "Face data is collected when you log in on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-5"
+  },
+  {
+   "text": "When you sign in on your device, we record your fingerprint and store it.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-5"
+  },
+  {
+   "text": "Your face data is stored in our database and matched when you log in on your phone.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "review-5"
+  },
+  {
+   "text": "Biometric data you register on your device is uploaded to our servers.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "The company collects your fingerprint when you log in on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "Your fingerprint is verified on your device and we keep it for two years.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "Your fingerprint is verified on your device and we retain a copy for two years.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "Fingerprints are collected when you sign in on your phone.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "Your face scan may be retained after you verify your identity on your phone.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "Face data is saved to our cloud when you log in on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "We process your fingerprint to authenticate you on your device.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "We use your fingerprint to verify you on your device and never share it with third parties.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "회사는 로그인 시 휴대폰에서 지문 정보를 수집합니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "지문 정보는 휴대폰에서 수집되어 회사에 보관됩니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "회사는 생체 인증을 위해 지문 정보를 수집하고 휴대폰에 저장합니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "We use your fingerprint only to unlock the app on your device; it never leaves your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "We use your fingerprint to verify you on your device; we never receive it.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "We use your face data to authenticate you on your device and do not store it.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "If you enable fingerprint login on your device, we store your fingerprint template only on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "Your fingerprint is collected and stored locally on your device when you sign in.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "We use the fingerprint sensor on your phone to let you log in.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "We allow you to use your fingerprint to sign in on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "회사는 지문 정보를 휴대폰에만 저장합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "회사는 생체 인증 시 지문 정보를 수집하거나 보관하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
+  },
+  {
+   "text": "휴대폰에서 생체 인증을 할 때 얼굴 인식 정보도 수집합니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "휴대폰에서 인식된 지문 정보는 회사가 수집하여 보관합니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "fix-5"
+  },
+  {
+   "text": "휴대폰에서 인식된 지문 정보는 회사가 수집하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5"
   }
  ]
 }

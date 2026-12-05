@@ -815,22 +815,74 @@ const POLICY_OBJECT = /\b(?:policy|policies|statement|terms|agreement)\b|\b(?:pr
 // counts after a sign-in or matching word ("fingerprint login on your device",
 // "verified on your device", "the fingerprint sensor on your phone"), but not
 // as "… on our servers, not on your device" or "by your phone number".
-const ON_DEVICE_BIOMETRIC = /\bTouch\s+ID\b|\bFace\s+ID\b|\bon-device\b|\b(?:log\s*in|login|sign\s*in|unlock\w*|authenticat\w*|verif\w*|sensor|registered|matched)\b[^.;:]{0,40}(?<!\b(?:not|than)\s+)\b(?:on|by)\s+your\s+(?:device|phone)\b(?!\s+(?:number|carrier|provider|bill|plan))|\b(?:stays?|remains?|stored|kept|processed|saved)\s+(?:only\s+)?(?:locally|on\s+(?:your|the)\s+(?:device|phone))\b|\bnever\s+leaves\s+your\s+(?:device|phone)\b|FIDO|생체\s*(?:정보\s*)?인증|인증\s*수단|간편\s*(?:인증|로그인)|잠금\s*해제|(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|에|의)/iu;
-const REACHES_COMPANY = /\b(?:our|its)\s+(?:servers?|systems?)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|\b(?:collected|obtained|received|gathered|acquired|accessed|captured)\s+by\s+us\b|서버|전송|공유|제\s*3\s*자/giu;
+const STAYS_ON_DEVICE = /\b(?:stays?|remains?|stored|kept|processed|saved)\s+(?:only\s+)?(?:locally|on\s+(?:your|the)\s+(?:device|phone))\b|\bnever\s+leaves\s+your\s+(?:device|phone)\b/iu;
+const ON_DEVICE_BIOMETRIC = new RegExp(String.raw`\bTouch\s+ID\b|\bFace\s+ID\b|\bon-device\b|\b(?:log\s*in|login|sign\s*in|unlock\w*|authenticat\w*|verif\w*|sensor|registered|matched)\b[^.;:]{0,40}(?<!\b(?:not|than)\s+)\b(?:on|by)\s+your\s+(?:device|phone)\b(?!\s+(?:number|carrier|provider|bill|plan))|${STAYS_ON_DEVICE.source}|FIDO|생체\s*(?:정보\s*)?인증|인증\s*수단|간편\s*(?:인증|로그인)|잠금\s*해제|(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|에|의)`, "iu");
+const REACHES_COMPANY = /\b(?:our|its|the\s+company['’]s)\s+(?:servers?|systems?|databases?|cloud|data\s*cent(?:er|re)s?|records)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|\b(?:collected|obtained|received|gathered|acquired|accessed|captured)\s+by\s+us\b|서버|데이터\s*베이스|전송|공유|제\s*3\s*자/giu;
 // "we do not transmit it to our servers" / "서버로 전송되지 않습니다" deny the upload.
 function reachesCompany(sentence) {
   return Array.from(sentence.matchAll(REACHES_COMPANY)).slice(0, MAX_RULE_MATCHES_PER_PATTERN)
     .some((reach) => !isNegatedMatch(sentence, reach.index));
 }
-// "We collect the fingerprints registered on your device": the company takes
-// the biometric itself (the verb's object, with no "when/if" clause between),
-// whatever the device does. "We only receive a token when your fingerprint is
-// verified" does not count.
-const COMPANY_TAKES_BEFORE = /\bwe\b(?:\s+[\w'’-]+){0,3}?\s+(?:collect|collects|obtain|obtains|receive|receives|gather|gathers|acquire|acquires|access|capture|captures|have\s+access\s+to)\b(?:\s+(?!(?:when|whenever|if|after|once|while|because|unless|until|so)\b)[\w'’-]+){0,5}?\s*$/iu;
-function companyTakesBiometric(sentence, match) {
+// The company handling the biometric itself keeps the rule on, whatever
+// on-device wording sits beside it. Each signal counts only in a clause that
+// is not negated ("we do not store it", "회사는 이를 저장하지 않습니다"):
+// - we / the company + collect, keep, retain, store, record, process, save,
+//   upload … with the biometric as the object ("we record your fingerprint",
+//   "We collect the fingerprints registered on your device"). No when/if
+//   clause may sit between ("We only receive a token when your fingerprint
+//   is verified"), and "we let you …" is the user's act;
+// - after the biometric, "… and we keep it / retain a copy";
+// - passive "is collected / retained / stored / kept / recorded / saved /
+//   uploaded / processed";
+// - Korean: the biometric as the object of 수집·보관·보유·저장·기록·처리·
+//   업로드·전송하 ("지문 정보를/도 수집합니다", "지문 정보는 회사가
+//   수집하여"), or "회사에 보관됩니다";
+// - our servers / database / cloud, 서버, 데이터베이스 (REACHES_COMPANY).
+// Keeping it on the device is not company handling: "is stored only on your
+// device", "is collected and stored locally", "we keep your face data only on
+// your device", "휴대폰에만 저장합니다". "use" is the vaguest verb: it does
+// not count for a device feature ("use the fingerprint sensor / fingerprint
+// login") or when the sentence also says the biometric stays on the device or
+// that the company does not receive it ("…; it never leaves your device",
+// "…; we never receive it", "… and do not store it").
+const COMPANY_SUBJECT = String.raw`\b(?:we|the\s+company|our\s+company)\b(?:\s+(?!(?:you|users?)\b)[\w'’-]+){0,3}?\s+`;
+const COMPANY_KEEPING_VERB = String.raw`(?:collect|obtain|receive|gather|acquire|capture|keep|retain|store|record|process|save|upload|hold)(?:s|es|ed|d)?|kept|held`;
+const COMPANY_TAKES_BEFORE = new RegExp(String.raw`${COMPANY_SUBJECT}(${COMPANY_KEEPING_VERB}|(?:use|access)(?:s|es|ed|d)?|have\s+access\s+to)\b(?:\s+(?!(?:when|whenever|if|after|once|while|because|unless|until|so)\b)[\w'’-]+){0,5}?\s*$`, "iu");
+const COMPANY_KEEPS_IT = new RegExp(String.raw`${COMPANY_SUBJECT}(${COMPANY_KEEPING_VERB})\s+(?:it|them|a\s+copy|copies)\b`, "giu");
+const PASSIVE_HANDLING = /\b(?:is|are|was|were|be|been|being)\s+(?:(?:also|then|first|\w+ly)\s+)?(?:collected|retained|stored|kept|recorded|saved|uploaded|processed)\b/giu;
+const DEVICE_KEEPING_VERB = /^(?:stor|keep|kept|retain|process|sav|hold|held|record)/iu;
+const KEPT_ON_DEVICE = /^(?:\s+(?:data|templates?|information|scans?|images?|geometry|patterns?))?(?:,?\s+(?:and|or)\s+(?:\w+ly\s+)?\w+ed)*\s+(?:(?:only|solely|entirely|exclusively|securely|safely|encrypted|temporarily)\s+)*(?:locally\b|on-device\b|(?:on|in|within|inside|by)\s+(?:your|the)\s+(?:own\s+)?(?:device|i?phone|smartphone|handset)\b)/iu;
+const DEVICE_FEATURE_AFTER = /^s?\s+(?:sensors?|readers?|scanners?|log-?in|sign-?in|unlock\w*|authentication|verification|recognition\s+(?:feature|function|technology)|ID)\b/iu;
+const COMPANY_RECEIPT = new RegExp(String.raw`${COMPANY_SUBJECT}(?:${COMPANY_KEEPING_VERB}|see|sees|access|have\s+access\s+to)\b|\b(?:(?:do|does|did|will|would)(?:\s+not|n['’]t)|cannot|never)\s+(?:${COMPANY_KEEPING_VERB}|see|access)\b|\b(?:sent|shared|transmitted|uploaded|given|disclosed|provided)\s+(?:to|with)\s+us\b|\bour\s+(?:servers?|databases?|cloud)\b`, "giu");
+const KO_HANDLING_AFTER = /^\s*(?:을|를|도|(?:은|는)\s*(?:회사|당사)(?:가|에서))\s*((?:[^\s.]{1,20}\s+){0,3}?)(수집|보관|보유|저장|기록|처리|업로드|전송)(?:하|합|할|한|해|했)/u;
+const KO_DEVICE_PLACE = /(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|안)?\s*(?:에만|에서만|에|에서)\s*(?:[^\s.]{1,20}\s+)?$/u;
+const KO_PASSIVE_COMPANY = /(?:회사|당사)\s*(?:의\s*)?(?:(?:서버|시스템|데이터\s*베이스|DB)\s*)?(?:에\s*의해|에게|에서|에|로|으로)\s*(?:[^\s.]{1,20}\s+){0,2}?(?:수집|보관|보유|저장|기록|전달|제공)(?:되|됩|된|돼)/gu;
+
+function anyMatch(sentence, pattern, test) {
+  return Array.from(sentence.matchAll(pattern)).slice(0, MAX_RULE_MATCHES_PER_PATTERN).some(test);
+}
+
+function companyHandlesBiometric(sentence, match) {
+  const end = match.index + match[0].length;
+  const unnegated = (index) => !isNegatedMatch(sentence, index);
   const before = sentence.slice(Math.max(0, match.index - 120), match.index);
   const taken = COMPANY_TAKES_BEFORE.exec(before);
-  return Boolean(taken) && !isNegatedMatch(sentence, match.index - before.length + taken.index);
+  if (taken && unnegated(match.index - before.length + taken.index)) {
+    const verb = taken[1];
+    const after = sentence.slice(end, end + 80);
+    const keptOnDevice = DEVICE_KEEPING_VERB.test(verb) && KEPT_ON_DEVICE.test(after);
+    const weakUse = /^use/iu.test(verb) && (DEVICE_FEATURE_AFTER.test(after) || STAYS_ON_DEVICE.test(sentence) ||
+      anyMatch(sentence, COMPANY_RECEIPT, (found) => !unnegated(found.index)));
+    if (!keptOnDevice && !weakUse) return true;
+  }
+  if (anyMatch(sentence, COMPANY_KEEPS_IT, (found) => found.index >= end && unnegated(found.index) &&
+    !(DEVICE_KEEPING_VERB.test(found[1]) && KEPT_ON_DEVICE.test(sentence.slice(found.index + found[0].length, found.index + found[0].length + 80))))) return true;
+  if (anyMatch(sentence, PASSIVE_HANDLING, (found) => unnegated(found.index) &&
+    !KEPT_ON_DEVICE.test(sentence.slice(found.index + found[0].length, found.index + found[0].length + 80)))) return true;
+  const koHandled = KO_HANDLING_AFTER.exec(sentence.slice(end, end + 120));
+  if (koHandled && unnegated(end + koHandled[0].length - 1) &&
+    !(KO_DEVICE_PLACE.test(koHandled[1]) && !/수집|업로드|전송/u.test(koHandled[2]))) return true;
+  return anyMatch(sentence, KO_PASSIVE_COMPANY, (found) => unnegated(negationIndex(found)));
 }
 // "device fingerprint", "fingerprint of your browser": the device word must
 // modify the fingerprint itself, not just appear nearby ("a fingerprint
@@ -894,7 +946,7 @@ const PRIVACY_RISK_RULES = [
       /(?:생체\s*(?:인식\s*)?(?:정보|데이터|특징\s*정보)|얼굴\s*(?:인식|특징)\s*(?:정보|데이터)|안면\s*(?:인식\s*)?(?:정보|데이터)|지문\s*(?:인식\s*)?정보|홍채\s*(?:인식\s*)?정보|정맥\s*(?:인식\s*)?정보|성문\s*정보|키\s*입력\s*(?:패턴|정보|기록)|키스트로크)/gu
     ],
     accept: (sentence, match) => {
-      if (ON_DEVICE_BIOMETRIC.test(sentence) && !reachesCompany(sentence) && !companyTakesBiometric(sentence, match)) return false;
+      if (ON_DEVICE_BIOMETRIC.test(sentence) && !reachesCompany(sentence) && !companyHandlesBiometric(sentence, match)) return false;
       // A browser or device "fingerprint" is tracking, not biometrics.
       if (!/fingerprint/iu.test(match[0])) return true;
       const end = match.index + match[0].length;
