@@ -360,3 +360,106 @@ test("review regressions: Korean advice never tells users to switch an opt-out o
     await setLocalePreference("auto");
   }
 });
+
+// Fix round 2: regressions found in the re-review, plus the reviewer's protective list.
+const hostileRound2 = [
+  // "from" that describes the data, not where the company receives it from.
+  [en("We share information we collect from you with advertisers."), "ad_partner_sharing"],
+  [en("We may share personal information collected from your devices with advertising partners."), "ad_partner_sharing"],
+  [en("We may share information from your profile with advertisers."), "ad_partner_sharing"],
+  [en("We disclose data collected from cookies to ad networks."), "ad_partner_sharing"],
+  [en("We share information collected from you with our affiliates for marketing purposes."), "affiliate_marketing_sharing"],
+  // Korean AI-training phrasings: a model/AI as the thing being trained.
+  [ko("회사는 이용자의 대화 내용을 인공지능 모델 학습을 위하여 이용할 수 있습니다."), "ai_training"],
+  [ko("회사는 서비스 이용 기록을 AI 학습을 위한 데이터로 활용합니다."), "ai_training"],
+  [ko("회사는 이용자의 게시물을 AI 모델 학습 및 개선에 이용합니다."), "ai_training"],
+  [ko("회사는 이용자의 게시물을 AI 서비스 개발 및 학습에 활용할 수 있습니다."), "ai_training"],
+  [ko("회사는 수집한 정보를 AI 모델의 학습 및 고도화에 이용합니다."), "ai_training"],
+  [ko("회사는 이용자의 대화 기록을 인공지능 학습용 데이터로 활용합니다."), "ai_training"],
+  [ko("회사는 이용자가 입력한 프롬프트를 AI 모델 학습 목적으로 이용합니다."), "ai_training"],
+  // "…되지 않도록" negates only its own purpose clause.
+  [ko("회사는 개인정보가 유출되지 않도록 암호화하여 영구 보관합니다."), "indefinite_retention"]
+];
+
+test("round 2 regressions: hostile statements produce their risk", () => {
+  const missed = hostileRound2
+    .map(([text, id]) => [text, id, analyzePolicy(text)])
+    .filter(([, id, result]) => !result.ok || !ids(result.risks).includes(id))
+    .map(([text, id, result]) => `${id} expected for: ${lastLine(text)} → ${JSON.stringify(ids(result.risks))}`);
+  assert.deepEqual(missed, []);
+});
+
+const neutralRound2 = [
+  // On-device biometrics with an explicit "not uploaded".
+  [en("Your biometric data stays on your device; we do not transmit it to our servers."), "biometric_or_keystroke"],
+  [ko("지문 정보는 휴대폰에만 저장되며 회사 서버로 전송되지 않습니다."), "biometric_or_keystroke"],
+  // A user profile or a right to object is not ad profiling.
+  [en("When you create a profile, we may send you marketing emails."), "behavioral_ads"],
+  [en("Creating a profile lets us send you marketing updates you asked for."), "behavioral_ads"],
+  [en("You have the right to object at any time to the processing of your personal data for direct marketing purposes, which includes profiling to the extent that it is related to such direct marketing."), "behavioral_ads"],
+  [en("Where we process your personal data for direct marketing purposes, you have the right to object at any time, including to profiling to the extent it is related to direct marketing."), "behavioral_ads"],
+  [en("You may object to the use of your data for marketing and profiling at any time."), "behavioral_ads"],
+  // Data flowing in to the company.
+  [en("We receive information about you from advertising partners."), "ad_partner_sharing"],
+  [en("Advertisers may share information with us about your purchases."), "ad_partner_sharing"],
+  [ko("회사는 광고주로부터 이용자의 정보를 제공받습니다."), "ad_partner_sharing"],
+  [en("Information shared by advertising partners with us is used to measure campaigns."), "ad_partner_sharing"],
+  [en("We obtain data from data brokers to verify your identity."), "sells_data"],
+  // "sell" that is not selling data.
+  [en("When you buy or sell, your personal information is shared with the other party."), "sells_data"],
+  [en("If you choose to sell, your contact information will be visible to buyers."), "sells_data"],
+  [en("We will never take your data and sell it to advertisers."), "ad_partner_sharing"],
+  [en("We will never take your data and sell it to advertisers."), "sells_data"],
+  [en("In the event of a merger or acquisition, we may sell or transfer your personal information to the buyer."), "sells_data"]
+];
+
+test("round 2 regressions: protective and neutral sentences do not produce the risk", () => {
+  const wrong = neutralRound2
+    .map(([text, id]) => [text, id, analyzePolicy(text)])
+    .filter(([, id, result]) => !result.ok || ids(result.risks).includes(id))
+    .map(([text, id]) => `${id} not expected for: ${lastLine(text)}`);
+  assert.deepEqual(wrong, []);
+});
+
+test("round 2 regressions: protective statements produce no risk at all", () => {
+  const protective = [
+    "We do not sell or share your personal information with advertisers.",
+    "회사는 이용자의 동의 없이 개인정보를 제3자에게 제공하지 않습니다.",
+    "We will never rent or sell your data.",
+    "We do not sell, rent, or lease your personal information to anyone.",
+    "We don't sell your data, and we don't share it with advertisers.",
+    "We do not sell your data or share it with advertisers.",
+    "We do not sell your data and do not share it with advertisers.",
+    "We neither sell nor share your personal information with advertisers.",
+    "We will not, under any circumstances, sell or share your information with advertisers.",
+    "We do not use your content to train our AI models.",
+    "We do not use your precise location for advertising.",
+    "We do not create advertising profiles about you.",
+    "We do not show you personalized ads.",
+    "You can opt out of ads based on your interests in your account settings.",
+    "You can turn off personalized ads in settings.",
+    "We use device fingerprinting to prevent fraud.",
+    "회사는 개인정보를 판매하지 않으며, 제3자에게 제공하지 않습니다.",
+    "회사는 이용자의 개인정보를 광고주에게 제공하지 않습니다.",
+    "회사는 이용자의 개인정보를 데이터 브로커에게 판매하지 않습니다.",
+    "We do not share personal information with advertisers without your consent.",
+    "We never share your personal information with advertising partners, even with your consent.",
+    "회사는 AI 기반 맞춤 학습 서비스를 제공하기 위해 학습 기록을 수집합니다.",
+    "Our staff are trained in privacy, and we use automated algorithms to detect fraud.",
+    "We keep a one-way hash of your email permanently to prevent duplicate sign-ups.",
+    "We may use information from your account to send you marketing communications.",
+    "We share your information with service providers who help us with marketing, and they may not use it for their own purposes."
+  ];
+  const wrong = protective
+    .map((line) => [line, analyzePolicy(/[가-힣]/u.test(line) ? ko(line) : en(line))])
+    .filter(([, result]) => !result.ok || result.risks.length > 0)
+    .map(([line, result]) => `${line} → ${JSON.stringify(ids(result.risks))}`);
+  assert.deepEqual(wrong, []);
+});
+
+test("round 2 regressions: positives follow the clause, not the sentence", () => {
+  const collectedFromYou = analyzePolicy(en("We do not share information collected from you with third parties."));
+  assert.ok(ids(collectedFromYou.positives).includes("no_third_party_provision"));
+  const provides = analyzePolicy(ko("회사는 이용자의 개인정보가 유출되지 않도록 안전하게 관리하여 제휴사 및 제3자에게 제공합니다."));
+  assert.equal(ids(provides.positives).includes("no_third_party_provision"), false);
+});

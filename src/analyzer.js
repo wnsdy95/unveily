@@ -756,10 +756,12 @@ const LEVEL_SCORES = { low: 15, medium: 50, high: 85, unknown: null };
 const KO_WORDS = (max) => String.raw`(?:[^\s.]{1,20}\s+){0,${max}}?`;
 const KO_PREDICATE = String.raw`(?:하|합|할|해|함|됩|되|될|된)`;
 const KO_PERSONAL_DATA = String.raw`(?:개인\s*정보|이용자\s*정보|회원\s*정보|고객\s*정보|개인\s*데이터)`;
-// Data flowing in ("you share with us", "received from partners",
-// "제휴사로부터") is not sharing. Checked on the matched span between the verb
-// and the recipient, never on the whole sentence.
-const INBOUND_SPAN = /\b(?:with|to)\s+us\b|\bfrom\b|\bby\s+(?:our\s+)?(?:advertisers|advertising|ad|partners?|affiliates|third)\b|(?:으로|로)부터|에게서/iu;
+// Data flowing in ("you share with us", "shared by advertisers", "we receive
+// … from partners", "제휴사로부터 제공받") is not sharing. Checked on the matched
+// span between the verb and the recipient, never on the whole sentence. A bare
+// "from" that describes the data ("information we collect from you",
+// "collected from cookies") does not make the span inbound.
+const INBOUND_SPAN = /\b(?:with|to)\s+us\b|\bby\s+(?:our\s+)?(?:advertisers|advertising|ad|partners?|affiliates|third)\b|\b(?:receive[sd]?|receiving|obtain(?:s|ed|ing)?|acquire[sd]?|purchase[sd]?|buy|buys|bought)\b[^.;:]{0,60}\bfrom\b|(?:으로|로)부터[^.]{0,30}?(?:제공\s*받|수집|수령|받)|에게서/iu;
 const outbound = (sentence, match) => !INBOUND_SPAN.test(match[0]);
 const AGGREGATE_ONLY = /\baggregat|\bde-?identified|\banonymi[sz]|\bnon-?personal|\bpseudonymi[sz]|통계\s*(?:정보|자료|목적)|익명|가명\s*정보|비식별/iu;
 const CONSENT_ONLY = /\bwith\s+your\s+(?:prior\s+|explicit\s+|express\s+|separate\s+)?consent\b|\bif\s+you\s+(?:consent|agree|opt\s*in|choose\s+to)\b|\b(?:only\s+)?(?:when|where)\s+you\s+(?:consent|agree|opt\s*in)\b|\bopt(?:ed)?[- ]in\b|동의(?:한|하신|하는)\s*경우|동의를\s*(?:받아|받은|얻어|얻은)|동의\s*(?:하에|시에?)/iu;
@@ -767,12 +769,14 @@ const LAW_ONLY = /\b(?:required|permitted|authori[sz]ed|compelled)\s+by\s+(?:app
 const OPT_OUT_BEFORE = /\b(?:opt(?:-|\s)?outs?\s+(?:of|from)|limit|object\s+to|turn\s+off|disable|refuse|reject)\s+(?:[\w'’-]+\s+){0,2}$/iu;
 const PERSONAL_DATA_MENTION = /\b(?:data|information|identifiers?|profiles?|audiences?|personal|e-?mail\s+address(?:es)?)\b|정보/iu;
 
-// Between "sell" and "data" only list words and determiners may appear, so
-// "sell, rent, or lease your personal information" matches and "sellers who
-// sell through our platform provide information" does not.
-const SALE_FILLER = String.raw`(?:or|and|otherwise|share|sharing|rent|lease|trade|disclose|transfer|license|monetize|monetise|your|our|their|its|the|any|all|such|this|that|these|those|some|of|personal|sensitive|user|users['’]?|customer|customers['’]?|member|members['’]?|consumer|consumers['’]?|subscriber|account|contact|usage|location|health|collected|other)`;
+// After "sell" only a list of other verbs ("sell, rent, or lease") and then
+// determiners/adjectives may come before the data, so "sellers who sell
+// through our platform provide information" and "when you buy or sell, your
+// personal information is shared" do not match.
+const SALE_VERB_LIST = String.raw`(?:,?\s+(?:or|and|otherwise|rent|lease|trade|share|sharing|disclose|transfer|license|monetize|monetise)\b){0,5}`;
+const SALE_OBJECT_WORDS = String.raw`(?:\s+(?:your|our|their|its|the|any|all|such|this|that|these|those|some|of|personal|sensitive|user|users['’]?|customer|customers['’]?|member|members['’]?|consumer|consumers['’]?|subscriber|account|contact|usage|location|health|collected|other)){0,5}`;
 const SALE_PATTERNS = [
-  new RegExp(String.raw`\b(?:sell|sells|selling|sold|rent|rents|renting|rented|lease|leases|leasing|leased)\b["'”’]?(?:[,\s]+${SALE_FILLER}){0,6}[,\s]+(?:data|information|details|e-?mail\s+address(?:es)?)\b`, "giu"),
+  new RegExp(String.raw`\b(?:sell|sells|selling|sold|rent|rents|renting|rented|lease|leases|leasing|leased)\b["'”’]?${SALE_VERB_LIST}${SALE_OBJECT_WORDS}\s+(?:data|information|details|e-?mail\s+address(?:es)?)\b`, "giu"),
   /\b(?:data|information)\s+(?:is|are|will\s+be|may\s+be|can\s+be|might\s+be|has\s+been|have\s+been)\s+["“]?(?:sold|rented|leased)\b/giu,
   /\b(?:to|with)\s+(?:third[- ]party\s+)?data\s+brokers?\b/giu,
   new RegExp(String.raw`${KO_PERSONAL_DATA}(?:를|을|는|은|가|이)?\s*${KO_WORDS(3)}(?:판매|매매|대여)${KO_PREDICATE}`, "gu"),
@@ -798,12 +802,17 @@ const POLICY_OBJECT = /\b(?:policy|policies|statement|terms|agreement)\b|\b(?:pr
 // Signing in with the phone's own fingerprint or face check keeps the
 // biometric on the device, unless the sentence says it reaches the company.
 const ON_DEVICE_BIOMETRIC = /\bTouch\s+ID\b|\bFace\s+ID\b|\bon\s+your\s+(?:device|phone)\b|\b(?:stored|kept|processed)\s+(?:only\s+)?(?:locally|on\s+(?:your|the)\s+device)\b|\bnever\s+leaves\s+your\s+device\b|FIDO|생체\s*(?:정보\s*)?인증|인증\s*수단|간편\s*(?:인증|로그인)|잠금\s*해제|(?:스마트폰|휴대폰|휴대전화|단말기?|기기)\s*(?:내|에|의)/iu;
-const REACHES_COMPANY = /\b(?:our|its)\s+(?:servers?|systems?)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|서버|전송|공유|제\s*3\s*자/iu;
+const REACHES_COMPANY = /\b(?:our|its)\s+(?:servers?|systems?)\b|\bshar(?:e|es|ed|ing)\b|\bupload\w*|\btransmit\w*|\bsen[dt]\s+(?:it|them)?\s*to\s+us\b|서버|전송|공유|제\s*3\s*자/giu;
+// "we do not transmit it to our servers" / "서버로 전송되지 않습니다" deny the upload.
+function reachesCompany(sentence) {
+  return Array.from(sentence.matchAll(REACHES_COMPANY)).slice(0, MAX_RULE_MATCHES_PER_PATTERN)
+    .some((reach) => !isNegatedMatch(sentence, reach.index));
+}
 const NON_BIOMETRIC_FINGERPRINT = /\b(?:browser|device|digital|canvas|technical|computer)\b/iu;
 const IRREVERSIBLE_HASH = /\b(?:cryptographic|one-way|irreversibl\w*)\s+hash|\bhash\w*\b[^.;:]{0,60}\bcannot\s+be\s+(?:reversed|deciphered|decrypted)/iu;
 const RULE_BREAKERS_ONLY = /\bif\s+(?:you|your\s+account)\b[^.;:]{0,100}\b(?:breach|violat|abus|fraud)|(?:위반|부정\s*이용)[^.]{0,30}경우/iu;
 const HUMAN_TRAINING_BEFORE = /\b(?:staff|employees?|personnel|people|team|workers?|agents?)\b(?:\s+[\w'’-]+){0,2}\s*$/iu;
-const TRAINING_INPUT = /\b(?:your|user|users['’]?|customer|personal|data|information|content|posts?|messages?|conversations?|chats?|recordings?|activity|interactions?|uploads?|photos?|images?|voice|inputs?|prompts?)\b|개인\s*정보|이용자|회원|콘텐츠|게시물|대화|데이터|정보|기록|음성|이미지|사진/iu;
+const TRAINING_INPUT = /\b(?:your|user|users['’]?|customer|personal|data|information|content|posts?|messages?|conversations?|chats?|recordings?|activity|interactions?|uploads?|photos?|images?|voice|inputs?|prompts?)\b|개인\s*정보|이용자|회원|콘텐츠|게시물|대화|데이터|정보|기록|음성|이미지|사진|프롬프트|입력/iu;
 const AD_PURPOSE = /\badvertis\w*|\bads?\b|\bmarketing\b|광고|마케팅/giu;
 
 function nearbyText(sentence, match, radius) {
@@ -814,7 +823,10 @@ const PRIVACY_RISK_RULES = [
   {
     id: "sells_data",
     severity: "high",
-    patterns: SALE_PATTERNS
+    patterns: SALE_PATTERNS,
+    // Data passing to the buyer of the business in a merger is a business
+    // transfer, not selling the user's data.
+    skip: /\bmerger|\bacquisition|\bacquired\b|\bbankruptcy|\breorgani[sz]ation|\bbusiness\s+transfer|\bsale\s+of\s+(?:all\s+or\s+)?(?:substantially\s+all\s+)?(?:our|the|its)\s+(?:assets|business|company)|합병|인수|영업\s*(?:의\s*)?(?:전부\s*또는\s*일부\s*)?양도/iu
   },
   {
     id: "ad_partner_sharing",
@@ -834,7 +846,7 @@ const PRIVACY_RISK_RULES = [
       /(?:생체\s*(?:인식\s*)?(?:정보|데이터|특징\s*정보)|얼굴\s*(?:인식|특징)\s*(?:정보|데이터)|안면\s*(?:인식\s*)?(?:정보|데이터)|지문\s*(?:인식\s*)?정보|홍채\s*(?:인식\s*)?정보|정맥\s*(?:인식\s*)?정보|성문\s*정보|키\s*입력\s*(?:패턴|정보|기록)|키스트로크)/gu
     ],
     accept: (sentence, match) => {
-      if (ON_DEVICE_BIOMETRIC.test(sentence) && !REACHES_COMPANY.test(sentence)) return false;
+      if (ON_DEVICE_BIOMETRIC.test(sentence) && !reachesCompany(sentence)) return false;
       // A browser or device "fingerprint" is tracking, not biometrics.
       return !(/fingerprint/iu.test(match[0]) && NON_BIOMETRIC_FINGERPRINT.test(nearbyText(sentence, match, 40)));
     }
@@ -880,14 +892,23 @@ const PRIVACY_RISK_RULES = [
           /\bads?\s+based\s+on\s+(?:your\s+)?(?:interests?|activit(?:y|ies)|browsing|behaviou?r|history|preferences|profile)\b/giu,
           /\b(?:personali[sz]e|personali[sz]es|personali[sz]ing|tailor|tailors|tailoring|target|targets|targeting)\s+(?:the\s+|your\s+)?(?:ads|advertising|advertisements)\b/giu,
           /\b(?:more\s+)?relevant\s+(?:ads|advertising|advertisements)\b/giu,
-          /\b(?:build|builds|building|create|creates|creating|develop|develops)\b[^.;:,]{0,30}?\bprofiles?\b[^.;:]{0,60}?\b(?:advertis\w*|ads|marketing)\b/giu,
-          /\bprofiling\b[^.;:]{0,60}?\b(?:advertis\w*|ads|marketing)\b|\b(?:advertis\w*|ads|marketing)\b[^.;:]{0,60}?\bprofiling\b/giu,
           /(?:개인\s*)?맞춤(?:형)?\s*광고|(?:관심\s*(?:사\s*)?|행동\s*|행태\s*)기반\s*광고|타(?:겟|깃)(?:팅)?\s*광고|리타(?:겟|깃)팅/gu,
-          /(?:프로파일링|성향\s*분석)[^.]{0,40}?광고|광고[^.]{0,40}?(?:프로파일링|성향\s*분석)/gu,
           new RegExp(String.raw`행태\s*정보(?:를|을)?\s*${KO_WORDS(2)}(?:수집|이용|활용|제공|처리)${KO_PREDICATE}`, "gu")
         ],
         // "opt out of targeted advertising" alone describes a control, not a practice.
         accept: (sentence, match) => !OPT_OUT_BEFORE.test(sentence.slice(Math.max(0, match.index - 60), match.index))
+      },
+      {
+        // Profiling: the company ("we") building interest or advertising
+        // profiles of the user. Not "create a profile" (an account), and not a statement
+        // of the user's right to object to profiling.
+        patterns: [
+          /\b(?:interest|behaviou?ral|advertising|ad|audience)[- ]profil(?:es?|ing)\b/giu,
+          /\bwe\b(?:\s+[\w'’-]{1,30}){0,6}?\s+(?:build|builds|building|create|creates|creating|develop|develops|developing|compile|compiles|compiling)\b[^.;:,]{0,30}?\bprofiles?\s+(?:of|about|on|based\s+on)\s+(?:you|your|users?|our\s+users)\b[^.;:]{0,60}?\b(?:advertis\w*|ads|marketing|targeting)\b/giu,
+          /\bwe\b(?:\s+[\w'’-]{1,30}){0,3}?\s+(?:use|uses|carry\s+out|conduct|perform|engage\s+in)\s+(?:[\w'’-]+\s+){0,2}?profiling\b[^.;:]{0,60}?\b(?:advertis\w*|ads|marketing|targeting)\b/giu,
+          /(?:프로파일링|성향\s*분석)[^.]{0,40}?광고|광고[^.]{0,40}?(?:프로파일링|성향\s*분석)/gu
+        ],
+        skip: /\bright\s+to\s+object\b|\bobject\s+to\b|\bopt(?:-|\s)?out\b|거부할\s*(?:수|권리)|거부권|이의\s*제기/iu
       },
       {
         // Sharing with advertisers that the user consented to.
@@ -926,7 +947,7 @@ const PRIVACY_RISK_RULES = [
     patterns: [
       /\b(?:train|trains|trained|training)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:models?|AI|artificial\s+intelligence|machine[- ]learning|algorithms?|LLMs?|neural\s+networks?)\b/giu,
       /\b(?:AI|artificial\s+intelligence|machine[- ]learning|generative)\b(?:(?!,\s*(?:(?:and|but)\s+)?(?:we|you|our|they)\b|,\s*but\b)[^.;:]){0,60}?\b(?:train|trains|trained|training)\b/giu,
-      /(?:AI|인공\s*지능|머신\s*러닝|기계\s*학습|딥\s*러닝|언어\s*모델|LLM|모델|알고리즘)\)?\s*(?:의|을|를)?\s*(?:학습|훈련)(?:에|용|시키|하는\s*데|\s*데이터|\s*목적|을\s*위해|하기\s*위해)/gu
+      /(?:AI|인공\s*지능|머신\s*러닝|기계\s*학습|딥\s*러닝|언어\s*모델|LLM|모델|알고리즘)\)?(?:\s*(?:모델|서비스|기술|시스템|알고리즘))?(?:\s*(?:개발|개선|고도화)\s*(?:및|과|와|·|,))?\s*(?:의|을|를)?\s*(?:학습|훈련)(?!\s*(?:서비스|콘텐츠|프로그램|교재|과정|자료|지원|플랫폼|앱|기록))/gu
     ],
     // The training input must be the user's data or content.
     requires: [TRAINING_INPUT],

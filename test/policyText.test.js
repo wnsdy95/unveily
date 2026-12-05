@@ -160,3 +160,15 @@ test("isHeadingLike keeps short lines that state a practice or a retention value
     "- 상품∙서비스 판매 및 배송∙설치∙제공", "보유기간", "How Information Is Shared", "Information We Collect"
   ]) assert.equal(isHeadingLike(line), true, line);
 });
+
+test("isNegatedMatch: …되지 않도록 negates only its purpose clause", () => {
+  const s = "회사는 개인정보가 유출되지 않도록 암호화하여 영구 보관합니다.";
+  assert.equal(at(s, "유출"), true);
+  assert.equal(at(s, "보관"), false);
+  assert.equal(at("회사는 이용자의 개인정보가 제3자에게 판매되지 않도록 관리하고 있습니다.", "판매"), true);
+});
+
+test("isNegatedMatch: 'and <verb> it' splits only after a negated data-practice verb", () => {
+  assert.equal(at("We will never take your data and sell it to advertisers.", "sell"), true);
+  assert.equal(at("We do not sell your data and share it with advertisers.", "share"), false);
+});

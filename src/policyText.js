@@ -91,16 +91,19 @@ const NEGATION_PATTERNS = [
 // clause (않고, 않으며, 않지만, 않으나), and the affirmative connectives
 // …하며/…되며/…이며/…있으며 (so "처리하며, … 포함되지 않아요" keeps the first
 // clause affirmative). "없이" is not a negator: "동의 없이 제공합니다" states
-// that data is provided. "and share it" after a negated verb with its own
-// object starts a new predicate ("We do not sell your data and share it").
+// that data is provided. "and share it" after a negated data-practice verb
+// with its own object starts a new predicate ("We do not sell your data and
+// share it"), but "never take your data and sell it" stays one predicate.
+// "…되지 않도록" (so that … does not) negates only its own purpose clause.
 const CLAUSE_BOUNDARY = new RegExp([
   "\\s*[;:]\\s*",
   ",\\s*(?=(?:we|you|our|they|it|the|this|these|those|and|but|however|while|whereas)\\b)",
   "\\s+(?:and|or)\\s+(?=(?:we|you|they|it|do|does|will|may|can)\\b)",
-  "\\s+(?:and|but)\\s+(?=(?:also\\s+)?(?:share|shares|sell|sells|disclose|discloses|provide|provides|transfer|transfers|rent|rents|give|gives|send|sends|pass|passes|use|uses)\\s+(?:it|them)\\b)",
+  "\\s+(?:and|but)\\s+(?<=\\b(?:sell|sells|share|shares|rent|rents|lease|leases|disclose|discloses|provide|provides|transfer|transfers|give|gives|trade|trades)\\b[^,;.]{0,60}\\s+(?:and|but)\\s+)(?=(?:also\\s+)?(?:share|shares|sell|sells|disclose|discloses|provide|provides|transfer|transfers|rent|rents|give|gives|send|sends|pass|passes|use|uses)\\s+(?:it|them)\\b)",
   "\\s*\\b(?:but|however|while|whereas)\\b\\s*",
   "\\s*(?:다만|그러나|하지만|반면)\\s*",
   "(?<=않고|않으며|않지만|않으나)(?:[,，]\\s*|\\s+)",
+  "(?<=않도록|않게)(?:[,，]\\s*|\\s+)",
   "(?<=(?:하|되|이|있으)며)(?:[,，]\\s*|\\s+)"
 ].join("|"), "giu");
 
