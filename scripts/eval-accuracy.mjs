@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Accuracy evaluation harness: runs the analyzer over a local corpus of policy
 // texts (or, with --cookies, the behavior judgment over recorded homepages) and
-// compares its levels with a reviewer's ratings. Reports only.
-import { readdir, readFile } from "node:fs/promises";
+// compares its levels with a reviewer's ratings. With --assert it exits 1 when
+// the merge bar (design §8) is not met.
+import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { analyzePolicy } from "../src/analyzer.js";
@@ -10,6 +11,21 @@ import { analyzeBehavior } from "../src/behavior.js";
 
 const LEVELS = ["low", "medium", "high"];
 const RANK = { low: 0, medium: 1, high: 2 };
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+// Merge bar (design §8): at least 75% exact on the rated policy/terms
+// documents, at least 10 of 13 rated cookie sites (the same share if the set
+// grows), and no probe below its expected level.
+const POLICY_BAR = { exact: 3, of: 4 };
+const COOKIE_BAR = { exact: 10, of: 13 };
+// Hand-written probes committed in test/fixtures/probes: a model policy and
+// terms (low) and hostile ones (high).
+const PROBES = [
+  { file: "model-policy-ko.txt", title: "개인정보 처리방침", level: "low" },
+  { file: "hostile-policy-en.txt", title: "Privacy Policy", level: "high" },
+  { file: "model-terms-ko.txt", title: "서비스 이용약관", level: "low" },
+  { file: "hostile-terms-en.txt", title: "Terms of Service", level: "high" }
+];
 
 export function scoreAgreement(results = {}, judgments = {}) {
   const matrix = {};
@@ -100,6 +116,71 @@ export async function evaluateCookieCorpus(cookieDir, judgments = {}) {
   return { results, agreement, findingHits, skipped };
 }
 
+// Rated ids (reviewer level low/medium/high) that the run did not analyse.
+function missingRated(results, judgments) {
+  return Object.entries(judgments)
+    .filter(([id, judged]) => !id.startsWith("_") && judged?.level in RANK && !results[id])
+    .map(([id]) => id);
+}
+
+function shareFailures(label, { agreement, missing }, bar) {
+  const failures = [];
+  if (agreement.total === 0) {
+    failures.push(`${label}: no rated item was analysed`);
+  } else if (agreement.exact * bar.of < agreement.total * bar.exact) {
+    failures.push(`${label}: ${agreement.exact}/${agreement.total} exact is below the bar of ${bar.exact}/${bar.of}`);
+  }
+  if (missing.length) failures.push(`${label}: rated but not analysed: ${missing.join(", ")}`);
+  return failures;
+}
+
+export function policyBarFailures(run) {
+  return shareFailures("policy/terms", run, POLICY_BAR);
+}
+
+export function cookieBarFailures(run) {
+  return shareFailures("cookies", run, COOKIE_BAR);
+}
+
+// { [file]: { want, got } } → one failure per probe that reads lower than
+// expected or cannot be judged.
+export function probeBarFailures(probes) {
+  return Object.entries(probes)
+    .filter(([, { want, got }]) => !(got in RANK) || RANK[got] < RANK[want])
+    .map(([file, { want, got }]) => `probe ${file}: ${got}, expected ${want}`);
+}
+
+export async function evaluateProbes(probeDir = path.join(ROOT, "test", "fixtures", "probes")) {
+  const probes = {};
+  for (const { file, title, level } of PROBES) {
+    const text = await readFile(path.join(probeDir, file), "utf8");
+    probes[file] = { want: level, got: analyzePolicy(text, { title }).level };
+  }
+  return probes;
+}
+
+async function readJudgments(name) {
+  return JSON.parse(await readFile(path.join(ROOT, "test", "fixtures", name), "utf8"));
+}
+
+export async function runPolicyBar(corpusDir = path.join(ROOT, "eval-data", "corpus")) {
+  const judgments = await readJudgments("judgments.json");
+  const evaluation = await evaluatePolicyCorpus(corpusDir, judgments);
+  const probes = await evaluateProbes();
+  const failures = [
+    ...policyBarFailures({ agreement: evaluation.agreement, missing: missingRated(evaluation.results, judgments) }),
+    ...probeBarFailures(probes)
+  ];
+  return { evaluation, judgments, probes, failures };
+}
+
+export async function runCookieBar(cookieDir = path.join(ROOT, "eval-data", "cookies")) {
+  const judgments = await readJudgments("cookie-judgments.json");
+  const evaluation = await evaluateCookieCorpus(cookieDir, judgments);
+  const failures = cookieBarFailures({ agreement: evaluation.agreement, missing: missingRated(evaluation.results, judgments) });
+  return { evaluation, judgments, failures };
+}
+
 function printMatrix(agreement) {
   console.log("Matrix (rows = reviewer, columns = analyzer):");
   const cols = [...LEVELS, "unknown"];
@@ -142,20 +223,54 @@ function printReport({ results, agreement, ruleHits, skipped }) {
   }
 }
 
-async function main() {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const args = process.argv.slice(2);
-  const cookies = args.includes("--cookies");
-  const [dirArg] = args.filter((arg) => !arg.startsWith("--"));
-  if (cookies) {
-    const cookieDir = path.resolve(dirArg || path.join(root, "eval-data", "cookies"));
-    const judgments = JSON.parse(await readFile(path.join(root, "test", "fixtures", "cookie-judgments.json"), "utf8"));
-    printCookieReport(await evaluateCookieCorpus(cookieDir, judgments), judgments);
+function printProbes(probes) {
+  console.log("Probes (expected / analyzer):");
+  for (const [file, { want, got }] of Object.entries(probes)) {
+    console.log(`  ${file.padEnd(24)} ${want.padEnd(8)}${got}`);
+  }
+}
+
+function printBar(failures) {
+  if (failures.length === 0) {
+    console.log("Bar: met.");
     return;
   }
-  const corpusDir = path.resolve(dirArg || path.join(root, "eval-data", "corpus"));
-  const judgments = JSON.parse(await readFile(path.join(root, "test", "fixtures", "judgments.json"), "utf8"));
-  printReport(await evaluatePolicyCorpus(corpusDir, judgments));
+  console.log("Bar: NOT met.");
+  for (const failure of failures) console.log(`  ${failure}`);
+  process.exitCode = 1;
+}
+
+async function isDirectory(dir) {
+  return stat(dir).then((info) => info.isDirectory(), () => false);
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const cookies = args.includes("--cookies");
+  const assertBar = args.includes("--assert");
+  const [dirArg] = args.filter((arg) => !arg.startsWith("--"));
+  const dir = path.resolve(dirArg || path.join(ROOT, "eval-data", cookies ? "cookies" : "corpus"));
+  if (!(await isDirectory(dir))) {
+    // The corpus is third-party text kept only on the maintainer's machine.
+    if (!assertBar) throw new Error(`No corpus at ${dir} (eval-data/ is local only).`);
+    console.log(`Skipped: no corpus at ${dir} (eval-data/ is local only, so the accuracy bar is not checked here).`);
+    if (!cookies) {
+      const probes = await evaluateProbes();
+      printProbes(probes);
+      printBar(probeBarFailures(probes));
+    }
+    return;
+  }
+  if (cookies) {
+    const { evaluation, judgments, failures } = await runCookieBar(dir);
+    printCookieReport(evaluation, judgments);
+    if (assertBar) printBar(failures);
+    return;
+  }
+  const { evaluation, probes, failures } = await runPolicyBar(dir);
+  printReport(evaluation);
+  printProbes(probes);
+  if (assertBar) printBar(failures);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -59,3 +59,68 @@ test("evaluateCookieCorpus runs the behavior judgment over recorded homepages", 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+// Merge bar (design §8): ≥ 75% exact on the rated policy/terms set, ≥ 10 of 13
+// on the rated cookie set, never too low on the probes.
+test("the policy bar holds at 75% exact and fails below it or on a missing rated document", async () => {
+  const { policyBarFailures } = await import("../scripts/eval-accuracy.mjs");
+  const agreement = (exact, total) => ({ total, exact, tooHigh: total - exact, tooLow: 0, unknown: 0 });
+  assert.deepEqual(policyBarFailures({ agreement: agreement(3, 4), missing: [] }), []);
+  assert.deepEqual(policyBarFailures({ agreement: agreement(38, 50), missing: [] }), []);
+  assert.equal(policyBarFailures({ agreement: agreement(37, 50), missing: [] }).length, 1);
+  assert.match(policyBarFailures({ agreement: agreement(37, 50), missing: [] })[0], /37\/50/);
+  assert.equal(policyBarFailures({ agreement: agreement(0, 0), missing: [] }).length, 1);
+  assert.match(policyBarFailures({ agreement: agreement(4, 4), missing: ["x-terms"] }).join(" "), /x-terms/);
+});
+
+test("the cookie bar holds at 10 of 13 and fails below it or on a missing rated site", async () => {
+  const { cookieBarFailures } = await import("../scripts/eval-accuracy.mjs");
+  const agreement = (exact, total) => ({ total, exact, tooHigh: 0, tooLow: total - exact, unknown: 0 });
+  assert.deepEqual(cookieBarFailures({ agreement: agreement(10, 13), missing: [] }), []);
+  assert.deepEqual(cookieBarFailures({ agreement: agreement(13, 13), missing: [] }), []);
+  assert.match(cookieBarFailures({ agreement: agreement(9, 13), missing: [] }).join(" "), /9\/13/);
+  assert.equal(cookieBarFailures({ agreement: agreement(0, 0), missing: [] }).length, 1);
+  assert.match(cookieBarFailures({ agreement: agreement(12, 12), missing: ["bbc"] }).join(" "), /bbc/);
+});
+
+test("the probe bar fails when a hostile probe reads lower than its expected level", async () => {
+  const { probeBarFailures } = await import("../scripts/eval-accuracy.mjs");
+  assert.deepEqual(probeBarFailures({ "hostile-policy-en.txt": { want: "high", got: "high" }, "model-policy-ko.txt": { want: "low", got: "low" } }), []);
+  assert.match(probeBarFailures({ "hostile-terms-en.txt": { want: "high", got: "medium" } }).join(" "), /hostile-terms-en\.txt/);
+  assert.match(probeBarFailures({ "hostile-terms-en.txt": { want: "high", got: "unknown" } }).join(" "), /hostile-terms-en\.txt/);
+});
+
+test("the committed probes are never too low", async () => {
+  const { evaluateProbes, probeBarFailures } = await import("../scripts/eval-accuracy.mjs");
+  const probes = await evaluateProbes();
+  assert.deepEqual(Object.keys(probes).sort(), ["hostile-policy-en.txt", "hostile-terms-en.txt", "model-policy-ko.txt", "model-terms-ko.txt"]);
+  assert.deepEqual(probeBarFailures(probes), []);
+});
+
+// The corpus is third-party text and stays local (eval-data/ is gitignored),
+// so CI skips these; locally `npm test` enforces the bar whenever it exists.
+const evalDir = new URL("../eval-data/", import.meta.url);
+const hasDir = async (name) => {
+  const { stat } = await import("node:fs/promises");
+  return stat(new URL(name, evalDir)).then((info) => info.isDirectory(), () => false);
+};
+
+test("the local policy corpus meets the accuracy bar", async (t) => {
+  if (!(await hasDir("corpus/"))) {
+    t.skip("eval-data/corpus is absent (local only): accuracy bar not checked");
+    return;
+  }
+  const { runPolicyBar } = await import("../scripts/eval-accuracy.mjs");
+  const { failures } = await runPolicyBar();
+  assert.deepEqual(failures, []);
+});
+
+test("the local cookie corpus meets the accuracy bar", async (t) => {
+  if (!(await hasDir("cookies/"))) {
+    t.skip("eval-data/cookies is absent (local only): accuracy bar not checked");
+    return;
+  }
+  const { runCookieBar } = await import("../scripts/eval-accuracy.mjs");
+  const { failures } = await runCookieBar();
+  assert.deepEqual(failures, []);
+});
