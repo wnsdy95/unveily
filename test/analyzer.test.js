@@ -721,3 +721,43 @@ test("only cookies set after the snapshot, with trusted timing, count as new tra
   assert.ok(delta.trackingCookieDelta >= 2);
   assert.ok(delta.trackingCookieDelta <= 3);
 });
+
+// R38c (final review): the Korean summary takes 로 after a level word without
+// a final consonant (주의, 판단 보류) and 으로 after one with it (낮음, 높음),
+// and reads in 해요체 throughout.
+test("the Korean summary picks 로/으로 by the level word and speaks in 해요체", async () => {
+  await setLocalePreference("ko");
+  try {
+    const cases = [
+      ["low", "개인정보 처리방침\n회사는 서비스 제공을 위해 이메일 주소를 수집합니다.\n회사는 회원 탈퇴 후 30일 동안 보관한 뒤 파기합니다.\n이용자는 언제든지 개인정보 열람, 정정, 삭제를 요구할 수 있습니다.", "'낮음'으로 보여요"],
+      ["medium", "개인정보 처리방침\n회사는 서비스 제공을 위해 이메일 주소를 수집합니다.\n회사는 이용자의 서비스 이용 기록을 분석하여 맞춤형 광고를 제공합니다.\n회사는 회원 탈퇴 후 30일 동안 보관한 뒤 파기합니다.", "'주의'로 보여요"],
+      ["high", "개인정보 처리방침\n회사는 서비스 제공을 위해 이메일 주소를 수집합니다.\n회사는 이용자의 개인정보를 데이터 브로커에게 판매합니다.\n회사는 회원 탈퇴 후 30일 동안 보관한 뒤 파기합니다.", "'높음'으로 보여요"]
+    ];
+    for (const [level, text, intro] of cases) {
+      const result = analyzePolicy(text, { title: "개인정보 처리방침" });
+      assert.equal(result.level, level, text);
+      assert.ok(result.summary.includes(intro), result.summary);
+      assert.doesNotMatch(result.summary, /'주의'으로|'(?:낮음|높음)'로|니다[.]?/u, result.summary);
+    }
+    // Without data categories, and for text that is not a policy: 해요체 too.
+    const noData = analyzePolicy(
+      [
+        "개인정보 처리방침",
+        "회사는 이용자의 개인정보를 소중히 여기며 관련 법령을 지킵니다.",
+        "이용자는 언제든지 개인정보 열람, 정정, 삭제, 처리정지를 요구할 수 있습니다.",
+        "회사는 회원 탈퇴 후 30일 동안 보관한 뒤 지체 없이 파기합니다.",
+        "개인정보 보호책임자에게 문의하실 수 있습니다."
+      ].join("\n"),
+      { title: "개인정보 처리방침" }
+    );
+    assert.equal(noData.ok, true);
+    assert.deepEqual(noData.dataCategories, []);
+    assert.match(noData.summary, /'낮음'으로 보여요/u);
+    assert.doesNotMatch(noData.summary, /니다[.]?|확인해야/u, noData.summary);
+    for (const message of [analyzePolicy("").message, analyzePolicy("안녕하세요. 오늘의 날씨는 맑아요.").message]) {
+      assert.match(message, /요\.$/u, message);
+    }
+  } finally {
+    await setLocalePreference("auto");
+  }
+});

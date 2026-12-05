@@ -175,8 +175,8 @@ const ANALYZER_TEXT = {
       dispute_liability: "분쟁과 책임"
     },
     finding: {
-      noPolicyText: "분석할 텍스트가 없습니다.",
-      notPolicyText: "현재 텍스트를 약관 또는 개인정보처리방침으로 신뢰하기 어렵습니다.",
+      noPolicyText: "분석할 글이 없어요.",
+      notPolicyText: "개인정보 처리방침이나 약관으로 보기 어려운 글이에요.",
       jurisdiction_uncertain_title: "관할권 자동 판정이 불확실함",
       jurisdiction_uncertain_detail: "브라우저 언어, 타임존, 사이트 도메인만으로 한국/미국/GDPR 기준을 확정하지 못했습니다.",
       jurisdiction_uncertain_advice: "설정 화면에서 적용 기준을 사용자가 직접 선택할 수 있게 하는 것이 안전합니다.",
@@ -276,9 +276,9 @@ const ANALYZER_TEXT = {
       trackingDisabledTimingUnknown: "$1개 광고/분석 토글이 꺼진 상태와 추적 동작이 함께 관찰됐지만 선택 시각이 없어 거부 후 발생으로 단정할 수 없습니다.",
       trackingAfterRejection: "거부 선택 이후 $1개 추적성 요청과 $2개 추적성 쿠키가 관찰됐습니다.",
       trackingAfterRejectionTimingUnknown: "거부 선택과 $1개 추적성 요청, $2개 추적성 쿠키가 같은 관찰 구간에 있지만 발생 순서를 확정할 수 없습니다.",
-      noDataFound: "명확히 감지된 개인정보 항목은 적지만, 원문에서 수집 항목 표를 직접 확인해야 합니다.",
-      summaryIntro: "위험도는 '$1'으로 보입니다.",
-      summaryDataFound: "문서에서 $1 수집 가능성이 확인됩니다.",
+      noDataFound: "문서에서 모으는 개인정보 항목을 뚜렷하게 찾지 못했어요.",
+      summaryIntro: "위험도는 '$1'$2 보여요.",
+      summaryDataFound: "문서에 따르면 $1 정보를 모을 수 있어요.",
       summaryFocusRisk: "가장 눈여겨볼 점: $1.",
       summaryPositive: "좋은 점: $1.",
       cookieDefaultEnabledSuffix: " 기본 켜짐.",
@@ -2451,9 +2451,19 @@ export function analyzeObservationDelta(snapshot = null, requests = [], cookies 
   };
 }
 
+// The Korean directional particle after `word`: 로 after a vowel or ㄹ, 으로
+// after any other final consonant (낮음으로, 주의로).
+function koDirectionalParticle(word) {
+  const code = String(word || "").trim().slice(-1).charCodeAt(0);
+  if (!(code >= 0xac00 && code <= 0xd7a3)) return "(으)로";
+  const finalConsonant = (code - 0xac00) % 28;
+  return finalConsonant === 0 || finalConsonant === 8 ? "로" : "으로";
+}
+
 function buildSummary(level, dataCategories, risks, positives, kind = "privacy") {
   const parts = [];
-  parts.push(tA("findingTemplates.summaryIntro", [riskLevelLabel(level)]));
+  const levelWord = riskLevelLabel(level);
+  parts.push(tA("findingTemplates.summaryIntro", [levelWord, koDirectionalParticle(levelWord)]));
 
   // Terms carry no data categories, so they say nothing about collected data.
   if (dataCategories.length > 0) {
