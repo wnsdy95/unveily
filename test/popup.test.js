@@ -106,11 +106,13 @@ test("discloses the network and schedule effects beside policy monitoring consen
   assert.match(popupSource, /setStatus\(t\(deleted \? "statusPolicyDeleted"/);
 });
 
-test("infers overseas transfer only from explicit, comparable country signals", () => {
-  assert.match(popupSource, /function inferOverseasTransfer\(/);
-  assert.match(popupSource, /function explicitSourceCountry\(/);
-  assert.match(popupSource, /overseasTransferStatus:\s*overseasTransfer\.status/);
-  assert.doesNotMatch(popupSource, /thirdPartyHosts\?\.some\(\(host\) => !host\.endsWith\("\.kr"\)\)/);
+test("infers overseas transfer only from explicit, comparable country signals", async () => {
+  const observedSignalsSource = await readFile(new URL("../src/observedSignals.js", import.meta.url), "utf8");
+  assert.match(popupSource, /import \{ buildObservedSignals \} from "\.\/observedSignals\.js";/);
+  assert.match(observedSignalsSource, /function inferOverseasTransfer\(/);
+  assert.match(observedSignalsSource, /function explicitSourceCountry\(/);
+  assert.match(observedSignalsSource, /overseasTransferStatus:\s*overseasTransfer\.status/);
+  assert.doesNotMatch(observedSignalsSource, /thirdPartyHosts\?\.some\(\(host\) => !host\.endsWith\("\.kr"\)\)/);
 });
 
 test("passes observation and user-choice boundaries into consent analysis", () => {
