@@ -482,3 +482,14 @@ test("behavior wording names the site's rules and the recording tools it counts"
     await setLocalePreference("auto");
   }
 });
+
+// Counts in English read correctly for one as well as many.
+test("the data-categories fact reads correctly with a count of one", async () => {
+  const { t, setLocalePreference } = await import("../src/i18n.js");
+  try {
+    await setLocalePreference("en");
+    assert.doesNotMatch(t("verdictFact_dataCategories", [1, 0]), /\b1 kinds\b/u);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});

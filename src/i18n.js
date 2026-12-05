@@ -732,7 +732,7 @@ const FALLBACK_MESSAGES = {
     verdictUnreadable_TOO_LITTLE_TEXT: "There was too little text to read directly. Open it, then click the unveily icon again.",
     verdictUnreadable_NOT_POLICY: "The linked page doesn't look like a policy or terms.",
     verdictUnreadable_other: "It couldn't be loaded just now.",
-    verdictFact_dataCategories: "Says it handles $1 kinds of personal data ($2 sensitive)",
+    verdictFact_dataCategories: "Kinds of personal data it mentions: $1 (sensitive: $2)",
     verdictFact_baselineDelta: "Since you saved the state: $1 new requests and $2 new cookies",
     listMore: "and $1 more",
     summaryAds: "Ad companies: $1",

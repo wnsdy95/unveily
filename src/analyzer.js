@@ -144,7 +144,7 @@ const ANALYZER_TEXT = {
       short_notice_change: {
         title: "약관을 언제든, 또는 짧은 예고만으로 바꿀 수 있어요",
         short: "짧은 예고만으로 약관 변경",
-        detail: "바뀐 약관이 7일도 안 돼 적용될 수 있어서, 마음에 들지 않아도 대응할 시간이 거의 없어요.",
+        detail: "약관이 미리 정한 예고 기간 없이, 또는 7일도 안 돼 바뀔 수 있어서, 마음에 들지 않아도 대응할 시간이 거의 없어요.",
         advice: "약관 페이지를 연 채로 unveily의 ⋯ 메뉴에서 '이 문서가 바뀌면 알림 받기'를 누르면 바뀌었을 때 바로 알 수 있어요. 바뀐 조건이 싫으면 탈퇴하거나 구독을 해지할 수 있어요."
       },
       broad_liability_exclusion: {
@@ -509,7 +509,7 @@ const ANALYZER_TEXT = {
       short_notice_change: {
         title: "Can change these terms at any time or on short notice",
         short: "Changing the terms on short notice",
-        detail: "Changes can take effect in less than a week, leaving you little time to react if you don't agree.",
+        detail: "Changes can take effect with no set notice period or in less than a week, leaving you little time to react if you don't agree.",
         advice: "With the terms page open, choose “Tell me when this document changes” in unveily's ⋯ menu to hear about changes right away. If you don't like the new terms, you can close your account or cancel your subscription."
       },
       broad_liability_exclusion: {
@@ -934,7 +934,8 @@ const INBOUND_SPAN = /(?:으로|로)부터[^.]{0,30}?(?:제공\s*받|수집|수�
 // clause ("information you provide to us") does not count.
 const RECIPIENT_IS_US = /^[\w'’-]+\s+(?:(?!you\b)[\w'’-]+\s+){0,4}?(?:with|to)\s+us\b/iu;
 const outbound = (sentence, match) => !INBOUND_SPAN.test(match[0]) && !RECIPIENT_IS_US.test(match[0]);
-const AGGREGATE_ONLY = /\baggregat|\bde-?identified|\banonymi[sz]|\bnon-?personal|\bpseudonymi[sz]|통계\s*(?:정보|자료|목적)|익명|가명\s*정보|비식별/iu;
+// Non-personal data (Korean too: "비(非) 개인 정보", "개인을 식별할 수 없는 정보").
+const AGGREGATE_ONLY = /\baggregat|\bde-?identified|\banonymi[sz]|\bnon-?personal|\bpseudonymi[sz]|통계\s*(?:정보|자료|목적)|익명|가명\s*정보|비식별|(?<![가-힣])비\s*개인\s*(?:정보|데이터)|개인을\s*식별할\s*수\s*없는/iu;
 const CONSENT_ONLY = /\bwith\s+your\s+(?:prior\s+|explicit\s+|express\s+|separate\s+)?consent\b|\bif\s+you\s+(?:consent|agree|opt\s*in|choose\s+to)\b|\b(?:only\s+)?(?:when|where)\s+you\s+(?:consent|agree|opt\s*in)\b|\bopt(?:ed)?[- ]in\b|동의(?:한|하신|하는)\s*경우|동의를\s*(?:받아|받은|얻어|얻은)|동의\s*(?:하에|시에?)/iu;
 const LAW_ONLY = /\b(?:required|permitted|authori[sz]ed|compelled)\s+by\s+(?:applicable\s+)?law\b|\bto\s+comply\s+with\s+(?:a\s+|the\s+|applicable\s+)?(?:law|legal)|법령(?:에\s*(?:따라|의해|의한|근거)|상)|법률(?:에\s*(?:특별한\s*규정|따라|의해|의한))|법에\s*따라/iu;
 const OPT_OUT_BEFORE = /\b(?:opt(?:-|\s)?outs?\s+(?:of|from)|limit|object\s+to|turn\s+off|disable|refuse|reject)\s+(?:[\w'’-]+\s+){0,2}$/iu;

@@ -394,3 +394,18 @@ test("a terms page named only in its title is judged as terms", () => {
   const article = analyzePolicy("Our team went hiking last weekend.\nThe weather was great.", { title: "Terms of Service" });
   assert.equal(article.ok, false);
 });
+
+test("the short-notice finding also covers terms that promise no notice period at all", async () => {
+  try {
+    await setLocalePreference("en");
+    const risk = en("We may change these Terms from time to time at our sole discretion.").risks.find((item) => item.id === "short_notice_change");
+    assert.ok(risk);
+    assert.match(risk.detail, /no set notice period/u);
+    await setLocalePreference("ko");
+    const koRisk = ko("회사는 언제든지 이 약관을 변경할 수 있습니다.").risks.find((item) => item.id === "short_notice_change");
+    assert.ok(koRisk);
+    assert.match(koRisk.detail, /예고 기간 없이/u);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
