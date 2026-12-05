@@ -124,7 +124,9 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
-async function waitFor(check, { timeoutMs = DEFAULT_TIMEOUT_MS, intervalMs = 100, label } = {}) {
+// `stopOn(error)` ends the wait at once for an error that waiting cannot
+// cure (a page whose frame Chrome detached), so the caller can re-acquire it.
+async function waitFor(check, { timeoutMs = DEFAULT_TIMEOUT_MS, intervalMs = 100, label, stopOn = null } = {}) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
   while (Date.now() < deadline) {
@@ -132,6 +134,7 @@ async function waitFor(check, { timeoutMs = DEFAULT_TIMEOUT_MS, intervalMs = 100
       const value = await check();
       if (value) return value;
     } catch (error) {
+      if (stopOn?.(error)) throw error;
       lastError = error;
     }
     await delay(intervalMs);
@@ -279,35 +282,66 @@ function settleWithin(promise, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
-// A handle to the extension service worker over its own CDP session.
-// Chrome can restart an MV3 worker under the same target id; Puppeteer's
-// cached Target.worker() session then points at the stopped instance, while a
-// new session reaches the new one. Only evaluate() and close() are needed.
-async function attachServiceWorker(target) {
+// Errors that mean the page or worker instance behind a handle is gone
+// (Chrome closed, replaced or detached it), not that a condition is unmet.
+function isDetachedError(error) {
+  return /\bdetached\b|Target closed|Session closed|No target with given id|Execution context was destroyed|Cannot find context/i.test(
+    String(error?.message || error || "")
+  );
+}
+
+async function openWorkerSession(target) {
   const session = await target.createCDPSession();
   const { targetInfo } = await session.send("Target.getTargetInfo");
   // A worker that Chrome starts while a debugger is attached waits for it;
   // this is a no-op for a running worker.
   await session.send("Runtime.runIfWaitingForDebugger").catch(() => {});
-  return {
+  return { session, targetInfo };
+}
+
+async function evaluateInSession(session, fn, args) {
+  const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+    expression: `(${fn.toString()})(...${JSON.stringify(args)})`,
+    awaitPromise: true,
+    returnByValue: true
+  });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  return result.value;
+}
+
+// A handle to the extension service worker over its own CDP session.
+// Chrome can restart an MV3 worker under the same target id; Puppeteer's
+// cached Target.worker() session then points at the stopped instance, while a
+// new session reaches the new one. Only evaluate() and close() are needed.
+// With `reacquire` (the browser and extension id), an evaluate whose session
+// Chrome closed under a restart is sent once more to the running worker,
+// looked up again; a restart the test makes itself uses a plain handle.
+async function attachServiceWorker(target, reacquire = null) {
+  let current = await openWorkerSession(target);
+  const handle = {
     target,
     async evaluate(fn, ...args) {
-      const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
-        expression: `(${fn.toString()})(...${JSON.stringify(args)})`,
-        awaitPromise: true,
-        returnByValue: true
-      });
-      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
-      return result.value;
+      try {
+        return await evaluateInSession(current.session, fn, args);
+      } catch (error) {
+        if (!reacquire || !isDetachedError(error)) throw error;
+        const live = reacquire.browser.targets().find((candidate) => isExtensionWorker(candidate, reacquire.extensionId));
+        if (!live) throw error;
+        await current.session.detach().catch(() => {});
+        current = await openWorkerSession(live);
+        handle.target = live;
+        return evaluateInSession(current.session, fn, args);
+      }
     },
     // Same as Puppeteer's WebWorker.close() for service workers: close the
     // target, then detach so the worker is allowed to stop.
     async close() {
-      await session.connection()?.send("Target.closeTarget", { targetId: targetInfo.targetId });
-      await session.detach().catch(() => {});
+      await current.session.connection()?.send("Target.closeTarget", { targetId: current.targetInfo.targetId });
+      await current.session.detach().catch(() => {});
     },
-    detach: () => session.detach().catch(() => {})
+    detach: () => current.session.detach().catch(() => {})
   };
+  return handle;
 }
 
 const isExtensionWorker = (target, extensionId) =>
@@ -318,7 +352,7 @@ async function extensionWorker(browser, extensionId) {
     browser.waitForTarget((candidate) => isExtensionWorker(candidate, extensionId), { timeout: DEFAULT_TIMEOUT_MS }),
     "the extension service worker"
   );
-  return { target, worker: await attachServiceWorker(target) };
+  return { target, worker: await attachServiceWorker(target, { browser, extensionId }) };
 }
 
 // Stops the extension service worker and returns a promise for its next
@@ -355,7 +389,10 @@ async function nextExtensionWorker({ browser, extensionId, token, extensionPage 
           candidate.evaluate((key, value) => globalThis[key] === value, WORKER_GENERATION_KEY, token),
           2_000
         );
-        if (!isPrevious) return { target, worker: candidate };
+        if (!isPrevious) {
+          await candidate.detach();
+          return { target, worker: await attachServiceWorker(target, { browser, extensionId }) };
+        }
         previousStillRunning = true;
         states.push("previous instance still running");
       } catch {
@@ -566,12 +603,61 @@ async function waitForSettingsBadgeSwitch(optionsPage, enabled) {
   );
 }
 
+// The page-badge preference as the worker answers it to the settings page:
+// what the switch must show.
+async function savedBadgePreference(optionsPage) {
+  return optionsPage.evaluate(async () => chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" }));
+}
+
+async function settingsBadgeSwitchState(optionsPage) {
+  return optionsPage.evaluate(() => {
+    const toggle = document.querySelector("#companionOverlayEnabled");
+    return {
+      present: toggle instanceof HTMLInputElement,
+      checked: toggle?.checked === true,
+      disabled: toggle?.disabled !== false,
+      status: document.querySelector("#status")?.textContent?.trim() || ""
+    };
+  });
+}
+
 // Clicked in place: bringing the settings tab forward would hide the page
-// under test, whose scans idle while hidden.
+// under test, whose scans idle while hidden. Each wait is on the real
+// condition: first the worker's saved preference is the opposite of the
+// target, and the switch shows it and can be used; the settings page reads
+// the preference once when it loads, so if that read failed (the switch stays
+// disabled) or the page shows another state, the page is reloaded to read it
+// again. After the click, the worker must answer the new preference and the
+// switch must show it; a failed save fails the step with the page's status.
 async function toggleOverlayFromSettings(optionsPage, enabled) {
-  await waitForSettingsBadgeSwitch(optionsPage, !enabled);
+  await waitFor(async () => {
+    const saved = await savedBadgePreference(optionsPage);
+    return saved?.ok === true && saved.enabled === !enabled;
+  }, { label: `the saved page-badge preference ${enabled ? "OFF" : "ON"} before the click` });
+  const shows = (state, expected) => state.present && !state.disabled && state.checked === expected;
+  let state = await settingsBadgeSwitchState(optionsPage);
+  if (!shows(state, !enabled)) {
+    try {
+      state = await waitFor(async () => {
+        const current = await settingsBadgeSwitchState(optionsPage);
+        return shows(current, !enabled) ? current : null;
+      }, { timeoutMs: 2_000, label: "the settings switch to show the saved preference" });
+    } catch {
+      process.stdout.write(`↻ the settings switch showed ${JSON.stringify(state)} while the saved preference is ${enabled ? "OFF" : "ON"}; reloading settings to read it again\n`);
+      await optionsPage.reload({ waitUntil: "domcontentloaded" });
+      await waitForSettingsBadgeSwitch(optionsPage, !enabled);
+    }
+  }
   await optionsPage.$eval("#companionOverlayEnabled", (toggle) => toggle.click());
-  await waitForSettingsBadgeSwitch(optionsPage, enabled);
+  let latest = null;
+  try {
+    await waitFor(async () => {
+      latest = { saved: await savedBadgePreference(optionsPage), page: await settingsBadgeSwitchState(optionsPage) };
+      return latest.saved?.ok === true && latest.saved.enabled === enabled && shows(latest.page, enabled);
+    }, { label: `the page badge ${enabled ? "ON" : "OFF"} saved and shown in settings` });
+  } catch (error) {
+    throw new Error(`${error.message} Last state: ${JSON.stringify(latest)}`);
+  }
 }
 
 async function popupAnalysisState(popup) {
@@ -611,10 +697,51 @@ async function waitForCompletedPopupAnalysis(popup) {
         latest.areas.every((area) => area.state !== "loading")
         ? latest
         : null;
-    }, { label: "a completed verdict in the real popup" });
+    }, { label: "a completed verdict in the real popup", stopOn: isDetachedError });
     return { ...state, score: LEVEL_SCORES[state.level] };
   } catch (error) {
+    if (isDetachedError(error)) throw error;
     throw new Error(`${error.message} Last popup state: ${JSON.stringify(latest)}`);
+  }
+}
+
+// Across an MV3 worker restart Chrome can detach the popup's frame while the
+// popup is still open (its page is re-created), or close it. The popup is
+// then found again by its target, or opened again for the same page, and the
+// same step runs on it: no condition or assertion is skipped. Only frame
+// loss is recovered, once per step; any other error fails the run.
+async function reacquirePopup({ browser, extension, extensionId, page, previous }) {
+  const popupUrl = `chrome-extension://${extensionId}/src/popup.html`;
+  for (const target of browser.targets().filter((candidate) => candidate.url() === popupUrl)) {
+    const candidate = await target.asPage().catch(() => null);
+    if (!candidate || candidate === previous || candidate.isClosed()) continue;
+    const live = await candidate
+      .waitForSelector("#verdict .verdict-card", { timeout: 2_000 })
+      .then(() => true, () => false);
+    if (live) return candidate;
+  }
+  if (previous && !previous.isClosed()) await previous.close().catch(() => {});
+  return openPopup({ browser, extension, extensionId, page });
+}
+
+async function inLivePopup(context, popup, label, action) {
+  try {
+    return { popup, value: await action(popup) };
+  } catch (error) {
+    if (!isDetachedError(error) && !popup.isClosed()) throw error;
+    process.stdout.write(`↻ ${label}: Chrome detached the popup (${String(error?.message || error).split("\n")[0]}); found it again\n`);
+    const reacquired = await reacquirePopup({ ...context, previous: popup });
+    return { popup: reacquired, value: await action(reacquired) };
+  }
+}
+
+async function openPopupAcrossRestart(context) {
+  try {
+    return await openPopup(context);
+  } catch (error) {
+    if (!isDetachedError(error)) throw error;
+    process.stdout.write(`↻ popup opened during the worker restart lost its frame (${String(error?.message || error).split("\n")[0]}); opening it again\n`);
+    return reacquirePopup({ ...context, previous: null });
   }
 }
 
@@ -1359,19 +1486,19 @@ async function run() {
     const beforeRestartStamp = overlayStamp(beforeRestart.snapshot);
     const beforeRestartStrictStamp = overlayStamp(beforeRestartStrict.snapshot);
     const { restarted: restartedWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
-    const restoredPagePopupPromise = openPopup({
-      browser,
-      extension,
-      extensionId,
-      page: hiddenPage
-    });
+    const restartPopupContext = { browser, extension, extensionId, page: hiddenPage };
+    const restoredPagePopupPromise = openPopupAcrossRestart(restartPopupContext);
     const restarted = await restartedWorkerPromise;
     workerTarget = restarted.target;
     worker = restarted.worker;
-    const restoredPagePopup = await restoredPagePopupPromise;
-    const wakeResponse = await restoredPagePopup.evaluate(async () => ({
-      companion: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
-    }));
+    let restoredPagePopup = await restoredPagePopupPromise;
+    const wake = await inLivePopup(restartPopupContext, restoredPagePopup, "waking the restarted worker from the popup", (livePopup) =>
+      livePopup.evaluate(async () => ({
+        companion: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
+      }))
+    );
+    restoredPagePopup = wake.popup;
+    const wakeResponse = wake.value;
     assert.deepEqual(wakeResponse?.companion, { ok: true, enabled: true });
     const startupPolicyState = await waitForOverlay(
       worker,
@@ -1398,7 +1525,14 @@ async function run() {
     assert.equal(startupPolicyState.snapshot.score, 100);
     assert.equal(startupStrictState.snapshot.score, 50);
 
-    const restoredPageAnalysis = await waitForCompletedPopupAnalysis(restoredPagePopup);
+    const restoredAnalysis = await inLivePopup(
+      restartPopupContext,
+      restoredPagePopup,
+      "the verdict in the popup opened across the restart",
+      waitForCompletedPopupAnalysis
+    );
+    restoredPagePopup = restoredAnalysis.popup;
+    const restoredPageAnalysis = restoredAnalysis.value;
     assert.equal(restoredPageAnalysis.host, "127.0.0.1");
     assert.equal(restoredPageAnalysis.areas.find((area) => area.id === "policy")?.state, "ready");
     const restoredPageOverlay = await waitForOverlay(
@@ -1444,13 +1578,14 @@ async function run() {
       await chrome.storage.session.set({ [storageKey]: Number.MAX_SAFE_INTEGER });
     }, COMPANION_OVERLAY_GENERATION_KEY);
     const { restarted: failedGenerationWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
-    const failClosedWakePromise = failClosedPopup.evaluate(async () =>
-      chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
+    const failClosedContext = { browser, extension, extensionId, page: policyPage };
+    const failClosedWakePromise = inLivePopup(failClosedContext, failClosedPopup, "waking the worker after the failed reservation", (livePopup) =>
+      livePopup.evaluate(async () => chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" }))
     );
     const failedGenerationWorker = await failedGenerationWorkerPromise;
     workerTarget = failedGenerationWorker.target;
     worker = failedGenerationWorker.worker;
-    const failClosedWake = await failClosedWakePromise;
+    const failClosedWake = (await failClosedWakePromise).value;
     assert.equal(failClosedWake?.ok, true, JSON.stringify(failClosedWake));
     assert.equal(failClosedWake?.enabled, true, "the saved preference remains enabled during protocol failure");
     const failClosedPolicy = await waitForOverlay(
