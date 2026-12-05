@@ -116,13 +116,14 @@ function setSiteHost(url) {
 
 // --- Rendering -------------------------------------------------------------
 
-function analyzeDocument(entry) {
+function analyzeDocument(entry, areaKind) {
   if (!entry) return { state: "not_found" };
   if (entry.state !== "ready") return { state: entry.state, url: entry.url, code: entry.code };
-  // Ruling R14: the document's own title helps tell terms from a privacy policy.
+  // Ruling R14: the document's own title helps tell terms from a privacy policy;
+  // a document that names neither kind is read as the area it was placed in.
   // The address goes along so the area can offer to open the document.
   return {
-    ...analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true }),
+    ...analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true, kindHint: areaKind }),
     url: entry.url
   };
 }
@@ -144,8 +145,8 @@ function computeSiteAnalysis(inputs) {
         consent: inputs.page.consent,
         customVendorRules: inputs.customVendorRules
       });
-  const policy = analyzeDocument(inputs.documents.privacy);
-  const terms = analyzeDocument(inputs.documents.terms);
+  const policy = analyzeDocument(inputs.documents.privacy, "privacy");
+  const terms = analyzeDocument(inputs.documents.terms, "terms");
   const verdict = buildVerdict({
     behavior,
     policy,

@@ -721,3 +721,26 @@ test("a sister-domain document is read even when another site's link comes first
   assert.equal(documentUrlShown(popup, "policy"), SISTER);
   await setLocalePreference("auto");
 });
+
+// R38b (final review): a terms link that leads to a page naming neither kind
+// stays in the terms area and is judged by the terms rules there.
+test("a document of unknown kind behind a terms link is judged as terms", async () => {
+  const unnamed = [
+    "Welcome to Example Store. Please read these conditions carefully before using our services.",
+    "By using Example Store services, you agree to be bound by the following conditions.",
+    "Our privacy notice explains how we collect and use your personal information when you use our services.",
+    "You are responsible for maintaining the confidentiality of your account and password.",
+    "Any dispute or claim relating in any way to your use of our services will be resolved by binding arbitration, rather than in court.",
+    "You agree that any dispute resolution proceedings will be conducted only on an individual basis and not in a class, consolidated or representative action."
+  ].join(" ");
+  const popup = await startPopup({
+    locale: "en",
+    page: { documentLinkCandidates: [{ href: TERMS_URL, text: "Terms of Service", inFooter: true }] },
+    fetchSiteDocument: async () => ({ ok: true, url: TERMS_URL, finalUrl: TERMS_URL, title: "Example Store", text: unnamed, truncated: false, kind: "unknown" })
+  });
+  await waitUntil(() => areaState(popup, "terms") === "ready", "the terms area");
+  assert.equal(areaState(popup, "policy"), "not_found");
+  assert.match(areaHtml(popup, "terms"), /Arbitration instead of court|arbitration/i);
+  assert.match(areaHtml(popup, "terms"), /data-level="high"|High/);
+  await setLocalePreference("auto");
+});

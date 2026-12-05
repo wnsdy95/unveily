@@ -99,8 +99,11 @@ test("keeps only raw inputs and re-runs the analyzers on every render and langua
   assert.match(compute[1], /pageLanguage: inputs\.page\.lang,/);
   assert.doesNotMatch(popupSource, /pageLanguage:\s*navigator/);
   assert.match(compute[1], /buildVerdict\(\{/);
-  // Ruling R14: every document is analysed with its own title.
-  assert.match(popupSource, /\.\.\.analyzePolicy\(entry\.text, \{ title: entry\.title, truncated: entry\.truncated === true \}\),\s*\n\s*url: entry\.url/);
+  // Ruling R14: every document is analysed with its own title, and one that
+  // names neither kind as the area it sits in (R38b).
+  assert.match(popupSource, /\.\.\.analyzePolicy\(entry\.text, \{ title: entry\.title, truncated: entry\.truncated === true, kindHint: areaKind \}\),\s*\n\s*url: entry\.url/);
+  assert.match(compute[1], /analyzeDocument\(inputs\.documents\.privacy, "privacy"\)/);
+  assert.match(compute[1], /analyzeDocument\(inputs\.documents\.terms, "terms"\)/);
   assert.match(popupSource, /const pageAnalysis = analyzePolicy\(pageDocument\.text, \{ title, truncated: pageDocument\.truncated \}\);/);
 
   const language = popupSource.match(/async function handleLanguageChange\(value\) \{([\s\S]*?)\n\}\n/);

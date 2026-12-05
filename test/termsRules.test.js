@@ -440,3 +440,23 @@ test("a known document kind decides the rules, over the title and text", () => {
   assert.equal(analyzePolicy(text, { title: "Privacy Policy", kind: "unknown" }).kind, "privacy");
   assert.equal(analyzePolicy(text, { title: "Conditions of Use", kind: "" }).kind, "terms");
 });
+
+// R38b (final review): a document that names neither kind takes the kind of
+// the link that led to it; a document that names its kind keeps it.
+test("a kind hint decides only when the title and text name neither kind", () => {
+  const unnamed = [
+    "Welcome to Example Store. Please read these conditions carefully before using our services.",
+    "By using Example Store services, you agree to be bound by the following conditions.",
+    "Our privacy notice explains how we collect and use your personal information when you use our services.",
+    "You are responsible for maintaining the confidentiality of your account and password.",
+    "Any dispute or claim relating in any way to your use of our services will be resolved by binding arbitration, rather than in court.",
+    "You agree that any dispute resolution proceedings will be conducted only on an individual basis and not in a class, consolidated or representative action."
+  ].join("\n");
+  const hinted = analyzePolicy(unnamed, { title: "Example Store", kindHint: "terms" });
+  assert.equal(hinted.kind, "terms");
+  assert.deepEqual(ids(hinted.risks), ["forced_arbitration"]);
+  assert.equal(analyzePolicy(unnamed, { title: "Example Store" }).kind, "privacy", "without a hint, unknown reads as privacy");
+  assert.equal(analyzePolicy(unnamed, { title: "Privacy Policy", kindHint: "terms" }).kind, "privacy", "a named document keeps its kind");
+  assert.equal(analyzePolicy(enDoc(), { title: EN_TITLE, kindHint: "privacy" }).kind, "terms");
+  assert.equal(analyzePolicy(unnamed, { title: "Example Store", kindHint: "cookies" }).kind, "privacy");
+});
