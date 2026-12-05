@@ -31,6 +31,10 @@ const PAGE_BADGES = Object.freeze({
   high: { text: "!!", hex: "#d92d20" }
 });
 const SYNTHETIC_SCORES = Object.freeze([0, 25, 50, 75, 100]);
+// A tracker host the product-page fixture loads. Chrome is told it does not
+// resolve, so the request is seen by the extension and never leaves the machine.
+const TRACKER_SCRIPT_URL = "https://www.google-analytics.com/analytics.js";
+const TRACKER_HOST = new URL(TRACKER_SCRIPT_URL).hostname;
 const SITE_AUDIT_URLS = Object.freeze([
   "https://unveily-audit-trial.onrender.com/",
   "https://unveily-audit-trial.onrender.com/?hl=en"
@@ -180,14 +184,16 @@ function resolveChrome() {
   return { executablePath, majorVersion, versionText };
 }
 
-function fixtureHtml({ title, heading, text }) {
+function fixtureHtml({ title, heading, text, scriptUrl = "" }) {
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escapeHtml(title)}</title>
-    <style>body { min-height: 1100px; margin: 0; font: 16px/1.6 system-ui, sans-serif; } main { max-width: 760px; margin: 40px auto; padding: 24px; }</style>
+    <style>body { min-height: 1100px; margin: 0; font: 16px/1.6 system-ui, sans-serif; } main { max-width: 760px; margin: 40px auto; padding: 24px; }</style>${
+      scriptUrl ? `\n    <script async src="${escapeHtml(scriptUrl)}"></script>` : ""
+    }
   </head>
   <body>
     <main id="fixture">
@@ -217,9 +223,17 @@ async function startFixtureServer() {
 
     const policyFixture = path === "/idle-policy";
     const strictCspFixture = path === "/strict-csp";
+    const productFixture = path.startsWith("/products/");
     const body = fixtureHtml(
       policyFixture
         ? { title: "E2E Privacy Policy", heading: "Privacy Policy", text: SAFE_POLICY_TEXT }
+        : productFixture
+          ? {
+              title: "E2E Product",
+              heading: "Product",
+              text: "This controlled product page loads one analytics script.",
+              scriptUrl: TRACKER_SCRIPT_URL
+            }
         : strictCspFixture
           ? {
               title: "E2E Strict CSP",
@@ -996,7 +1010,8 @@ async function run() {
         "--no-default-browser-check",
         "--disable-component-update",
         "--disable-sync",
-        "--metrics-recording-only"
+        "--metrics-recording-only",
+        `--host-resolver-rules=MAP ${TRACKER_HOST} ~NOTFOUND`
       ]
     });
 
@@ -1477,6 +1492,39 @@ async function run() {
     });
     await closeTransientPage(staleDestinationPopup, "stale-destination popup close");
 
+    // Ruling R40 in real Chrome: a page whose address carries a product id
+    // keeps its own request and the tracker it loads through the commit and
+    // the popup's look at the tab, so what the page did is judged. The tab
+    // stays open; its record is checked again after the worker restart.
+    const productUrl = `${fixture.baseUrl}/products/12345`;
+    const productKey = `${fixture.baseUrl}/:segment/:id`;
+    const productTab = await createTab(worker, { windowId: policyTab.windowId, url: productUrl, active: true });
+    const productPage = await (await browser.waitForTarget((target) => target.url() === productUrl, {
+      timeout: DEFAULT_TIMEOUT_MS
+    })).asPage();
+    await productPage.waitForFunction(() => document.readyState === "complete", { timeout: DEFAULT_TIMEOUT_MS });
+    const productPopup = await openPopup({ browser, extension, extensionId, page: productPage });
+    const productAnalysis = await waitForCompletedPopupAnalysis(productPopup);
+    const productActivity = await networkActivity(productPopup, productTab.id);
+    const productRequests = (productActivity?.requests || []).map((request) => [request.type, request.url]);
+    assert.equal(
+      productAnalysis.areas.find((area) => area.id === "behavior")?.state,
+      "ready",
+      `the behavior area is judged, not "not enough information": ${JSON.stringify({ areas: productAnalysis.areas, productRequests })}`
+    );
+    assert.equal(productActivity?.session?.navigationKey, productKey);
+    assert.ok(
+      productRequests.some(([type, url]) => type === "main_frame" && url === productKey),
+      `the page's own request is kept: ${JSON.stringify({ session: productActivity?.session, productRequests })}`
+    );
+    assert.ok(
+      (productActivity?.requests || []).some((request) => request.type === "script" && request.host === TRACKER_HOST),
+      JSON.stringify(productRequests)
+    );
+    assert.doesNotMatch(JSON.stringify(productActivity), /12345/);
+    await closeTransientPage(productPopup, "product page popup close");
+    step(`judged the behavior of a /products/12345 page from its own request and its tracker (${productAnalysis.level})`);
+
     const restartModeUrl = `${fixture.baseUrl}/idle-policy?mode-restart=1`;
     await hiddenPage.goto(restartModeUrl, { waitUntil: "domcontentloaded" });
     await activateTab(worker, hiddenTab.id);
@@ -1485,6 +1533,17 @@ async function run() {
     const beforeRestartStrict = await overlayState(worker, strictCspTab.id);
     const beforeRestartStamp = overlayStamp(beforeRestart.snapshot);
     const beforeRestartStrictStamp = overlayStamp(beforeRestartStrict.snapshot);
+    // The product page's visit is saved, as the worker saves it, before it stops.
+    await waitFor(
+      () =>
+        worker.evaluate(async ({ storageKey, key, trackerHost }) => {
+          const stored = (await chrome.storage.session.get(storageKey))[storageKey];
+          return stored?.session?.navigationKey === key &&
+            (stored.requests || []).some((request) => request.type === "main_frame") &&
+            (stored.requests || []).some((request) => request.host === trackerHost);
+        }, { storageKey: `observationSessionTabV4:${productTab.id}`, key: productKey, trackerHost: TRACKER_HOST }),
+      { label: "the product page's saved visit" }
+    );
     const { restarted: restartedWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
     const restartPopupContext = { browser, extension, extensionId, page: hiddenPage };
     const restoredPagePopupPromise = openPopupAcrossRestart(restartPopupContext);
@@ -1546,6 +1605,37 @@ async function run() {
     );
     assertMountedOverlayLayout(restoredPageOverlay);
     step("rendered the verdict and its allowlisted page-analysis source on a popup opened across an MV3 worker restart");
+
+    // The restarted worker resumes the product page's visit from what it saved.
+    const productRestore = await inLivePopup(
+      restartPopupContext,
+      restoredPagePopup,
+      "the product page's record after the restart",
+      (livePopup) => networkActivity(livePopup, productTab.id)
+    );
+    restoredPagePopup = productRestore.popup;
+    const productAfterRestart = productRestore.value;
+    const productRequestsAfterRestart = (productAfterRestart?.requests || []).map((request) => [request.type, request.url]);
+    assert.deepEqual(
+      {
+        generation: productAfterRestart?.session?.generation,
+        navigationKey: productAfterRestart?.session?.navigationKey,
+        documentId: productAfterRestart?.session?.documentId
+      },
+      {
+        generation: productActivity.session.generation,
+        navigationKey: productKey,
+        documentId: productActivity.session.documentId
+      },
+      `the same visit after the restart: ${JSON.stringify({ productAfterRestart, productRequestsAfterRestart })}`
+    );
+    for (const request of productRequests) {
+      assert.ok(
+        productRequestsAfterRestart.some(([type, url]) => type === request[0] && url === request[1]),
+        `kept across the restart: ${JSON.stringify({ request, productRequestsAfterRestart })}`
+      );
+    }
+    step("resumed the /products/12345 visit, its own request and its tracker, after the MV3 worker restart");
 
     const postRestartResponse = await publishSyntheticRisk(restoredPagePopup, policyUrl, 0);
     assert.equal(postRestartResponse?.ok, true, JSON.stringify(postRestartResponse));
@@ -1612,7 +1702,7 @@ async function run() {
 
     await worker.evaluate(async (tabIds) => {
       await chrome.tabs.remove(tabIds.filter(Number.isInteger)).catch(() => {});
-    }, [hiddenTab.id, ordinaryTab.id, staleTab.id, strictCspTab.id]).catch(() => {});
+    }, [hiddenTab.id, ordinaryTab.id, staleTab.id, strictCspTab.id, productTab.id]).catch(() => {});
   } finally {
     if (browser) await browser.close().catch(() => {});
     await fixture.close().catch(() => {});

@@ -12,6 +12,7 @@ import {
   isRequestEventInSession,
   mapPolicyChecksWithConcurrency,
   minimizeDynamicIdentifier,
+  minimizePathname,
   reconcileCookieRecords,
   sanitizeCookieRecord,
   sanitizeFieldKeys,
@@ -43,6 +44,115 @@ test("route shaping redacts ordinary user identifiers while retaining static end
   assert.equal(profile.url, "https://example.com/users/:segment/profile");
   assert.equal(tracker.url, "https://metrics.example.com/v2/events/:id");
   assert.doesNotMatch(JSON.stringify(profile), /john|smith/);
+});
+
+// Ruling R40: the background reduces an address that is already reduced
+// (a request's address becomes the visit's key, a saved key is read back
+// after a restart). A second reduction must give the same key, or the same
+// page is taken for another one and its visit is dropped.
+const REDUCTION_CASES = Object.freeze([
+  { url: "https://shop.example.com/products/12345", reduced: "https://shop.example.com/:segment/:id", secret: /12345/ },
+  { url: "https://news.example.com/2026/12/05/story?utm_source=feed#comments", reduced: "https://news.example.com/:id/:id/:id", secret: /2026|story|feed|comments/ },
+  {
+    url: "https://app.example.com/orders/123e4567-e89b-42d3-a456-426614174000/receipt",
+    reduced: "https://app.example.com/:segment/:redacted/:segment",
+    secret: /123e4567|426614174000|receipt|orders/
+  },
+  {
+    url: "https://blog.example.com/posts/how-we-rebuilt-our-checkout-flow-for-much-faster-mobile-payments",
+    reduced: "https://blog.example.com/:segment/:redacted",
+    secret: /rebuilt|mobile|posts/
+  },
+  { url: "https://mail.example.com/u/jane.doe@example.org/inbox", reduced: "https://mail.example.com/:segment/:redacted/:segment", secret: /jane|doe|example\.org/ },
+  { url: "https://mail.example.com/u/jane.doe%40example.org/inbox", reduced: "https://mail.example.com/:segment/:redacted/:segment", secret: /jane|doe|example\.org|%40/ },
+  { url: "https://example.com/caf%C3%A9/men%C3%BC/42", reduced: "https://example.com/:segment/:segment/:id", secret: /caf|%C3/i },
+  { url: "https://example.com/Privacy%20Policy", reduced: "https://example.com/privacy-policy", secret: /%20/ },
+  // Route words folded from spaces and capitals can be as long as a token:
+  // they are redacted at once, as a second reduction would redact them.
+  { url: "https://example.com/Privacy%20Policy%20Terms%20Cookies%20Consent", reduced: "https://example.com/:redacted", secret: /privacy|consent/i },
+  { url: "https://example.com/%3Aid/%3Asegment/%3Aredacted", reduced: "https://example.com/:id/:segment/:redacted", secret: /%3A/i },
+  { url: "https://example.com/:id/:redacted/:segment", reduced: "https://example.com/:id/:redacted/:segment", secret: /^$/ },
+  { url: "https://example.com/:file.js/:file.html/:ID", reduced: "https://example.com/:file.js/:file.html/:segment", secret: /:ID/ },
+  { url: "https://cdn.example.com/static/app.min.js?v=99", reduced: "https://cdn.example.com/static/:file.js", secret: /app\.min|99/ },
+  { url: "https://cdn.example.com/assets/Logo.PNG", reduced: "https://cdn.example.com/assets/:file.png", secret: /logo/i },
+  { url: "https://metrics.example.com/v2/events/847293", reduced: "https://metrics.example.com/v2/events/:id", secret: /847293/ },
+  { url: "https://example.com/en-US/privacy", reduced: "https://example.com/en-us/privacy", secret: /^$/ },
+  { url: "https://example.com/reset/eyJhbGciOiJIUzI1NiJ9abcdefgh", reduced: "https://example.com/reset/:redacted", secret: /eyJ/ },
+  { url: "https://example.com/session/0123456789abcdef0123456789abcdef", reduced: "https://example.com/:segment/:redacted", secret: /0123456789/ },
+  { url: "https://example.com/a/b/c/d/e/f", reduced: "https://example.com/:segment/:segment/:segment", secret: /\/[def](?:\/|$)/ },
+  { url: "https://example.com/%20/x/12", reduced: "https://example.com/:segment/:id", secret: /%20/ },
+  { url: "https://example.com/%E0%A4%A/1.5", reduced: "https://example.com/:segment/:segment", secret: /%E0/ },
+  { url: "https://example.com:8443/api/42/", reduced: "https://example.com:8443/api/:id", secret: /^$/ },
+  { url: "https://bücher.example/123", reduced: "https://xn--bcher-kva.example/:id", secret: /123/ },
+  { url: "https://example.com/", reduced: "https://example.com/", secret: /^$/ }
+]);
+
+test("an address reduced twice gives the same key as one reduced once, and keeps nothing it should not", () => {
+  for (const { url, reduced, secret } of REDUCTION_CASES) {
+    const once = sanitizeNetworkUrl(url);
+    assert.equal(once.url, reduced, url);
+    const twice = sanitizeNetworkUrl(once.url);
+    assert.equal(twice.url, once.url, `reduce(reduce(${url}))`);
+    assert.equal(twice.path, once.path, url);
+    assert.equal(twice.origin, once.origin, url);
+    assert.equal(sanitizeNetworkUrl(twice.url).url, once.url, url);
+    assert.equal(minimizePathname(once.path), once.path, url);
+    if (secret.source !== "^$") assert.doesNotMatch(once.url, secret, url);
+    const request = sanitizeRequestDetails({ tabId: 1, type: "main_frame", method: "GET", url });
+    assert.equal(sanitizeRequestDetails({ ...request, tabId: 1 }).url, request.url, url);
+  }
+});
+
+test("path reduction is idempotent for every segment shape and every caller's limits", () => {
+  // A seeded generator: segments mixing route words, numbers, ids, encoded
+  // and unicode text, placeholders and file names, under the limits the
+  // background, cookies and reports each use.
+  let seed = 0x5eed;
+  const random = (limit) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return seed % limit;
+  };
+  const pick = (items) => items[random(items.length)];
+  const words = ["privacy", "policy", "terms", "cookies", "consent", "analytics", "api", "static", "user", "account", "products", "story", "Shoes", "en", "us", "v2", "ad"];
+  const pieces = [
+    () => pick(words),
+    () => String(random(10 ** (1 + random(9)))),
+    () => "123e4567-e89b-42d3-a456-426614174000",
+    () => "0123456789abcdef".repeat(1 + random(3)),
+    () => `${pick(words)}@example.org`,
+    () => encodeURIComponent(`${pick(words)} ${pick(words)}`),
+    () => `caf\u00e9-${random(99)}`,
+    () => pick([":id", ":redacted", ":segment", ":file.js", ":file.png", "%3Aid"]),
+    () => `${pick(words)}.${pick(["js", "png", "html", "map", "JSON"])}`,
+    () => Array.from({ length: 2 + random(8) }, () => pick(words)).join(pick(["-", "_", ".", "%20", " "])),
+    () => "x".repeat(40 + random(20)),
+    () => pick(["%E0%A4%A", "%20", "~", "-", "..", "%2e"])
+  ];
+  const limits = [{}, { maxSegments: 4, maxLength: 180 }, { maxSegments: 6, maxLength: 240 }, { maxSegments: 6, maxLength: 40 }];
+  for (let sample = 0; sample < 3_000; sample += 1) {
+    const path = `/${Array.from({ length: 1 + random(8) }, () => pick(pieces)()).join("/")}`;
+    for (const options of limits) {
+      const once = minimizePathname(path, options);
+      assert.equal(minimizePathname(once, options), once, `${path} ${JSON.stringify(options)}`);
+      assert.ok(once.length <= (options.maxLength || 180), path);
+      assert.doesNotMatch(once, /@|123e4567|0123456789abcdef|caf/, path);
+    }
+    const url = sanitizeNetworkUrl(`https://example.com${path}?q=${sample}`);
+    if (url) assert.equal(sanitizeNetworkUrl(url.url).url, url.url, path);
+  }
+});
+
+test("a reduced path segment keeps its placeholder: ids, redactions and segments are not rewritten again", () => {
+  assert.equal(minimizePathname("/:id/:redacted/:segment"), "/:id/:redacted/:segment");
+  assert.equal(minimizePathname("/products/:id"), "/:segment/:id");
+  assert.equal(minimizePathname("/static/:file.js"), "/static/:file.js");
+  // A long route of known words is cut at a whole segment, so a cut segment
+  // is never reduced a second time into something else.
+  const longRoute = Array.from({ length: 6 }, () => "privacy.policy.terms.cookies.consent.analytics").join("/");
+  const report = minimizePathname(`/${longRoute}`, { maxSegments: 6, maxLength: 240 });
+  assert.ok(report.length <= 240);
+  assert.match(report, /^(?:\/privacy\.policy\.terms\.cookies\.consent\.analytics)+$/);
+  assert.equal(minimizePathname(report, { maxSegments: 6, maxLength: 240 }), report);
 });
 
 test("document identity separates query navigations without retaining the URL", () => {

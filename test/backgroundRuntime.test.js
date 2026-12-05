@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { analyzePolicy } from "../src/analyzer.js";
-import { documentUrlFingerprint } from "../src/backgroundSecurity.js";
+import {
+  documentUrlFingerprint,
+  sanitizeNetworkUrl,
+  sanitizeRequestDetails
+} from "../src/backgroundSecurity.js";
 import {
   POLICY_CHECK_HEALTH_KEY,
   POLICY_RULES_VERSION,
@@ -1314,36 +1318,63 @@ async function verifySiteDocumentFetching(mock, onMessage) {
 }
 
 const SAVED_TAB = { id: 15, url: "https://saved.example.com/inbox", documentId: "document-saved" };
+// A product page the worker saved as it saves one: its address and its
+// requests reduced once, as Chrome reported them.
+const SAVED_PRODUCT_TAB = {
+  id: 19,
+  url: "https://store.example.com/products/12345?color=red",
+  documentId: "document-saved-product"
+};
+const TRACKER_SCRIPTS = Object.freeze([
+  "https://www.google-analytics.com/analytics.js",
+  "https://connect.facebook.net/en_US/fbevents.js"
+]);
 
-function seedSavedObservation(mock, { id, url, documentId }) {
+function seedSavedObservation(mock, { id, url, documentId }, saved = {}) {
   const savedAt = Date.now();
   mock.tabs.set(id, { id, status: "complete", url });
   mock.frames.set(id, [{ frameId: 0, parentFrameId: -1, documentId, url }]);
+  const navigationKey = saved.navigationKey || `${new URL(url).origin}/inbox`;
   const session = {
     generation: 3,
     documentId,
     origin: new URL(url).origin,
-    navigationKey: `${new URL(url).origin}/inbox`,
+    navigationKey,
     documentFingerprint: documentUrlFingerprint(url),
     startedAt: savedAt - 5_000,
     lastSeenAt: savedAt - 1_000
   };
-  mock.sessionData.observationSessionStateV1 = {
+  const index = mock.sessionData.observationSessionStateV1 || {
     version: 4,
     layout: "per-tab-v1",
     savedAt,
-    tabs: { [id]: { key: `observationSessionTabV4:${id}`, session } }
+    tabs: {}
   };
+  index.tabs[id] = { key: `observationSessionTabV4:${id}`, session };
+  mock.sessionData.observationSessionStateV1 = index;
   mock.sessionData[`observationSessionTabV4:${id}`] = {
     session,
-    requests: [
+    requests: saved.requests || [
       { url: "https://pixel.tracker.example/:segment", host: "pixel.tracker.example", path: "/:segment", method: "GET", type: "image", timeStamp: savedAt - 2_000, queryKeys: [], bodyKeys: [] }
     ],
     cookies: [],
     snapshots: [],
     frameDocuments: [[0, documentId]],
-    riskIndicator: { level: "medium", source: "popup-page", url: `${new URL(url).origin}/inbox`, updatedAt: savedAt - 1_500 }
+    riskIndicator: { level: "medium", source: "popup-page", url: navigationKey, updatedAt: savedAt - 1_500 }
   };
+}
+
+function seedSavedProductObservation(mock) {
+  const { id, url } = SAVED_PRODUCT_TAB;
+  const savedAt = Date.now();
+  const saved = (details) => ({ ...sanitizeRequestDetails({ tabId: id, method: "GET", ...details }), timeStamp: savedAt - 3_000 });
+  seedSavedObservation(mock, SAVED_PRODUCT_TAB, {
+    navigationKey: sanitizeNetworkUrl(url).url,
+    requests: [
+      saved({ type: "main_frame", url }),
+      ...TRACKER_SCRIPTS.map((script) => saved({ type: "script", url: script }))
+    ]
+  });
 }
 
 // One worker for the badge and language tests: every query-string copy of
@@ -1363,6 +1394,7 @@ async function sharedBackground() {
     mock.localData.companionOverlayEnabled = true;
     // A tab this worker saw before it was stopped, as it saved it.
     seedSavedObservation(mock, SAVED_TAB);
+    seedSavedProductObservation(mock);
     globalThis.chrome = mock.chrome;
     await import(`../src/background.js?shared-test=${Date.now()}`);
     await flushBackgroundWork();
@@ -2052,6 +2084,93 @@ test("the shared worker resumes a tab it saved before it was stopped", async () 
   assert.equal(state.state.level, "medium");
 });
 
+// Ruling R40: the main-frame request's address, already reduced, is reduced
+// again into the visit's key; the commit, the popup's look at the tab and a
+// restarted worker's restore each reduce Chrome's address and compare. All of
+// them must name the same visit, or the visit is restarted and what it loaded
+// is dropped. Product ids, dates, UUIDs and long slugs are the segments whose
+// placeholders a second reduction used to rewrite.
+test("the shared worker resumes a saved product page, keeping its address, every request and its badge", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const { id, documentId } = SAVED_PRODUCT_TAB;
+  const saved = mock.sessionData[`observationSessionTabV4:${id}`];
+  const restored = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId: id });
+  assert.equal(restored.ok, true, JSON.stringify(restored));
+  assert.equal(restored.session.documentId, documentId);
+  assert.equal(restored.session.generation, 3, "the saved visit, not a new one");
+  assert.equal(restored.session.navigationKey, "https://store.example.com/:segment/:id");
+  assert.deepEqual(
+    restored.requests.map((entry) => [entry.type, entry.url]),
+    [
+      ["main_frame", "https://store.example.com/:segment/:id"],
+      ["script", "https://www.google-analytics.com/analytics.js"],
+      ["script", "https://connect.facebook.net/:segment/:file.js"]
+    ]
+  );
+  assert.deepEqual(restored.requests.map((entry) => entry.url), saved.requests.map((entry) => entry.url));
+  assert.doesNotMatch(JSON.stringify(restored), /12345|color/);
+  const state = await readCompanionState(mock, onMessage, id);
+  assert.equal(state.ok, true, JSON.stringify(state));
+  assert.equal(state.state.level, "medium", "the page's saved badge is shown again");
+});
+
+const REDUCED_ADDRESS_PAGES = Object.freeze([
+  { label: "a numeric product id", url: "https://shop.example.com/products/12345", secret: /12345/ },
+  { label: "a dated article path", url: "https://news.example.com/2026/12/05/story", secret: /\/12\/|\/05|story/ },
+  {
+    label: "a slug longer than 48 characters",
+    url: "https://blog.example.com/posts/how-we-rebuilt-our-checkout-flow-for-much-faster-mobile-payments",
+    secret: /rebuilt|checkout-flow|mobile-payments/
+  },
+  {
+    label: "a UUID",
+    url: "https://app.example.com/orders/123e4567-e89b-42d3-a456-426614174000/receipt",
+    secret: /123e4567|426614174000|receipt/
+  },
+  { label: "a plain word (control)", url: "https://shop.example.com/products/shoes", secret: /shoes/ }
+]);
+
+for (const [index, page] of REDUCED_ADDRESS_PAGES.entries()) {
+  test(`a page addressed by ${page.label} keeps its own request and the trackers it loads after commit in one visit`, async () => {
+    await trackedPageVisitFlow(await sharedBackground(), 40 + index, page);
+  });
+}
+
+async function trackedPageVisitFlow({ mock, onMessage }, tabId, { url: pageUrl, secret }) {
+  const documentId = `document-tracked-${tabId}`;
+  addTab(mock, tabId, pageUrl, documentId, "A page");
+  const beforeRequest = mock.channels.beforeRequest.listeners[0];
+  const at = Date.now();
+  const request = (details) => beforeRequest({ tabId, frameId: 0, documentId, method: "GET", timeStamp: at, ...details });
+  // As in Chrome: the page's request, its commit, then the trackers it loads,
+  // and only then does the popup ask what the visit loaded.
+  request({ type: "main_frame", url: pageUrl });
+  for (const listener of mock.channels.committed.listeners) {
+    listener({ tabId, frameId: 0, documentId, documentLifecycle: "active", url: pageUrl, timeStamp: at });
+  }
+  await flushBackgroundWork();
+  for (const script of TRACKER_SCRIPTS) request({ type: "script", url: script });
+  await flushBackgroundWork();
+  const activity = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+  assert.equal(activity.ok, true, JSON.stringify(activity));
+  assert.equal(activity.observationEnabled, true);
+  assert.equal(activity.session.documentId, documentId);
+  assert.equal(activity.session.generation, 1, "one visit: the popup did not start another");
+  assert.equal(activity.session.navigationKey, sanitizeNetworkUrl(pageUrl).url);
+  assert.deepEqual(
+    activity.requests.map((entry) => [entry.type, entry.host]),
+    [
+      ["main_frame", new URL(pageUrl).hostname],
+      ["script", "www.google-analytics.com"],
+      ["script", "connect.facebook.net"]
+    ]
+  );
+  // The address is reduced, never kept: no id, date, slug or UUID.
+  assert.equal(activity.requests[0].url, sanitizeNetworkUrl(pageUrl).url);
+  assert.doesNotMatch(JSON.stringify(activity), secret);
+  return activity;
+}
+
 test("a watched tab follows its page: iframes count once committed, a new route starts afresh, and an idle record expires", async () => {
   await pageFollowingFlow(await sharedBackground(), 13);
 });
@@ -2235,6 +2354,10 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
     });
     assert.equal(excluded.ok, true, JSON.stringify(excluded));
     assert.deepEqual(mock.badges.filter((badge) => badge.tabId === tabId && "text" in badge).at(-1), { tabId, text: "!!" });
+    // The page's own badge shows that verdict too, for this document only.
+    const excludedBadge = await readCompanionState(mock, onMessage, tabId);
+    assert.equal(excludedBadge.ok, true, JSON.stringify(excludedBadge));
+    assert.equal(excludedBadge.state.level, "high", JSON.stringify(excludedBadge.state));
     const leftOut = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
     assert.equal(leftOut.observationEnabled, false);
     assert.equal((await scan({ policyLike: false })).skipped, true);
@@ -2322,14 +2445,37 @@ test("a worker started again from what the shared worker saved carries the visit
     indicator: { level: "high", score: 85, source: "popup-page", url: pageUrl, documentFingerprint: fingerprint, documentId: "document-mail" }
   });
   assert.equal(verdict.ok, true, JSON.stringify(verdict));
+  // A product page open in another tab (ruling R40): its address has an id.
+  const productTabId = 26;
+  const productPage = REDUCED_ADDRESS_PAGES[0];
+  const productBefore = await trackedPageVisitFlow(shared, productTabId, productPage);
+  const productVerdict = await sendRuntimeMessage(shared.onMessage, {
+    type: "SET_RISK_INDICATOR",
+    tabId: productTabId,
+    indicator: {
+      level: "medium",
+      score: 50,
+      source: "popup-page",
+      url: productPage.url,
+      documentFingerprint: documentUrlFingerprint(productPage.url),
+      documentId: productBefore.session.documentId
+    }
+  });
+  assert.equal(productVerdict.ok, true, JSON.stringify(productVerdict));
   // Chrome stops the worker: it saves what it holds.
   delete shared.mock.sessionData[`observationSessionTabV4:${tabId}`];
+  delete shared.mock.sessionData[`observationSessionTabV4:${productTabId}`];
   for (const listener of shared.mock.chrome.runtime.onSuspend.listeners) listener();
-  await waitForValue(async () => Boolean(shared.mock.sessionData[`observationSessionTabV4:${tabId}`]), "the stopped worker's saved state");
+  await waitForValue(
+    async () =>
+      Boolean(shared.mock.sessionData[`observationSessionTabV4:${tabId}`]) &&
+      Boolean(shared.mock.sessionData[`observationSessionTabV4:${productTabId}`]),
+    "the stopped worker's saved state"
+  );
 
   // A new worker starts from the same browser state.
   const mock = createChromeMock();
-  for (const id of [tabId, SAVED_TAB.id]) {
+  for (const id of [tabId, productTabId, SAVED_TAB.id]) {
     mock.tabs.set(id, structuredClone(shared.mock.tabs.get(id)));
     mock.frames.set(id, structuredClone(shared.mock.frames.get(id)));
   }
@@ -2354,6 +2500,14 @@ test("a worker started again from what the shared worker saved carries the visit
     assert.equal(badge.ok, true, JSON.stringify(badge));
     assert.equal(badge.state.level, "high", "the page's badge keeps the popup's verdict");
 
+    // The product page's visit is the same one too, with every request.
+    const productAfter = await sendRuntimeMessage(worker.onMessage, { type: "GET_NETWORK_ACTIVITY", tabId: productTabId });
+    assert.equal(productAfter.ok, true, JSON.stringify(productAfter));
+    assert.deepEqual(productAfter.session, productBefore.session, "the product page's visit, not a new one");
+    assert.deepEqual(productAfter.requests, productBefore.requests);
+    const productBadge = await readCompanionState(mock, worker.onMessage, productTabId);
+    assert.equal(productBadge.state.level, "medium", "the product page's badge keeps the popup's verdict");
+
     // The visit goes on in the same record.
     mock.channels.beforeRequest.listeners[0]({ tabId, frameId: 0, documentId: "document-mail", type: "xmlhttprequest", method: "POST", url: "https://www.google-analytics.com/g/collect?v=2" });
     await flushBackgroundWork();
@@ -2367,6 +2521,9 @@ test("a worker started again from what the shared worker saved carries the visit
     await savedDocumentChecksFlow(worker);
     await pageSignalsFlow(worker, 24);
     await watchRefusalsFlow(worker, 25);
+    for (const [index, page] of REDUCED_ADDRESS_PAGES.entries()) {
+      await trackedPageVisitFlow(worker, 50 + index, page);
+    }
   } finally {
     globalThis.chrome = shared.mock.chrome;
   }

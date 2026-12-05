@@ -502,6 +502,9 @@ async function processCapturedRequestAfterInitialization(event) {
     const current = tabSessions.get(event.tabId);
     if (current && event.sequence < current.startedSequence) return;
     const backup = currentPendingMainBackup(event.tabId);
+    // event.request.url is already reduced and is reduced again below. The
+    // reduction is idempotent, so these keys equal the commit's key reduced
+    // once from Chrome's address (ruling R40); the fingerprint is the raw one.
     const session = rotateTabObservation(event.tabId, event.request.url, event.documentId, {
       documentFingerprint: event.documentFingerprint,
       startedAt: event.timeStamp,
@@ -2571,7 +2574,9 @@ function publishRiskIndicator(tabId, indicator) {
 function publishTransientRiskIndicator(tabId, indicator) {
   if (!Number.isInteger(tabId) || tabId < 0) return null;
   const normalized = createRiskIndicator(indicator);
-  const documentFingerprint = documentUrlFingerprint(normalized.url);
+  // The tab's own address names its document: getCompanionState compares this
+  // with the fingerprint of tab.url, never of the reduced address.
+  const documentFingerprint = documentUrlFingerprint(indicator?.url);
   if (documentFingerprint) {
     tabTransientCompanionStates.set(tabId, {
       documentFingerprint,

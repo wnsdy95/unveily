@@ -45,6 +45,12 @@ const CONTENT_MESSAGE_TYPES = new Set([
 ]);
 const SENSITIVE_QUERY_KEY = /(?:^|[_.\[-])(access|auth|code|credential|jwt|key|nonce|otp|pass|password|secret|session|signature|ticket|token)(?:$|[_.\]-])/i;
 const TOKEN_LIKE_PATH = /^(?:[a-f\d]{8}-[a-f\d-]{27,}|[a-f\d]{24,}|eyJ[a-zA-Z\d_-]{16,}|[a-zA-Z\d_-]{32,})$/;
+const KEPT_FILE_EXTENSIONS = "css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp";
+const KEPT_FILE_EXTENSION = new RegExp(`^(?:${KEPT_FILE_EXTENSIONS})$`);
+// What sanitizePathSegment writes in place of a segment. A segment that
+// already is one has been reduced: it stays as it is, so an address reduced
+// twice is the same as one reduced once (ruling R40).
+const PATH_SEGMENT_PLACEHOLDER = new RegExp(`^:(?:id|redacted|segment|file\\.(?:${KEPT_FILE_EXTENSIONS}))$`);
 const UUID_IDENTIFIER = /(?<![a-z\d])[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?![a-z\d])/gi;
 const LONG_HEX_IDENTIFIER = /(?<![a-z0-9])[a-f\d]{16,}(?![a-z0-9])/gi;
 const LONG_NUMBER_IDENTIFIER = /\d{6,}/g;
@@ -413,9 +419,14 @@ export function documentUrlFingerprint(rawUrl) {
   }
 }
 
+// Idempotent: sanitizePathSegment(sanitizePathSegment(x)) === sanitizePathSegment(x).
+// The background reduces addresses that are already reduced (a request's
+// address becomes the visit's key; a saved key is read back after a restart),
+// and every such key must equal the one reduced once from Chrome's address.
 function sanitizePathSegment(segment) {
   const decoded = safeDecodeURIComponent(segment).trim();
   if (!decoded) return "";
+  if (PATH_SEGMENT_PLACEHOLDER.test(decoded)) return decoded;
   if (decoded.length > 48 || decoded.includes("@") || TOKEN_LIKE_PATH.test(decoded)) {
     return ":redacted";
   }
@@ -430,9 +441,11 @@ function sanitizePathSegment(segment) {
   const withoutExtension = extensionMatch ? normalized.slice(0, -extensionMatch[0].length) : normalized;
   const words = withoutExtension.split(/[-_.]+/).filter(Boolean);
   if (words.length > 0 && words.every((word) => STATIC_ROUTE_WORDS.has(word))) {
-    return encodeURIComponent(normalized);
+    // Folding spaces and capitals can make a run of route words as long as a
+    // token; it is redacted now, as reducing it again would redact it.
+    return TOKEN_LIKE_PATH.test(normalized) ? ":redacted" : encodeURIComponent(normalized);
   }
-  if (extensionMatch && /^(?:css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp)$/.test(extensionMatch[1])) {
+  if (extensionMatch && KEPT_FILE_EXTENSION.test(extensionMatch[1])) {
     return `:file.${extensionMatch[1]}`;
   }
   return ":segment";
@@ -448,8 +461,14 @@ export function minimizePathname(pathname, options = {}) {
     .slice(0, maxSegments)
     .map(sanitizePathSegment)
     .filter(Boolean);
-  const minimized = segments.length > 0 ? `/${segments.join("/")}` : "/";
-  return minimized.slice(0, maxLength);
+  // Cut at a whole segment: a segment cut short would be reduced again into
+  // another placeholder, and the address would no longer be idempotent.
+  let minimized = "";
+  for (const segment of segments) {
+    if (minimized.length + 1 + segment.length > maxLength) break;
+    minimized += `/${segment}`;
+  }
+  return minimized || "/";
 }
 
 export function sanitizeFieldKeys(keys, options = {}) {
