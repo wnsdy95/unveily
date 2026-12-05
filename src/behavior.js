@@ -95,21 +95,29 @@ const REJECT_CHOICE_KINDS = new Set(["reject_all", "necessary_only", "reject", "
 const ACCEPT_CHOICE_KINDS = new Set(["accept_all", "accept", "accepted"]);
 const SAVE_CHOICE_KINDS = new Set(["save_preferences", "save_choices"]);
 
-// Consent button vocabulary, checked in this order: reject, then preferences,
-// then accept, so "Do not accept" and "Manage consent" are not acceptance.
-// Plain substring checks: button text comes from websites.
+// Consent button vocabulary, checked in this order: reject phrases, US
+// "do not sell" opt-outs, "without accepting" wordings, preferences,
+// necessary-only wordings, then acceptance. Reject wordings often contain an
+// accept word ("Accept necessary cookies", "Continua senza accettare"), so
+// they are recognised before acceptance. Plain substring and word checks:
+// button text comes from websites.
 const REJECT_PHRASES = [
   "reject", "decline", "deny", "refuse", "disagree", "do not accept", "don't accept", "not accept",
   "without accepting", "do not consent", "don't consent", "not consent", "do not agree", "don't agree",
   "do not allow", "don't allow", "necessary only", "only necessary", "necessary cookies only",
   "essential only", "only essential", "essential cookies only", "required only", "only required",
   "opt out", "opt-out",
-  "ablehnen", "nicht zustimmen", "nicht akzeptieren", "nur notwendige", "nur erforderliche", "nur essenzielle", "verweigern",
+  "ablehnen", "lehne ab", "lehne alle ab", "nicht zustimmen", "stimme nicht zu", "nicht einverstanden",
+  "nicht akzeptieren", "nicht erlauben", "nur notwendige", "nur erforderliche", "nur essenzielle", "verweigern",
   "refuser", "sans accepter", "je refuse",
-  "rechazar", "no aceptar", "rifiuta", "non accett", "weigeren", "afwijzen", "niet accepteren", "alleen noodzakelijke",
-  "rejeitar", "recusar", "odrzuć", "odrzuc", "avvisa", "afvis", "avvis", "hylkää",
-  "거부", "거절", "동의하지 않", "미동의", "비동의", "허용하지 않", "수락하지 않", "필수만", "필수 쿠키만"
+  "rechaz", "no aceptar", "no acepto", "rifiut", "non accett", "weigeren", "afwijzen", "niet accepteren", "alleen noodzakelijke",
+  "rejeitar", "recus", "não aceito", "nao aceito", "não concordo", "nao concordo",
+  "odrzuć", "odrzuc", "avvisa", "afvis", "avvis", "hylkää",
+  "거부", "거절", "동의하지 않", "동의 없이", "미동의", "비동의", "허용하지 않", "수락하지 않", "필수만", "필수 쿠키만", "필수 항목만"
 ];
+// US opt-out links ("Do Not Sell or Share My Personal Information"): a way to
+// say no, but the sign of an opt-out notice rather than an opt-in banner.
+const OPT_OUT_PHRASES = ["do not sell", "don't sell", "do not share"];
 const PREFERENCE_PHRASES = [
   "setting", "preference", "manage", "custom", "option", "select", "choose", "details",
   "einstellung", "anpassen", "verwalten", "auswahl",
@@ -126,8 +134,38 @@ const ACCEPT_PHRASES = [
   "acceptera", "godkänn", "tillåt", "tillad", "godta",
   "동의", "허용", "수락"
 ];
+// Words compared whole, after splitting a label into words.
+const WITHOUT_WORDS = new Set(["without", "ohne", "sans", "senza", "sin", "sem", "zonder", "bez", "utan", "uden", "uten"]);
+const CONSENT_WORD_STEMS = [
+  "accept", "agree", "consent", "einwillig", "zustimm", "akzept", "accett", "acept", "aceit", "akkoord",
+  "toestemming", "consenti", "consenso", "zgod", "godkänn", "samtyck", "samtykke"
+];
+const NECESSARY_WORD_STEMS = [
+  "necessar", "essential", "required", "functional", "technical", "notwendig", "erforderlich", "essenziell",
+  "essentiell", "funktional", "technisch", "nécessaire", "necessaire", "essentiel", "fonctionnel", "indispensable",
+  "necesari", "necessári", "essenzial", "esencial", "essencia", "noodzakelijk", "functione", "tecnic", "técnic",
+  "nödvändig", "nødvendig", "niezbędn"
+];
+const NEGATING_WORDS = new Set(["non", "not", "no", "nicht", "niet", "não", "nao", "pas", "keine", "kein"]);
+const ALL_WORDS = new Set(["all", "alle", "alles", "tous", "toutes", "tout", "todo", "todos", "todas", "tutti", "tutte", "tudo", "wszystkie", "모두", "전체", "전부"]);
 // Notice-style banners whose only button acknowledges tracking.
 const NOTICE_LABELS = new Set(["ok", "okay", "got it", "i understand", "understood", "verstanden", "d'accord", "확인"]);
+
+// Cookies a consent tool writes once the visitor has chosen (OneTrust closes
+// the banner, TCF consent string, Cookiebot, Didomi, TrustArc). Sourcepoint's
+// consentUUID and OneTrust's OptanonConsent are left out: they are written on
+// a first visit before any choice (the recorded Guardian homepage has
+// consentUUID with no choice made).
+const CONSENT_RECORD_COOKIES = new Set([
+  "optanonalertboxclosed",
+  "euconsent-v2",
+  "cookieconsent",
+  "didomi_token",
+  "notice_gdpr_prefs",
+  "notice_preferences"
+]);
+// Cookie change causes that mean the cookie was written during this visit.
+const SET_THIS_VISIT_CAUSES = new Set(["explicit", "overwrite", "expired_overwrite"]);
 
 // Toggles that cover tracking purposes in a saved-preferences choice.
 const TRACKING_TOGGLE_WORDS = [
@@ -193,13 +231,17 @@ export function isConsentFrameworkHost(host) {
   return null;
 }
 
-export function siteJurisdiction({ pageUrl, pageLanguage, consentFrameworkPresent } = {}) {
+// Ruling R20: outside EU/EEA/UK/CH hosts, a consent framework makes the site
+// opt-in only when its consent UI was shown on this load. A framework's
+// network host alone (loaded everywhere, shown only where required) is not
+// enough.
+export function siteJurisdiction({ pageUrl, pageLanguage, consentFrameworkPresent, consentUiShown = false } = {}) {
   const { host } = pageParts(pageUrl);
   const tld = host.slice(host.lastIndexOf(".") + 1);
   const language = text(pageLanguage, 35).trim().toLowerCase();
   if (tld === "kr" || language === "ko" || language.startsWith("ko-") || language.startsWith("ko_")) return "kr";
   if (host.includes(".") && OPT_IN_TLDS.has(tld)) return "optin";
-  if (consentFrameworkPresent) return "optin";
+  if (consentFrameworkPresent && consentUiShown) return "optin";
   return "other";
 }
 
@@ -225,11 +267,32 @@ function normalizeLabel(value) {
   return text(value, MAX_LABEL_CHARS).toLowerCase().replaceAll("’", "'").replace(/\s+/g, " ").trim();
 }
 
+// "Continue without accepting" in any of the supported languages.
+function continuesWithoutConsent(words) {
+  const without = words.findIndex((word) => WITHOUT_WORDS.has(word));
+  return without >= 0 && words.slice(without + 1).some((word) => CONSENT_WORD_STEMS.some((stem) => word.startsWith(stem)));
+}
+
+// "Accept necessary cookies", "Alleen functionele cookies": a necessary-only
+// choice, unless the word is negated ("non-essential") or the label covers
+// everything ("Accept all, including …").
+function choosesNecessaryOnly(words) {
+  if (words.some((word) => ALL_WORDS.has(word))) return false;
+  return words.some(
+    (word, index) =>
+      NECESSARY_WORD_STEMS.some((stem) => word.startsWith(stem)) && !NEGATING_WORDS.has(words[index - 1])
+  );
+}
+
 function consentButtonKind(label) {
   const normalized = normalizeLabel(label);
   if (!normalized) return "other";
   if (REJECT_PHRASES.some((phrase) => normalized.includes(phrase))) return "reject";
+  if (OPT_OUT_PHRASES.some((phrase) => normalized.includes(phrase))) return "optout";
+  const words = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  if (continuesWithoutConsent(words)) return "reject";
   if (PREFERENCE_PHRASES.some((phrase) => normalized.includes(phrase))) return "preferences";
+  if (choosesNecessaryOnly(words)) return "reject";
   if (NOTICE_LABELS.has(normalized) || ACCEPT_PHRASES.some((phrase) => normalized.includes(phrase))) return "accept";
   return "other";
 }
@@ -239,6 +302,7 @@ function readBanner(consent) {
   let buttons = 0;
   let accept = false;
   let reject = false;
+  let optOut = false;
   for (const container of containers) {
     if (!container || typeof container !== "object") continue;
     const labels = Array.isArray(container.buttons) ? container.buttons.slice(0, MAX_BUTTONS) : [];
@@ -248,13 +312,17 @@ function readBanner(consent) {
       buttons += 1;
       if (kind === "accept") accept = true;
       if (kind === "reject") reject = true;
+      if (kind === "optout") optOut = true;
     }
   }
   return {
     detected: consent.detected === true || containers.length > 0 || Boolean(toTimestamp(consent.detectedAt)),
     choiceButtonsVisible: buttons > 0,
     acceptAvailable: accept,
-    rejectAvailable: reject
+    rejectAvailable: reject || optOut,
+    // A banner whose only way to say no is a US "do not sell" link is an
+    // opt-out notice; it does not show that the site asks for opt-in consent.
+    optInBannerShown: buttons > 0 && !(optOut && !reject)
   };
 }
 
@@ -287,9 +355,11 @@ function cmpFromFrames(consent) {
 }
 
 // "before" the choice, "after" it, or "unclear" (no timestamp, or within the
-// ambiguity window). With no choice made, everything is before the choice.
+// ambiguity window). With no choice made, everything is before the choice; a
+// choice made on an earlier visit leaves the order unknown.
 function timingAgainstChoice(at, choice) {
   if (choice.choice === "none") return "before";
+  if (choice.choice === "earlier") return "unclear";
   if (!choice.at || !at) return "unclear";
   if (at < choice.at - CHOICE_AMBIGUITY_MS) return "before";
   if (at > choice.at + CHOICE_AMBIGUITY_MS) return "after";
@@ -355,6 +425,17 @@ function cookieSetTimes(cookie) {
   return [toTimestamp(cookie.firstSetObservedAt), toTimestamp(cookie.lastSetObservedAt)].filter(Boolean);
 }
 
+// Ruling R21: the site's own consent-record cookie, not written during this
+// visit, means the visitor chose on an earlier visit.
+function isEarlierConsentRecord(cookie, bucket) {
+  return (
+    bucket.kind === "first_party" &&
+    CONSENT_RECORD_COOKIES.has(text(cookie.name, 64).toLowerCase()) &&
+    cookieSetTimes(cookie).length === 0 &&
+    !SET_THIS_VISIT_CAUSES.has(cookie.cause)
+  );
+}
+
 export function analyzeBehavior({
   pageUrl,
   pageLanguage = "",
@@ -368,8 +449,24 @@ export function analyzeBehavior({
   const consentInput = consent && typeof consent === "object" ? consent : {};
   const customRules = Array.isArray(customVendorRules) ? customVendorRules.slice(0, MAX_CUSTOM_RULES) : [];
   const classify = createClassifier(pageFamily, customRules);
-  const choice = readChoice(consentInput);
   const banner = readBanner(consentInput);
+  const frameCmp = cmpFromFrames(consentInput);
+  const cookieList = (Array.isArray(cookies) ? cookies.slice(0, MAX_COOKIES) : []).filter(
+    (cookie) => cookie && typeof cookie === "object" && cookie.removed !== true
+  );
+  const cookieDomainBucket = (cookie) => {
+    const domain = normalizeHost(cookie.domain);
+    return domain ? classify(domain) : { kind: "other" };
+  };
+  let choice = readChoice(consentInput);
+  if (
+    choice.choice === "none" &&
+    !banner.detected &&
+    !frameCmp &&
+    cookieList.some((cookie) => isEarlierConsentRecord(cookie, cookieDomainBucket(cookie)))
+  ) {
+    choice = { choice: "earlier", at: null };
+  }
 
   const requestList = Array.isArray(requests) ? requests.slice(0, MAX_REQUESTS) : [];
   const vendors = new Map();
@@ -404,12 +501,14 @@ export function analyzeBehavior({
     else if (timing === "after") vendor.after = true;
   }
 
-  cmp = cmp || cmpFromFrames(consentInput);
-  const jurisdiction = siteJurisdiction({ pageUrl, pageLanguage, consentFrameworkPresent: Boolean(cmp) });
+  cmp = cmp || frameCmp;
+  const jurisdiction = siteJurisdiction({
+    pageUrl,
+    pageLanguage,
+    consentFrameworkPresent: Boolean(cmp),
+    consentUiShown: Boolean(frameCmp) || banner.optInBannerShown
+  });
 
-  const cookieList = (Array.isArray(cookies) ? cookies.slice(0, MAX_COOKIES) : []).filter(
-    (cookie) => cookie && typeof cookie === "object" && cookie.removed !== true
-  );
   let trackingCookieCount = 0;
   const trackingCookiesAfterReject = [];
   const notSecure = [];
@@ -417,7 +516,7 @@ export function analyzeBehavior({
   for (const cookie of cookieList) {
     const name = text(cookie.name, 256);
     const domain = normalizeHost(cookie.domain);
-    const bucket = domain ? classify(domain) : { kind: "other" };
+    const bucket = cookieDomainBucket(cookie);
     const tracking = isTrackingCookieName(name) || TRACKING_KINDS.has(bucket.kind);
     if (tracking) {
       trackingCookieCount += 1;

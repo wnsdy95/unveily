@@ -8,6 +8,7 @@ import {
   isConsentFrameworkHost,
   siteJurisdiction
 } from "../src/behavior.js";
+import { sanitizeCookieRecord } from "../src/backgroundSecurity.js";
 import { setLocalePreference, t } from "../src/i18n.js";
 import { siteFamilyOf } from "../src/siteFamilies.js";
 
@@ -47,7 +48,7 @@ function cookie(spec, pageUrl) {
     session: false,
     storeId: "0",
     removed: spec.removed ?? false,
-    cause: "explicit",
+    cause: spec.cause ?? "inventory",
     timingConfidence: "unknown"
   };
   if (Number.isFinite(spec.setAt)) {
@@ -125,14 +126,20 @@ test("consent framework hosts name their CMP; lookalikes do not", () => {
   assert.ok(Object.isFrozen(CONSENT_FRAMEWORK_HOSTS));
 });
 
-test("jurisdiction: Korean host or language, then opt-in TLDs, then consent frameworks", () => {
+test("jurisdiction: Korean host or language, then opt-in TLDs, then a consent framework shown on this load", () => {
   assert.equal(siteJurisdiction({ pageUrl: "https://shop.example.co.kr/" }), "kr");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "ko" }), "kr");
-  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "ko-KR", consentFrameworkPresent: true }), "kr");
+  assert.equal(
+    siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "ko-KR", consentFrameworkPresent: true, consentUiShown: true }),
+    "kr"
+  );
   for (const host of ["example.de", "example.fr", "example.co.uk", "example.ch", "example.eu", "example.ie", "example.no", "example.se"]) {
     assert.equal(siteJurisdiction({ pageUrl: `https://www.${host}/` }), "optin", host);
   }
-  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentFrameworkPresent: true }), "optin");
+  // Ruling R20: a consent framework makes a non-EU/UK site opt-in only when its UI was shown.
+  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentFrameworkPresent: true, consentUiShown: true }), "optin");
+  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentFrameworkPresent: true }), "other");
+  assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", consentUiShown: true }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.com/", pageLanguage: "en" }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "https://www.example.jp/" }), "other");
   assert.equal(siteJurisdiction({ pageUrl: "not a url" }), "other");
@@ -306,12 +313,45 @@ test("bad inputs do not throw", () => {
   }
 });
 
+const CASE_KEYS = new Set([
+  "name", "pageUrl", "pageLanguage", "requests", "cookies", "consent", "customVendorRules",
+  "level", "findings", "jurisdiction", "consent_expect", "facts", "vendors", "hygiene"
+]);
+const REQUEST_KEYS = new Set(["host", "url", "at", "type", "method"]);
+const COOKIE_KEYS = new Set(["name", "domain", "secure", "sameSite", "removed", "cause", "setAt"]);
+const CONSENT_KEYS = new Set(["banner", "choice", "at", "toggles", "cmpFrames"]);
+const CONSENT_RESULT_KEYS = new Set(["present", "cmp", "rejectAvailable", "choice"]);
+
+// A misplaced expectation (for example under the input key "consent") would
+// silently assert nothing, so every key must be one the runner understands.
+function unknownKeys(item) {
+  const unknown = Object.keys(item).filter((key) => !CASE_KEYS.has(key));
+  for (const spec of item.requests ?? []) {
+    if (typeof spec === "object") unknown.push(...Object.keys(spec).filter((key) => !REQUEST_KEYS.has(key)).map((key) => `requests.${key}`));
+  }
+  for (const spec of item.cookies ?? []) unknown.push(...Object.keys(spec).filter((key) => !COOKIE_KEYS.has(key)).map((key) => `cookies.${key}`));
+  unknown.push(...Object.keys(item.consent ?? {}).filter((key) => !CONSENT_KEYS.has(key)).map((key) => `consent.${key}`));
+  unknown.push(...Object.keys(item.consent_expect ?? {}).filter((key) => !CONSENT_RESULT_KEYS.has(key)).map((key) => `consent_expect.${key}`));
+  return unknown;
+}
+
+test("the case runner rejects keys it does not understand", () => {
+  assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], consent: { present: false } }), ["consent.present"]);
+  assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], expect: {} }), ["expect"]);
+  assert.deepEqual(unknownKeys({ name: "x", level: "low", findings: [], cookies: [{ name: "a", domain: "b", value: "c" }] }), ["cookies.value"]);
+});
+
 // Permanent case corpus: every case the Task 5 brief and reviews name, with
 // near-variants in both directions. All mismatches are reported at once.
 test("case corpus: every behavior case gets its expected level and findings", () => {
   const corpus = JSON.parse(readFileSync(new URL("./fixtures/behavior-cases.json", import.meta.url), "utf8"));
   const mismatches = [];
   for (const item of corpus.cases) {
+    const unknown = unknownKeys(item);
+    if (unknown.length) {
+      mismatches.push(`${item.name}: unknown keys ${unknown.join(", ")}`);
+      continue;
+    }
     const result = analyzeBehavior(inputFor(item));
     const problems = [];
     if (result.level !== item.level) problems.push(`level ${result.level}`);
@@ -332,8 +372,29 @@ test("case corpus: every behavior case gets its expected level and findings", ()
     if (typeof item.hygiene === "boolean" && (result.hygiene.length > 0) !== item.hygiene) problems.push(`hygiene ${JSON.stringify(result.hygiene)}`);
     if (problems.length) mismatches.push(`${item.name}: ${problems.join("; ")}`);
   }
-  assert.ok(corpus.cases.length >= 50, String(corpus.cases.length));
+  assert.ok(corpus.cases.length >= 95, String(corpus.cases.length));
   assert.deepEqual(mismatches, []);
+});
+
+// Ruling R21: the consent-record cookie names must survive the observation
+// layer's name minimizer, or an earlier choice could never be recognised.
+test("consent-record cookies recorded by the background are recognised as an earlier choice", () => {
+  for (const name of ["euconsent-v2", "OptanonAlertBoxClosed", "CookieConsent", "didomi_token", "notice_gdpr_prefs", "notice_preferences"]) {
+    const recorded = sanitizeCookieRecord({ name, domain: ".example.de", path: "/", secure: true, sameSite: "lax" }, { cause: "inventory", timingConfidence: "unknown" });
+    const result = analyzeBehavior({
+      pageUrl: "https://www.example.de/",
+      requests: [request("connect.facebook.net")],
+      cookies: [recorded],
+      consent: consent()
+    });
+    assert.equal(result.consent.choice, "earlier", name);
+    assert.deepEqual(ids(result), ["ad_vendors"], name);
+  }
+  for (const name of ["consentUUID", "OptanonConsent", "_sp_v1_consent", "session_id"]) {
+    const recorded = sanitizeCookieRecord({ name, domain: ".example.de", path: "/" }, { cause: "inventory", timingConfidence: "unknown" });
+    const result = analyzeBehavior({ pageUrl: "https://www.example.de/", requests: [request("connect.facebook.net")], cookies: [recorded], consent: consent() });
+    assert.equal(result.consent.choice, "none", name);
+  }
 });
 
 test("adversarial inputs stay within a fixed time budget", () => {
@@ -396,6 +457,7 @@ test("every finding id has plain ko and en title, detail and action text", async
     "behaviorConsent_choice_none",
     "behaviorConsent_choice_accepted",
     "behaviorConsent_choice_rejected",
+    "behaviorConsent_choice_earlier",
     "behaviorHygiene_title",
     "behaviorHygiene_note",
     "behaviorHygiene_cookie_not_secure",

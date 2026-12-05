@@ -159,7 +159,9 @@ const SAFE_SEMANTIC_IDENTIFIER_SUFFIX_WORDS = new Set([
   "xsrf",
   "zip"
 ]);
-const SAFE_STANDALONE_IDENTIFIER_NAME = /^(?:_ga|_gid|_gat|_fbp|_fbc|amp_token|cookieconsent|csrftoken|jsessionid|phpsessid|connect\.sid)$/i;
+// Includes the fixed names consent tools give their consent-record cookies
+// (behavior.js reads them to recognise a choice made on an earlier visit).
+const SAFE_STANDALONE_IDENTIFIER_NAME = /^(?:_ga|_gid|_gat|_fbp|_fbc|amp_token|cookieconsent|csrftoken|jsessionid|phpsessid|connect\.sid|optanonalertboxclosed|euconsent-v2|didomi_token|notice_gdpr_prefs|notice_preferences)$/i;
 const STATIC_TRACKING_COOKIE_NAME = /^(?:__utm[a-z]+|_?ga|_?gid|_?gat|_?gac|_?gcl|_?fbp|_?fbc|amp_token)$/i;
 const SEMANTIC_IDENTIFIER_HINTS = Object.freeze([
   [/(?:e-?mail|이메일)/i, "email"],

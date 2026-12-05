@@ -1121,3 +1121,10 @@ test("background policy checks preserve plain-text angle brackets and enforce sa
   assert.match(backgroundSource, /title: ""/);
   assert.doesNotMatch(backgroundSource, /event\.timeStamp \+ 1_000/);
 });
+
+test("consent-record cookie names are fixed vendor names and are kept as they are", () => {
+  for (const name of ["euconsent-v2", "OptanonAlertBoxClosed", "CookieConsent", "didomi_token", "notice_gdpr_prefs", "notice_preferences"]) {
+    assert.equal(minimizeDynamicIdentifier(name), name);
+  }
+  assert.equal(minimizeDynamicIdentifier("euconsent-v2_alice"), "consent__identifier__");
+});

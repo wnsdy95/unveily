@@ -74,7 +74,8 @@ Inputs are the existing value-free observations: request hosts and types, cookie
 
 - **First party** = same registrable domain, or a known sister domain of the site (a small family map: naver ↔ pstatic.net/naver.net, kakao ↔ kakaocdn.net/daumcdn.net, guardian ↔ guim.co.uk, bbc ↔ bbci.co.uk, wikipedia ↔ wikimedia.org, google ↔ gstatic.com, …). First-party logging is not tracking.
 - **Unclassified third parties** (CDNs, fonts, images) are "other services", listed but neutral.
-- **Jurisdiction** of the site: EU/UK (opt-in consent), KR (notice and opt-out), other. From the host's country TLD and the page language; `.com` sites with a detected consent framework are treated as opt-in.
+- **Jurisdiction** of the site: EU/UK (opt-in consent), KR (notice and opt-out), other. From the host's country TLD and the page language. A `.com` or other non-EU/UK site is treated as opt-in only when a consent framework's UI was shown on this load: a banner with choice buttons alongside a known consent framework, or a consent-framework iframe. A consent framework's network host alone (frameworks load everywhere and show the banner only where required), a self-built banner without a framework, or a US "Do not sell" notice does not make a site opt-in.
+- **Earlier choices**: when no banner shows on this load and the site has its own consent-record cookie from before this visit (OptanonAlertBoxClosed, euconsent-v2, CookieConsent, didomi_token, notice_gdpr_prefs, notice_preferences), the choice is "earlier". The before-choice rules (ad tracking before a choice, no reject option, 4 or more vendors before a choice) do not apply, ad vendors are reported as the medium finding, and tracking after reject cannot be decided.
 - **Consent frameworks in iframes**: detect known CMP frames and CMP network hosts (Sourcepoint, OneTrust/Cookielaw, Cookiebot, Didomi, Quantcast, TrustArc) as "consent UI present, buttons not visible".
 
 | Severity | Finding |
