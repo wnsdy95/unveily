@@ -1,7 +1,7 @@
 {
   "name": "unveily",
   "description": "Local-first Chrome extension for terms, privacy, consent, and behavior-policy analysis.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",

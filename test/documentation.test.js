@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const [readme, privacy, security, contributing, manualTesting] = await Promise.all(
-  ["README.md", "PRIVACY.md", "SECURITY.md", "CONTRIBUTING.md", "MANUAL_TESTING.md"].map((file) =>
+const [readme, privacy, security, contributing, manualTesting, storeGuide] = await Promise.all(
+  ["README.md", "PRIVACY.md", "SECURITY.md", "CONTRIBUTING.md", "MANUAL_TESTING.md", "docs/store/README.md"].map((file) =>
     readFile(new URL(`../${file}`, import.meta.url), "utf8")
   )
 );
 const packageJson = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+const manifest = JSON.parse(await readFile(new URL("../manifest.json", import.meta.url), "utf8"));
 
 test("documents policy monitoring network and scheduling boundaries", () => {
   for (const document of [readme, privacy, security]) {
@@ -48,21 +49,62 @@ test("documents fail-closed local storage isolation for every extension entry po
   assert.match(manualTesting, /persistent isolation warning/);
 });
 
-test("documents the bounded persistent page-or-cookie analysis choice", () => {
-  assert.match(readme, /last selected current-page or cookie analysis mode/);
-  assert.match(readme, /Paste analysis does not replace/);
-  assert.match(privacy, /last selected web-analysis mode \(`page` or `cookies`\)/);
-  assert.match(privacy, /analysis results are not stored with this preference/);
-  assert.match(privacy, /popup does not write the analysis-mode preference directly/);
-  assert.match(privacy, /serializes writes/);
-  assert.match(privacy, /last successfully saved mode remains in effect/);
-  assert.match(security, /exact messages from this extension's own `chrome-extension:\/\/` pages/);
-  assert.match(security, /delays GET responses behind preceding writes/);
-  assert.match(security, /individual write failure retains the last successfully committed mode/);
-  assert.match(manualTesting, /Select cookie analysis, navigate and switch tabs/);
-  assert.match(manualTesting, /restart the Manifest V3 worker/);
-  assert.match(manualTesting, /Rapidly select cookie then current-page analysis/);
-  assert.match(manualTesting, /paste analysis and confirm it does not replace/i);
+test("documents the verdict-first popup and that the old analysis modes and scores are gone", () => {
+  for (const document of [readme, privacy, storeGuide]) {
+    assert.match(document, /low, caution, high|Low, Caution, High|낮음, 주의, 높음/);
+    assert.match(document, /not enough information|Not enough information|판단 보류/);
+  }
+  assert.match(readme, /verdict-first popup/);
+  assert.match(readme, /⋯ menu/);
+  assert.match(readme, /welcome page/);
+  assert.match(privacy, /No score|no score|Nothing in this document is shown as a score/);
+  assert.match(privacy, /language chosen in unveily, except Chrome's own extensions page/);
+  for (const document of [privacy, security, manualTesting]) {
+    assert.doesNotMatch(document, /web-analysis mode|analysis-mode preference|Select cookie analysis|current-page or cookie analysis/);
+    assert.doesNotMatch(document, /green at 0|role="meter"|0, 25, 50, 75, and 100|0–100 score or/);
+  }
+  assert.doesNotMatch(readme, /last selected current-page or cookie analysis mode|continuous green/);
+  assert.match(security, /earlier page-or-cookie mode and its message types were removed/);
+});
+
+test("documents the site-document fetch and its limits wherever fetching is disclosed", () => {
+  for (const document of [readme, privacy, security]) {
+    assert.match(document, /30 minutes/);
+    assert.match(document, /redirect/);
+    assert.match(document, /no cookies|omit cookies|without cookies|carry no cookies|omits? (?:browser )?(?:cookies|credentials)/i);
+    assert.match(document, /https/i);
+  }
+  assert.match(privacy, /fetches each one once/);
+  assert.match(privacy, /open the page in a tab/);
+  assert.match(privacy, /nip\.io/);
+  assert.match(readme, /nip\.io/);
+  assert.match(privacy, /`changedThisSession`/);
+  for (const name of ["euconsent-v2", "OptanonAlertBoxClosed", "CookieConsent", "didomi_token", "notice_preferences", "notice_gdpr_prefs"]) {
+    assert.match(privacy, new RegExp(name));
+  }
+  assert.match(privacy, /names only|only by name|by name, and only by name/);
+  assert.match(manualTesting, /The site's own privacy policy and terms \(popup fetch\)/);
+  assert.match(manualTesting, /welcome page opens once/);
+});
+
+test("the store listing describes the new flow in both languages and keeps the operator paragraph and permissions", () => {
+  assert.match(storeGuide, /Click the unveily icon on any site and the answer appears right away/);
+  assert.match(storeGuide, /사이트에서 unveily 아이콘을 누르면 바로 답이 나와요/);
+  assert.match(storeGuide, /30 minutes/);
+  assert.match(storeGuide, /30분/);
+  assert.match(storeGuide, /https:\/\/unveily-audit-trial\.onrender\.com\/\?hl=en/);
+  assert.match(storeGuide, /Run a website\?/);
+  assert.match(storeGuide, /사이트를 운영하신다면/);
+  assert.match(storeGuide, /Release checklist/);
+  assert.match(storeGuide, /gh api markdown/);
+  for (const permission of manifest.permissions) {
+    assert.ok(storeGuide.includes(`\`${permission}\``), `store guide justifies ${permission}`);
+  }
+});
+
+test("keeps the manifest and package versions together", () => {
+  assert.equal(manifest.version, packageJson.version);
+  assert.equal(manifest.version, "0.2.0");
 });
 
 test("documents page-text editing-area exclusions and first-run disclosure", () => {
@@ -98,9 +140,9 @@ test("documents the opt-in display-only companion overlay and its non-verdict se
     assert.match(document, /spoof|imitate/i);
     assert.doesNotMatch(document, /side-panel|side panel/i);
   }
-  assert.match(readme, /most recent|latest/);
-  assert.match(privacy, /unknown.*does not mean safe/);
-  assert.match(privacy, /green at 0, orange at 50, and red at 100/);
+  assert.match(privacy, /most recent analysis of that page/);
+  assert.match(privacy, /does not mean the page is safe/);
+  assert.match(privacy, /OK for low, ! for caution, !! for high and \? for not enough information/);
   assert.match(privacy, /companionOverlayEnabled/);
   assert.match(privacy, /chrome\.storage\.local/);
   assert.match(privacy, /document-bound companion messaging path/);
@@ -110,8 +152,7 @@ test("documents the opt-in display-only companion overlay and its non-verdict se
   assert.match(security, /without relying on the wall clock/);
   assert.match(security, /no .*unbounded reinsertion loop/);
   assert.doesNotMatch(security, /runtime port/i);
-  assert.match(manualTesting, /0, 25, 50, 75, and 100/);
-  assert.match(manualTesting, /role="meter"/);
+  assert.match(manualTesting, /OK for low, ! for caution, !! for high, \? for not enough information/);
   assert.match(manualTesting, /older-generation state is rejected/);
   assert.match(manualTesting, /startup broadcast removes the host/);
 });
