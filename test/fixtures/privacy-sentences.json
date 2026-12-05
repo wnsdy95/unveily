@@ -1695,9 +1695,9 @@
   },
   {
    "text": "We use your fingerprint to verify you on your device and never share it with third parties.",
-   "level": "high",
-   "risk": "biometric_or_keystroke",
-   "source": "fix-5"
+   "level": "low",
+   "risk": "none",
+   "source": "fix-5, re-judged task-12"
   },
   {
    "text": "회사는 로그인 시 휴대폰에서 지문 정보를 수집합니다.",
@@ -1788,6 +1788,180 @@
    "level": "low",
    "risk": "none",
    "source": "fix-5"
+  },
+  {
+   "text": "We use your fingerprint to unlock the app.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your fingerprint to log you in.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your fingerprint to verify your identity on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "Your fingerprint is stored in the Secure Enclave and never leaves your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "Your fingerprint is processed by your device's operating system and we never receive it.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "Fingerprint data is handled by the Secure Enclave on your iPhone.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "If you use the fingerprint sensor to log in, the data is never sent to us.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your face data to unlock the app and store it only on your device.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your faceprint to tag you in photos.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your fingerprint to verify your identity.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your fingerprint to log you in and keep it on our servers.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "We use your fingerprint to unlock the app and store a copy for one year.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "Your fingerprint is stored in the Secure Enclave of your phone and is also uploaded to our servers.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "We use fraud-prevention fingerprints to protect your account.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "Our fraud prevention partner creates a fingerprint based on your device and browser settings.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We generate a device identifier, sometimes called a fingerprint, to prevent fraud.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We collect your fingerprints to prevent fraud.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 지문 정보를 수집하고 저장하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 개인정보를 광고주에게 판매하고 공유하지 않습니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 지문 정보를 수집하고 삭제하지 않습니다.",
+   "level": "high",
+   "risk": "biometric_or_keystroke",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 개인정보를 영구 보관하고 파기하지 않습니다.",
+   "level": "high",
+   "risk": "indefinite_retention",
+   "source": "task-12"
+  },
+  {
+   "text": "Our partners may share information with us about your interactions with advertisers.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "We share information you provide to us with advertising partners.",
+   "level": "high",
+   "risk": "ad_partner_sharing",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 이용자의 게시물로 AI 모델을 학습시킬 수 있습니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 이용자의 대화 내용으로 AI 모델을 학습시킵니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 회원 정보를 바탕으로 AI 학습 목적 설문을 진행합니다.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
+  },
+  {
+   "text": "회사는 이용자의 게시물을 AI 학습 목적으로 이용합니다.",
+   "level": "medium",
+   "risk": "ai_training",
+   "source": "task-12"
+  },
+  {
+   "text": "You have the right to object to profiling, and we build advertising profiles about you.",
+   "level": "medium",
+   "risk": "behavioral_ads",
+   "source": "task-12"
+  },
+  {
+   "text": "You have the right to object to advertising profiling.",
+   "level": "low",
+   "risk": "none",
+   "source": "task-12"
   }
  ]
 }

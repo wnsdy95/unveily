@@ -345,7 +345,15 @@ test("terms rules finish quickly on adversarial runs of trigger words", () => {
     "change , , modify these ",
     "회사는 언제든지 계정을 해지 포인트는 소멸되지 않고 ",
     "고의 또는 중대한 과실로 인한 경우를 제외하고 어떠한 손해에 대해서도 ",
-    "서울중앙지방법원을 관할법원으로 "
+    // With the 서비스 scope, so the carve-out and exception readers run too.
+    "서비스 이용과 관련하여 고의 또는 중대한 과실로 인한 경우를 제외하고 어떠한 손해에 대해서도 책임을 지지 않으며 ",
+    "서울중앙지방법원을 관할법원으로 ",
+    "관할법원은 서울중앙지방법원으로 하며 관할법원이 없는 경우 ",
+    "binding arbitration, except that either party may choose ",
+    "not liable for any damages of any kind arising from your use of the service, but we're ",
+    "neither we nor any third-party provider will be liable to you or any other user or ",
+    "credits will not expire or be forfeited or ",
+    "change these terms of any promotion at any time with two weeks' notice "
   ];
   // A class waiver makes the arbitration matcher run on every sentence.
   const waiver = "You waive any right to participate in a class action against us.";
@@ -358,4 +366,31 @@ test("terms rules finish quickly on adversarial runs of trigger words", () => {
     assert.equal(result.kind, "terms", unit);
     assert.ok(elapsed < 1_000, `${unit.trim()}: ${elapsed.toFixed(0)} ms`);
   }
+});
+
+// Task 7 deferral: a fetched page often names itself only in <title>.
+test("a terms page named only in its title is judged as terms", () => {
+  const enBody = [
+    "Welcome to Example.",
+    "By using the service you agree to these terms.",
+    "All disputes will be resolved by binding arbitration, and you waive any right to participate in a class action.",
+    "These terms are governed by the laws of the State of New York."
+  ].join("\n");
+  const koBody = [
+    "제1조(목적) 이 약관은 회사가 제공하는 서비스의 이용 조건과 절차를 정합니다.",
+    "이용자는 이 약관에 동의함으로써 서비스를 이용할 수 있습니다.",
+    "회사는 서비스 이용과 관련하여 이용자에게 발생한 어떠한 손해에 대해서도 책임을 지지 않습니다.",
+    "이 약관은 대한민국 법을 준거법으로 하며, 관할 법원은 민사소송법에 따릅니다."
+  ].join("\n");
+  const en = analyzePolicy(enBody, { title: "Terms of Service | Example" });
+  assert.equal(en.ok, true, en.status);
+  assert.equal(en.kind, "terms");
+  assert.equal(en.level, "high");
+  const ko = analyzePolicy(koBody, { title: "서비스 이용약관" });
+  assert.equal(ko.ok, true, ko.status);
+  assert.equal(ko.kind, "terms");
+  assert.equal(ko.level, "medium");
+  // A title alone does not make an article a policy.
+  const article = analyzePolicy("Our team went hiking last weekend.\nThe weather was great.", { title: "Terms of Service" });
+  assert.equal(article.ok, false);
 });

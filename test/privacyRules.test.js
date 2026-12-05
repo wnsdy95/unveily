@@ -489,3 +489,28 @@ test("review corpus: every reviewed sentence gets its expected level and risk", 
   assert.ok(corpus.sentences.length >= 200, String(corpus.sentences.length));
   assert.deepEqual(mismatches, []);
 });
+
+// Page text is untrusted: the rule regexes stay linear on long runs of their
+// own trigger words (Task 12 additions included).
+test("privacy rules finish quickly on adversarial runs of trigger words", () => {
+  const fill = (unit, length = 120_000) => unit.repeat(Math.ceil(length / unit.length)).slice(0, length);
+  for (const unit of [
+    "수집하고 ",
+    "가가가가가가가가하고 ",
+    "판매하고 공유하지 않고 ",
+    "We use your fingerprint and keep ",
+    "fraud fingerprint ",
+    "share information with us ",
+    "share with with with with ",
+    "fingerprint to unlock ",
+    "your fingerprint is stored in the secure ",
+    "회사는 이용자의 게시물로 AI 모델을 학습시",
+    "right to object profiling , and we build advertising profiles about you "
+  ]) {
+    const started = performance.now();
+    const result = analyzePolicy(/[가-힣]/u.test(unit) ? ko(fill(unit)) : en(fill(unit)));
+    const elapsed = performance.now() - started;
+    assert.equal(result.ok, true, unit);
+    assert.ok(elapsed < 1_000, `${unit.trim()}: ${elapsed.toFixed(0)} ms`);
+  }
+});

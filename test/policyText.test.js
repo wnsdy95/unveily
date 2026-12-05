@@ -223,3 +223,14 @@ test("clauseAt returns the clause that holds an index", () => {
   const k = "회사는 개인정보를 데이터 브로커에게 판매하며, 영업 양도 시 이전할 수 있습니다.";
   assert.equal(clauseAt(k, k.indexOf("판매")), "회사는 개인정보를 데이터 브로커에게 판매하며");
 });
+
+test("a bare predicate negated right after …하고 shares the negation, unless it undoes the first verb", () => {
+  const joint = "회사는 지문 정보를 수집하고 저장하지 않습니다.";
+  assert.equal(isNegatedMatch(joint, joint.indexOf("수집")), true);
+  const sale = "회사는 개인정보를 광고주에게 판매하고 공유하지 않습니다.";
+  assert.equal(isNegatedMatch(sale, sale.indexOf("판매")), true);
+  const keeps = "회사는 개인정보를 영구 보관하고 파기하지 않습니다.";
+  assert.equal(isNegatedMatch(keeps, keeps.indexOf("보관")), false);
+  const ownObject = "회사는 정보를 수집하고 제3자에게 제공하지 않습니다.";
+  assert.equal(isNegatedMatch(ownObject, ownObject.indexOf("수집")), false);
+});
