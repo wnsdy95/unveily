@@ -7,6 +7,7 @@ import {
   POLICY_RULES_VERSION,
   POLICY_SNAPSHOTS_KEY,
   createPolicySnapshot,
+  hashText,
   normalizePolicyUrl
 } from "../src/policySnapshots.js";
 
@@ -1312,6 +1313,39 @@ async function verifySiteDocumentFetching(mock, onMessage) {
   }
 }
 
+const SAVED_TAB = { id: 15, url: "https://saved.example.com/inbox", documentId: "document-saved" };
+
+function seedSavedObservation(mock, { id, url, documentId }) {
+  const savedAt = Date.now();
+  mock.tabs.set(id, { id, status: "complete", url });
+  mock.frames.set(id, [{ frameId: 0, parentFrameId: -1, documentId, url }]);
+  const session = {
+    generation: 3,
+    documentId,
+    origin: new URL(url).origin,
+    navigationKey: `${new URL(url).origin}/inbox`,
+    documentFingerprint: documentUrlFingerprint(url),
+    startedAt: savedAt - 5_000,
+    lastSeenAt: savedAt - 1_000
+  };
+  mock.sessionData.observationSessionStateV1 = {
+    version: 4,
+    layout: "per-tab-v1",
+    savedAt,
+    tabs: { [id]: { key: `observationSessionTabV4:${id}`, session } }
+  };
+  mock.sessionData[`observationSessionTabV4:${id}`] = {
+    session,
+    requests: [
+      { url: "https://pixel.tracker.example/:segment", host: "pixel.tracker.example", path: "/:segment", method: "GET", type: "image", timeStamp: savedAt - 2_000, queryKeys: [], bodyKeys: [] }
+    ],
+    cookies: [],
+    snapshots: [],
+    frameDocuments: [[0, documentId]],
+    riskIndicator: { level: "medium", source: "popup-page", url: `${new URL(url).origin}/inbox`, updatedAt: savedAt - 1_500 }
+  };
+}
+
 // One worker for the badge and language tests: every query-string copy of
 // background.js counts as a separate file in the coverage totals.
 let sharedWorker = null;
@@ -1327,6 +1361,8 @@ async function sharedBackground() {
     };
     mock.localData.observationSettings = { enabled: true, excludedOrigins: [] };
     mock.localData.companionOverlayEnabled = true;
+    // A tab this worker saw before it was stopped, as it saved it.
+    seedSavedObservation(mock, SAVED_TAB);
     globalThis.chrome = mock.chrome;
     await import(`../src/background.js?shared-test=${Date.now()}`);
     await flushBackgroundWork();
@@ -1729,5 +1765,609 @@ test("a watched document keeps the kind it was saved as when its title changes",
     delete mock.localData[POLICY_SNAPSHOTS_KEY];
     changeLanguage(mock, "auto");
     await flushBackgroundWork();
+  }
+});
+
+// Coverage headroom (final review g): behaviours of the shared worker that no
+// other test drives through background.js itself.
+test("saved-document checks record each failure by kind, the alarm checks only documents that are due, and a notification opens its document", async () => {
+  await savedDocumentChecksFlow(await sharedBackground());
+});
+
+async function savedDocumentChecksFlow({ mock, onMessage }) {
+  const text = "Privacy Policy. We collect your email address to provide the service. We keep it for 30 days. You can access or delete your data at any time.";
+  const urls = {
+    timeout: "https://docs.example.net/timeout",
+    redirect: "https://docs.example.net/redirect",
+    content_type: "https://docs.example.net/stylesheet",
+    http_status: "https://docs.example.net/missing",
+    network: "https://docs.example.net/offline",
+    not_policy: "https://docs.example.net/not-a-policy",
+    ok: "https://docs.example.net/privacy"
+  };
+  const snapshots = {};
+  for (const url of Object.values(urls)) {
+    snapshots[url] = await createPolicySnapshot({ title: "Privacy", url, text, policyAnalysis: analyzePolicy(text) });
+  }
+  mock.localData[POLICY_SNAPSHOTS_KEY] = snapshots;
+  delete mock.localData[POLICY_CHECK_HEALTH_KEY];
+  const fetched = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    fetched.push(url);
+    switch (url) {
+      case urls.timeout:
+        throw Object.assign(new Error("The operation was aborted."), { name: "AbortError" });
+      case urls.redirect:
+        return new Response("", { status: 301, headers: { location: "https://elsewhere.example/" } });
+      case urls.content_type:
+        return new Response("body { color: red }", { status: 200, headers: { "content-type": "text/css" } });
+      case urls.http_status:
+        return new Response("Not found", { status: 404, headers: { "content-type": "text/html" } });
+      case urls.network:
+        throw new TypeError("Failed to fetch");
+      case urls.not_policy:
+        return new Response("Today's weather is sunny with a light breeze.", { status: 200, headers: { "content-type": "text/plain" } });
+      default:
+        return new Response(text, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
+  };
+  try {
+    const result = await sendRuntimeMessage(onMessage, { type: "CHECK_SAVED_POLICIES_NOW" });
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.checked, 7);
+    assert.equal(result.failed, 6);
+    const health = mock.localData[POLICY_CHECK_HEALTH_KEY];
+    for (const [category, url] of Object.entries(urls)) {
+      if (category === "ok") {
+        assert.equal(health[url].consecutiveFailures, 0, url);
+        assert.equal(health[url].lastSuccessAt, health[url].lastAttemptAt);
+      } else {
+        assert.equal(health[url].errorCategory, category, url);
+        assert.equal(health[url].consecutiveFailures, 1, url);
+        assert.equal(health[url].lastSuccessAt, "");
+      }
+    }
+    // Health keeps categories and times only: no bodies, no addresses beyond its keys.
+    assert.doesNotMatch(JSON.stringify(Object.values(health)), /docs\.example|weather|color: red|Not found/);
+
+    // The six-hour alarm: every document was just attempted, so none is due.
+    fetched.length = 0;
+    for (const listener of mock.chrome.alarms.onAlarm.listeners) listener({ name: "policy-snapshot-check" });
+    for (let index = 0; index < 20; index += 1) await flushBackgroundWork();
+    assert.deepEqual(fetched, []);
+    // One document last tried seven hours ago is due again; the others are not.
+    health[urls.network].lastAttemptAt = new Date(Date.now() - 7 * 60 * 60 * 1000).toISOString();
+    for (const listener of mock.chrome.alarms.onAlarm.listeners) listener({ name: "policy-snapshot-check" });
+    await mock.waitForLocalData((data) => data[POLICY_CHECK_HEALTH_KEY]?.[urls.network]?.consecutiveFailures === 2);
+    assert.deepEqual(fetched, [urls.network]);
+
+    // A change notification opens the document it is about, by its address.
+    const created = [];
+    const originalCreate = mock.chrome.tabs.create;
+    mock.chrome.tabs.create = async (details) => {
+      created.push(details);
+      return {};
+    };
+    try {
+      for (const listener of mock.chrome.notifications.onClicked.listeners) listener(`policy-change:${hashText(urls.ok)}`);
+      for (const listener of mock.chrome.notifications.onClicked.listeners) listener("policy-change:unknown-token");
+      for (const listener of mock.chrome.notifications.onClicked.listeners) listener("another-extension-notification");
+      for (let index = 0; index < 10; index += 1) await flushBackgroundWork();
+      assert.deepEqual(created, [{ url: urls.ok }]);
+
+      // Installing opens the welcome page once; an update opens nothing.
+      for (const listener of mock.chrome.runtime.onInstalled.listeners) listener({ reason: "update" });
+      for (const listener of mock.chrome.runtime.onInstalled.listeners) listener({ reason: "install" });
+      await flushBackgroundWork();
+      assert.deepEqual(created.slice(1), [{ url: "chrome-extension://runtime-test-extension/src/welcome.html" }]);
+    } finally {
+      mock.chrome.tabs.create = originalCreate;
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete mock.localData[POLICY_SNAPSHOTS_KEY];
+    delete mock.localData[POLICY_CHECK_HEALTH_KEY];
+  }
+}
+
+test("a visit watched by the shared worker keeps no values, saves a baseline, and is forgotten when its site is left out or its tab closes", async () => {
+  await watchedVisitFlow(await sharedBackground(), 12);
+});
+
+async function watchedVisitFlow({ mock, onMessage }, tabId) {
+  const pageUrl = "https://news.example.org/story/2026?ref=front&session=abc123";
+  addTab(mock, tabId, pageUrl, "document-visit", "A story");
+  const beforeRequest = mock.channels.beforeRequest.listeners[0];
+  const cookieChanged = mock.chrome.cookies.onChanged.listeners[0];
+  const originalGetAll = mock.chrome.cookies.getAll;
+  const gaCookie = { name: "_ga", value: "GA1.2.987654.321", domain: ".news.example.org", path: "/", secure: true, sameSite: "lax", httpOnly: false, session: false, hostOnly: false, storeId: "0" };
+  mock.chrome.cookies.getAll = async (details) => (details?.url ? [{ ...gaCookie }] : []);
+  const activity = () => sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+  try {
+    // The page loads as in Chrome: its request, its commit, then what it loads.
+    const at = Date.now();
+    const request = (details) => beforeRequest({ tabId, frameId: 0, documentId: "document-visit", method: "GET", timeStamp: at, ...details });
+    request({ type: "main_frame", url: pageUrl });
+    for (const listener of mock.channels.committed.listeners) {
+      listener({ tabId, frameId: 0, documentId: "document-visit", documentLifecycle: "active", url: pageUrl, timeStamp: at });
+    }
+    await flushBackgroundWork();
+    const started = await activity();
+    assert.equal(started.ok, true);
+    assert.equal(started.observationEnabled, true);
+    assert.equal(started.session.documentId, "document-visit");
+    request({ type: "script", url: "https://connect.facebook.net/en_US/fbevents.js?id=998877" });
+    request({
+      type: "xmlhttprequest",
+      method: "POST",
+      url: "https://www.google-analytics.com/g/collect?tid=G-SECRET1&cid=555.666",
+      requestBody: { formData: { email: ["reader@example.org"] } }
+    });
+    request({ type: "image", url: "https://news.example.org/img/photo.jpg?w=640" });
+    cookieChanged({ cookie: { ...gaCookie }, cause: "explicit", removed: false });
+    // The site set the cookie during this visit (flag kept from the change event).
+    await waitForValue(
+      async () => (await activity()).cookies.some((cookie) => cookie.name === "_ga" && cookie.changedThisSession === true),
+      "the cookie batch"
+    );
+
+    const watched = await activity();
+    const hosts = watched.requests.map((entry) => entry.host);
+    for (const host of ["connect.facebook.net", "www.google-analytics.com", "news.example.org"]) assert.ok(hosts.includes(host), host);
+    assert.ok(watched.requests.every((entry) => !entry.url.includes("?")), "addresses keep no query");
+    const analytics = watched.requests.find((entry) => entry.host === "www.google-analytics.com");
+    // A tracker's parameter names are not kept either, nor what was posted.
+    assert.deepEqual(analytics.queryKeys, []);
+    assert.deepEqual(analytics.bodyKeys, []);
+    assert.equal(analytics.method, "POST");
+    const ga = watched.cookies.find((cookie) => cookie.name === "_ga");
+    assert.equal(ga.domain, ".news.example.org");
+    assert.equal(ga.changedThisSession, true);
+    // Values never reach the observation record.
+    assert.doesNotMatch(JSON.stringify(watched), /G-SECRET1|555\.666|998877|reader@example|GA1\.2\.987654|abc123|front/);
+
+    // More cookie changes in one batch: a cookie set and removed again, and
+    // an update of _ga. Suspending the worker flushes the batch and saves the
+    // state it keeps for its own restart.
+    const sessionCookie = { ...gaCookie, name: "cart_token", value: "TOKEN-VALUE-42", path: "/cart" };
+    cookieChanged({ cookie: { ...sessionCookie }, cause: "explicit", removed: false });
+    cookieChanged({ cookie: { ...sessionCookie }, cause: "explicit", removed: true });
+    cookieChanged({ cookie: { ...gaCookie, value: "GA1.2.987654.999" }, cause: "overwrite", removed: false });
+    delete mock.sessionData[`observationSessionTabV4:${tabId}`];
+    for (const listener of mock.chrome.runtime.onSuspend.listeners) listener();
+    await waitForValue(async () => Boolean(mock.sessionData[`observationSessionTabV4:${tabId}`]), "the saved state");
+    const batched = await activity();
+    assert.equal(batched.cookies.filter((cookie) => cookie.name === "_ga").length, 1, "an update is the same cookie");
+    assert.ok(!batched.cookies.some((cookie) => cookie.name === "cart_token" && cookie.removed !== true), "a removed cookie is not current");
+    const kept = mock.sessionData[`observationSessionTabV4:${tabId}`];
+    assert.ok(kept.requests.some((entry) => entry.host === "connect.facebook.net"));
+    assert.ok(mock.sessionData.observationSessionStateV1.tabs[tabId], "the index names this tab");
+    for (const record of [batched, kept]) {
+      assert.doesNotMatch(JSON.stringify(record), /G-SECRET1|555\.666|998877|reader@example|GA1\.2\.987654|TOKEN-VALUE-42|abc123|front/);
+    }
+
+    // A link that fails to load leaves the page's own record in place.
+    request({ type: "main_frame", url: "https://broken.example.org/missing", documentId: "document-failed" });
+    for (const listener of mock.channels.navigationError.listeners) {
+      listener({ tabId, frameId: 0, documentId: "document-failed", url: "https://broken.example.org/missing", error: "net::ERR_NAME_NOT_RESOLVED" });
+    }
+    await flushBackgroundWork();
+    const afterFailure = await activity();
+    assert.equal(afterFailure.session.documentId, "document-visit");
+    assert.ok(afterFailure.requests.some((entry) => entry.host === "connect.facebook.net"), "the page's requests are still there");
+
+    // A baseline counts what was seen, under a label key.
+    const fingerprint = documentUrlFingerprint(pageUrl);
+    const saved = await sendRuntimeMessage(onMessage, {
+      type: "SAVE_OBSERVATION_SNAPSHOT",
+      tabId,
+      documentId: "document-visit",
+      documentFingerprint: fingerprint,
+      labelKey: "snapshotLabelUser"
+    });
+    assert.equal(saved.ok, true, JSON.stringify(saved));
+    assert.equal(saved.snapshot.labelKey, "snapshotLabelUser");
+    assert.equal(saved.snapshot.requestCount, watched.requests.length);
+    assert.equal(saved.snapshots.length, 1);
+    const stale = await sendRuntimeMessage(onMessage, {
+      type: "SAVE_OBSERVATION_SNAPSHOT",
+      tabId,
+      documentId: "another-document",
+      documentFingerprint: fingerprint,
+      labelKey: "snapshotLabelUser"
+    });
+    assert.equal(stale.code, "STALE_PAGE");
+
+    // Starting over clears what was seen on this page.
+    const cleared = await sendRuntimeMessage(onMessage, {
+      type: "CLEAR_NETWORK_ACTIVITY",
+      tabId,
+      documentId: "document-visit",
+      documentFingerprint: fingerprint
+    });
+    assert.equal(cleared.ok, true, JSON.stringify(cleared));
+    mock.chrome.cookies.getAll = async () => [];
+    const afterClear = await activity();
+    assert.equal(afterClear.requests.length, 0);
+    assert.equal(afterClear.snapshots.length, 0);
+
+    // Leaving the site out stops watching it and drops what was kept; the
+    // page is told so.
+    request({ type: "script", url: "https://connect.facebook.net/signals/config/1.js" });
+    mock.tabMessages.length = 0;
+    const changeSettings = (settings) => {
+      mock.localData.observationSettings = settings;
+      for (const listener of mock.chrome.storage.onChanged.listeners) listener({ observationSettings: { newValue: settings } }, "local");
+    };
+    changeSettings({ enabled: true, excludedOrigins: ["https://news.example.org"] });
+    await waitForValue(async () => (await activity()).observationEnabled === false, "the site to be left out");
+    const leftOut = await activity();
+    assert.deepEqual(leftOut.requests, []);
+    assert.deepEqual(leftOut.cookies, []);
+    const update = mock.tabMessages.find((entry) => entry.tabId === tabId && entry.message.type === "OBSERVATION_SETTINGS_UPDATE");
+    assert.ok(update, "the page hears that it is no longer watched");
+    assert.doesNotMatch(JSON.stringify(update.message), /news\.example\.org/);
+    changeSettings({ enabled: true, excludedOrigins: [] });
+    await waitForValue(async () => (await activity()).observationEnabled === true, "watching again");
+
+    // A closed tab leaves nothing behind; the same address in a new tab starts afresh.
+    request({ type: "script", url: "https://connect.facebook.net/en_US/fbevents.js" });
+    for (const listener of mock.chrome.tabs.onRemoved.listeners) listener(tabId, { windowId: 1, isWindowClosing: false });
+    await flushBackgroundWork();
+    addTab(mock, tabId, pageUrl, "document-visit-2", "A story");
+    const reopened = await activity();
+    assert.equal(reopened.session.documentId, "document-visit-2");
+    assert.equal(reopened.requests.length, 0);
+  } finally {
+    mock.chrome.cookies.getAll = originalGetAll;
+    mock.localData.observationSettings = { enabled: true, excludedOrigins: [] };
+    for (const listener of mock.chrome.storage.onChanged.listeners) {
+      listener({ observationSettings: { newValue: { enabled: true, excludedOrigins: [] } } }, "local");
+    }
+    await flushBackgroundWork();
+  }
+}
+
+async function waitForValue(check, label, timeoutMs = 3_000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.fail(`timed out waiting for ${label}`);
+}
+
+test("the shared worker resumes a tab it saved before it was stopped", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const restored = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId: SAVED_TAB.id });
+  assert.equal(restored.ok, true, JSON.stringify(restored));
+  assert.equal(restored.observationEnabled, true);
+  assert.equal(restored.session.documentId, SAVED_TAB.documentId);
+  assert.equal(restored.session.generation, 3);
+  assert.deepEqual(restored.requests.map((entry) => entry.host), ["pixel.tracker.example"]);
+  // The badge the tab had is shown again on the page.
+  const state = await readCompanionState(mock, onMessage, SAVED_TAB.id);
+  assert.equal(state.ok, true, JSON.stringify(state));
+  assert.equal(state.state.level, "medium");
+});
+
+test("a watched tab follows its page: iframes count once committed, a new route starts afresh, and an idle record expires", async () => {
+  await pageFollowingFlow(await sharedBackground(), 13);
+});
+
+async function pageFollowingFlow({ mock, onMessage }, tabId) {
+  const pageUrl = "https://shop.example.net/catalog";
+  addTab(mock, tabId, pageUrl, "document-shop", "Catalog");
+  const beforeRequest = mock.channels.beforeRequest.listeners[0];
+  const activity = () => sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+  const realNow = Date.now;
+  try {
+    const first = await activity();
+    assert.equal(first.session.documentId, "document-shop");
+    beforeRequest({ tabId, frameId: 0, documentId: "document-shop", type: "script", method: "GET", url: "https://cdn.analytics.example/a.js" });
+
+    // An ad iframe: its own requests count once the frame has committed under
+    // this page; a request from a document the page never had does not.
+    for (const listener of mock.chrome.webNavigation.onBeforeNavigate.listeners) {
+      listener({ tabId, frameId: 3, parentFrameId: 0, url: "https://ads.example.com/frame", timeStamp: realNow() });
+    }
+    beforeRequest({ tabId, frameId: 3, documentId: "frame-doc", parentDocumentId: "document-shop", type: "sub_frame", method: "GET", url: "https://ads.example.com/frame" });
+    await flushBackgroundWork();
+    for (const listener of mock.channels.committed.listeners) {
+      listener({ tabId, frameId: 3, parentFrameId: 0, documentId: "frame-doc", parentDocumentId: "document-shop", documentLifecycle: "active", url: "https://ads.example.com/frame" });
+    }
+    await flushBackgroundWork();
+    beforeRequest({ tabId, frameId: 3, documentId: "frame-doc", type: "script", method: "GET", url: "https://ads.example.com/bid.js" });
+    beforeRequest({ tabId, frameId: 4, documentId: "ghost-doc", type: "script", method: "GET", url: "https://ghost.example.com/x.js" });
+    await flushBackgroundWork();
+    const withFrame = await activity();
+    const hosts = withFrame.requests.map((entry) => entry.host);
+    assert.ok(hosts.includes("cdn.analytics.example"));
+    assert.ok(hosts.includes("ads.example.com"), JSON.stringify(hosts));
+    assert.ok(!hosts.includes("ghost.example.com"), "a request from an unknown document is not this page's");
+
+    // An in-page route change: the new route does not inherit the old one's record.
+    const checkoutUrl = "https://shop.example.net/checkout";
+    mock.tabs.get(tabId).url = checkoutUrl;
+    mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId: "document-shop", url: checkoutUrl }]);
+    for (const listener of mock.channels.history.listeners) {
+      listener({ tabId, frameId: 0, documentId: "document-shop", documentLifecycle: "active", url: checkoutUrl });
+    }
+    await flushBackgroundWork();
+    const checkout = await activity();
+    assert.equal(checkout.requests.length, 0);
+    assert.notEqual(checkout.session.navigationKey, withFrame.session.navigationKey);
+    assert.ok(checkout.session.generation > withFrame.session.generation);
+    beforeRequest({ tabId, frameId: 0, documentId: "document-shop", type: "xmlhttprequest", method: "POST", url: "https://pay.example.org/token" });
+    await flushBackgroundWork();
+    const beforeExpiry = await activity();
+    assert.equal(beforeExpiry.requests.length, 1);
+
+    // More than an hour later the expiry alarm drops the record.
+    Date.now = () => realNow() + 61 * 60 * 1000;
+    for (const listener of mock.chrome.alarms.onAlarm.listeners) listener({ name: "observation-session-expiry" });
+    for (let index = 0; index < 20; index += 1) await flushBackgroundWork();
+    Date.now = realNow;
+    const afterExpiry = await activity();
+    assert.equal(afterExpiry.requests.length, 0, "an idle record is not kept past its hour");
+    assert.ok(afterExpiry.session.generation > beforeExpiry.session.generation);
+  } finally {
+    Date.now = realNow;
+  }
+}
+
+test("the page badge follows the popup over the automatic scan, an excluded page gets a passing badge only, and a global pause stops all watching", async () => {
+  await pageSignalsFlow(await sharedBackground(), 17);
+});
+
+test("watching a document is refused, and nothing is saved, when its address is not canonical, it cannot be read or it is not a policy", async () => {
+  await watchRefusalsFlow(await sharedBackground(), 18);
+});
+
+async function watchRefusalsFlow({ mock, onMessage }, tabId) {
+  const url = "https://help.example.net/privacy";
+  addTab(mock, tabId, url, "document-help", "Privacy");
+  const save = (policyUrl = url) =>
+    sendRuntimeMessage(onMessage, { type: "SAVE_MONITORED_POLICY_SNAPSHOT", tabId, documentId: "document-help", policyUrl, title: "Privacy" });
+  const originalFetch = globalThis.fetch;
+  delete mock.localData[POLICY_SNAPSHOTS_KEY];
+  try {
+    // Addresses with a fragment or over http are refused before anything is fetched.
+    let fetches = 0;
+    globalThis.fetch = async () => {
+      fetches += 1;
+      throw new Error("no fetch expected");
+    };
+    for (const address of [`${url}#section`, "http://help.example.net/privacy"]) {
+      const refused = await save(address);
+      assert.equal(refused.ok, false);
+      assert.match(refused.error, /Invalid monitored policy snapshot request/);
+    }
+    assert.equal(fetches, 0);
+    globalThis.fetch = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    assert.equal((await save()).code, "FETCH_FAILED");
+    globalThis.fetch = async () => new Response("Opening hours: 9 to 5 on weekdays.", { status: 200, headers: { "content-type": "text/plain" } });
+    assert.equal((await save()).code, "NOT_POLICY");
+    globalThis.fetch = async () => new Response("", { status: 302, headers: { location: "https://help.example.net/legal" } });
+    assert.equal((await save()).code, "FETCH_FAILED");
+    assert.equal(mock.localData[POLICY_SNAPSHOTS_KEY], undefined, "a refused document is not saved");
+
+    // A notification from before a document was renamed in storage (old
+    // token form) still opens it; one whose document is gone opens nothing.
+    const text = "Privacy Policy. We collect your email address to provide the service. We keep it for 30 days.";
+    const snapshot = await createPolicySnapshot({ title: "Privacy", url, text, policyAnalysis: analyzePolicy(text) });
+    mock.localData[POLICY_SNAPSHOTS_KEY] = { [url]: snapshot };
+    const created = [];
+    const originalCreate = mock.chrome.tabs.create;
+    mock.chrome.tabs.create = async (details) => {
+      created.push(details);
+      return {};
+    };
+    try {
+      for (const listener of mock.chrome.notifications.onClicked.listeners) listener(`policy-change:${encodeURIComponent(url)}`);
+      for (const listener of mock.chrome.notifications.onClicked.listeners) listener("policy-change:%E0%A4%A");
+      for (let index = 0; index < 10; index += 1) await flushBackgroundWork();
+      assert.deepEqual(created, [{ url }]);
+    } finally {
+      mock.chrome.tabs.create = originalCreate;
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete mock.localData[POLICY_SNAPSHOTS_KEY];
+  }
+}
+
+async function pageSignalsFlow({ mock, onMessage }, tabId) {
+  const pageUrl = "https://forum.example.net/thread/latest";
+  addTab(mock, tabId, pageUrl, "document-forum", "Forum");
+  const fingerprint = documentUrlFingerprint(pageUrl);
+  const sender = (url = pageUrl, documentId = "document-forum") => ({
+    id: "runtime-test-extension",
+    frameId: 0,
+    documentId,
+    documentLifecycle: "active",
+    url,
+    tab: { id: tabId, url, title: "Forum" }
+  });
+  const scan = (message, from = sender()) =>
+    sendRuntimeMessageFromSender(onMessage, { type: "PAGE_RISK_SCAN", policyConfidence: 0.1, textLength: 0, ...message }, from);
+  const changeSettings = async (settings) => {
+    mock.localData.observationSettings = settings;
+    for (const listener of mock.chrome.storage.onChanged.listeners) listener({ observationSettings: { newValue: settings } }, "local");
+    for (let index = 0; index < 5; index += 1) await flushBackgroundWork();
+  };
+  try {
+    // An ordinary page is not a policy: the automatic scan leaves no verdict.
+    const plain = await scan({ policyLike: false });
+    assert.equal(plain.skipped, true);
+    assert.equal(plain.indicator.level, "unknown");
+
+    // The popup's verdict outranks the automatic scan for a while.
+    const verdict = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId,
+      indicator: { level: "medium", score: 50, source: "popup-page", url: pageUrl, documentFingerprint: fingerprint, documentId: "document-forum" }
+    });
+    assert.equal(verdict.ok, true, JSON.stringify(verdict));
+    const text = "Privacy Policy. We sell your personal information to data brokers. We collect your email address to provide the service.";
+    const policyScan = await scan({ policyLike: true, policyConfidence: 0.9, textLength: text.length, text });
+    assert.equal(policyScan.skipped, true);
+    assert.equal(policyScan.indicator.level, "medium");
+    assert.equal(policyScan.indicator.source, "popup-page");
+    const stale = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId,
+      indicator: { level: "low", score: 15, source: "popup-page", url: pageUrl, documentFingerprint: fingerprint, documentId: "an-older-document" }
+    });
+    assert.equal(stale.ok, false, "a verdict for another document is not shown");
+
+    // A site left out of watching still shows the popup's verdict on its badge,
+    // but nothing is kept for it.
+    await changeSettings({ enabled: true, excludedOrigins: ["https://forum.example.net"] });
+    mock.badges.length = 0;
+    const excluded = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId,
+      indicator: { level: "high", score: 85, source: "popup-page", url: pageUrl, documentFingerprint: fingerprint, documentId: "document-forum" }
+    });
+    assert.equal(excluded.ok, true, JSON.stringify(excluded));
+    assert.deepEqual(mock.badges.filter((badge) => badge.tabId === tabId && "text" in badge).at(-1), { tabId, text: "!!" });
+    const leftOut = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+    assert.equal(leftOut.observationEnabled, false);
+    assert.equal((await scan({ policyLike: false })).skipped, true);
+
+    // An address change reported by the tab before the page commits.
+    await changeSettings({ enabled: true, excludedOrigins: [] });
+    const nextUrl = "https://forum.example.net/thread/older";
+    for (const listener of mock.channels.tabUpdated.listeners) listener(tabId, { url: nextUrl }, { id: tabId, url: nextUrl });
+    mock.tabs.get(tabId).url = nextUrl;
+    mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId: "document-forum-2", url: nextUrl }]);
+    for (const listener of mock.channels.committed.listeners) {
+      listener({ tabId, frameId: 0, documentId: "document-forum-2", documentLifecycle: "active", url: nextUrl });
+    }
+    await flushBackgroundWork();
+    const moved = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+    assert.equal(moved.session.documentId, "document-forum-2");
+    assert.equal(moved.requests.length, 0);
+
+    // Pausing watching everywhere: nothing is seen or kept until it resumes.
+    await changeSettings({ enabled: false, excludedOrigins: [] });
+    mock.channels.beforeRequest.listeners[0]({ tabId, frameId: 0, documentId: "document-forum-2", type: "script", method: "GET", url: "https://connect.facebook.net/en_US/fbevents.js" });
+    await flushBackgroundWork();
+    const paused = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+    assert.equal(paused.observationEnabled, false);
+    assert.deepEqual(paused.requests, []);
+    await changeSettings({ enabled: true, excludedOrigins: [] });
+    const resumed = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+    assert.equal(resumed.observationEnabled, true);
+    assert.deepEqual(resumed.requests, [], "what happened during the pause is not recorded");
+  } finally {
+    await changeSettings({ enabled: true, excludedOrigins: [] });
+  }
+
+  // The page badge switch: turning it off tells open pages to hide it, and a
+  // content script then gets no state; turning it on shows it again. A page
+  // learns only its own watching decision.
+  mock.tabMessages.length = 0;
+  const off = await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: false });
+  assert.deepEqual(off, { ok: true, enabled: false });
+  assert.equal(mock.localData.companionOverlayEnabled, false);
+  await flushBackgroundWork();
+  const hidden = mock.tabMessages.find((entry) => entry.tabId === tabId && entry.message.type === "COMPANION_OVERLAY_VISIBILITY");
+  assert.ok(hidden, "open pages are told");
+  assert.equal(hidden.message.enabled, false);
+  assert.deepEqual(await sendRuntimeMessage(onMessage, { type: "GET_COMPANION_OVERLAY_PREFERENCE" }), { ok: true, enabled: false });
+  const on = await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
+  assert.deepEqual(on, { ok: true, enabled: true });
+  const settings = await sendRuntimeMessageFromSender(onMessage, { type: "GET_OBSERVATION_SETTINGS" }, sender(mock.tabs.get(tabId).url, "document-forum-2"));
+  assert.equal(settings.ok, true, JSON.stringify(settings));
+  assert.doesNotMatch(JSON.stringify(settings), /excludedOrigins|example\.org/);
+}
+
+// Review Focus 5 / E2E worker-restart step: Chrome stops an idle worker and
+// starts a new one. The new worker starts from exactly what the old one saved
+// (not hand-written state): the visit, its baseline and the page's badge carry
+// on, and every flow above works the same on the restarted worker.
+test("a worker started again from what the shared worker saved carries the visit on, and every flow works the same after the restart", async () => {
+  const shared = await sharedBackground();
+  const tabId = 16;
+  const pageUrl = "https://mail.example.com/inbox";
+  addTab(shared.mock, tabId, pageUrl, "document-mail", "Inbox");
+  const at = Date.now();
+  const sharedRequest = (details) => shared.mock.channels.beforeRequest.listeners[0]({ tabId, frameId: 0, documentId: "document-mail", method: "GET", timeStamp: at, ...details });
+  sharedRequest({ type: "main_frame", url: pageUrl });
+  for (const listener of shared.mock.channels.committed.listeners) {
+    listener({ tabId, frameId: 0, documentId: "document-mail", documentLifecycle: "active", url: pageUrl, timeStamp: at });
+  }
+  await flushBackgroundWork();
+  sharedRequest({ type: "script", url: "https://static.criteo.net/js/ld/publishertag.js" });
+  sharedRequest({ type: "image", url: "https://bat.bing.com/action/0?ti=12345" });
+  await flushBackgroundWork();
+  const before = await sendRuntimeMessage(shared.onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+  const fingerprint = documentUrlFingerprint(pageUrl);
+  const baseline = await sendRuntimeMessage(shared.onMessage, {
+    type: "SAVE_OBSERVATION_SNAPSHOT",
+    tabId,
+    documentId: "document-mail",
+    documentFingerprint: fingerprint,
+    labelKey: "snapshotLabelBaseline"
+  });
+  assert.equal(baseline.ok, true, JSON.stringify(baseline));
+  const verdict = await sendRuntimeMessage(shared.onMessage, {
+    type: "SET_RISK_INDICATOR",
+    tabId,
+    indicator: { level: "high", score: 85, source: "popup-page", url: pageUrl, documentFingerprint: fingerprint, documentId: "document-mail" }
+  });
+  assert.equal(verdict.ok, true, JSON.stringify(verdict));
+  // Chrome stops the worker: it saves what it holds.
+  delete shared.mock.sessionData[`observationSessionTabV4:${tabId}`];
+  for (const listener of shared.mock.chrome.runtime.onSuspend.listeners) listener();
+  await waitForValue(async () => Boolean(shared.mock.sessionData[`observationSessionTabV4:${tabId}`]), "the stopped worker's saved state");
+
+  // A new worker starts from the same browser state.
+  const mock = createChromeMock();
+  for (const id of [tabId, SAVED_TAB.id]) {
+    mock.tabs.set(id, structuredClone(shared.mock.tabs.get(id)));
+    mock.frames.set(id, structuredClone(shared.mock.frames.get(id)));
+  }
+  Object.assign(mock.sessionData, structuredClone(shared.mock.sessionData));
+  mock.localData.observationSettings = { enabled: true, excludedOrigins: [] };
+  mock.localData.companionOverlayEnabled = true;
+  mock.notifications = [];
+  mock.chrome.notifications.create = async (id, options) => {
+    mock.notifications.push({ id, ...options });
+  };
+  globalThis.chrome = mock.chrome;
+  await import(`../src/background.js?restarted-test=${Date.now()}`);
+  await flushBackgroundWork();
+  const worker = { mock, onMessage: mock.channels.message.listeners[0] };
+  try {
+    const after = await sendRuntimeMessage(worker.onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+    assert.equal(after.ok, true, JSON.stringify(after));
+    assert.deepEqual(after.session, before.session, "the same visit, not a new one");
+    assert.deepEqual(after.requests.map((entry) => entry.host), before.requests.map((entry) => entry.host));
+    assert.deepEqual(after.snapshots.map((snapshot) => snapshot.id), [baseline.snapshot.id]);
+    const badge = await readCompanionState(mock, worker.onMessage, tabId);
+    assert.equal(badge.ok, true, JSON.stringify(badge));
+    assert.equal(badge.state.level, "high", "the page's badge keeps the popup's verdict");
+
+    // The visit goes on in the same record.
+    mock.channels.beforeRequest.listeners[0]({ tabId, frameId: 0, documentId: "document-mail", type: "xmlhttprequest", method: "POST", url: "https://www.google-analytics.com/g/collect?v=2" });
+    await flushBackgroundWork();
+    const continued = await sendRuntimeMessage(worker.onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
+    assert.equal(continued.requests.length, before.requests.length + 1);
+    assert.equal(continued.session.generation, before.session.generation);
+
+    // Everything else behaves as it did before the restart.
+    await watchedVisitFlow(worker, 22);
+    await pageFollowingFlow(worker, 23);
+    await savedDocumentChecksFlow(worker);
+    await pageSignalsFlow(worker, 24);
+    await watchRefusalsFlow(worker, 25);
+  } finally {
+    globalThis.chrome = shared.mock.chrome;
   }
 });
