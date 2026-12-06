@@ -1529,6 +1529,54 @@ test("turning the page badge off or on switches the toolbar between the mascot a
   }
 });
 
+// Chrome resets a tab's icon, title and badge only for a new top-level
+// document; a subframe or a page prerendered in the background must not
+// repaint the toolbar. Seen in Chrome 158: a prerender commits as frame 5
+// with documentLifecycle "prerender", and its activation then commits as
+// frame 0, "active" (when Chrome resets the tab's action state).
+test("only a new top-level document resets the toolbar; a subframe or a prerender does not, its activation does", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const url = mock.tabs.get(7).url;
+  const commit = (details) => {
+    for (const listener of mock.channels.committed.listeners) listener({ tabId: 7, timeStamp: Date.now(), ...details });
+  };
+  const counts = () => ["icons", "badges", "titles"].map((name) => mock[name].filter((entry) => entry.tabId === 7).length);
+  try {
+    const verdict = await sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId: 7,
+      indicator: { level: "medium", score: 50, source: "popup-page", url, documentFingerprint: documentUrlFingerprint(url), documentId: "document-one" }
+    });
+    assert.equal(verdict.ok, true, JSON.stringify(verdict));
+    await flushBackgroundWork();
+    assert.equal(mock.lastBadgeText(7), "!");
+    const before = counts();
+
+    commit({ frameId: 3, documentId: "document-frame", documentLifecycle: "active", url: "https://ads.example.net/frame" });
+    commit({ frameId: 5, documentId: "document-prerender", documentLifecycle: "prerender", url: "https://example.com/next" });
+    commit({ frameId: 0, documentId: "document-prerender-0", documentLifecycle: "prerender", url: "https://example.com/next" });
+    await flushBackgroundWork();
+    assert.deepEqual(counts(), before, "no icon, badge or title call for a subframe or a prerender");
+    assert.equal(mock.lastBadgeText(7), "!");
+
+    // The prerendered page is shown: a top-level commit, so the toolbar is
+    // repainted for the new page (the logo, no answer yet).
+    const nextUrl = "https://example.com/next";
+    mock.tabs.get(7).url = nextUrl;
+    mock.frames.set(7, [{ frameId: 0, parentFrameId: -1, documentId: "document-prerender", url: nextUrl }]);
+    commit({ frameId: 0, documentId: "document-prerender", documentLifecycle: "active", url: nextUrl });
+    await flushBackgroundWork();
+    assert.equal(mock.lastBadgeText(7), "");
+    assert.deepEqual(mock.lastIcon(7), LOGO_ICON_PATHS);
+    assert.equal(mock.lastTitle(7), "unveily");
+  } finally {
+    mock.tabs.get(7).url = url;
+    mock.frames.set(7, [{ frameId: 0, parentFrameId: -1, documentId: "document-one", url }]);
+    commit({ frameId: 0, documentId: "document-one", documentLifecycle: "active", url });
+    await flushBackgroundWork();
+  }
+});
+
 test("the mascot moves only on the tab in front and only when the system allows motion", async () => {
   const { mock, onMessage } = await sharedBackground();
   const url = mock.tabs.get(7).url;

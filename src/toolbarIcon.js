@@ -181,7 +181,7 @@ export function createToolbarIconController({
   function memoryFor(tabId) {
     let memory = tabs.get(tabId);
     if (!memory) {
-      memory = { origin: "", indicator: null, level: null, applied: "", sequence: 0 };
+      memory = { origin: "", indicator: null, level: null, applied: "", sequence: 0, lookupPending: false };
       tabs.set(tabId, memory);
       while (tabs.size > MAX_TRACKED_TABS) {
         const oldest = tabs.keys().next().value;
@@ -206,39 +206,41 @@ export function createToolbarIconController({
     const levelChanged = level !== memory.level;
     memory.level = level;
     memory.applied = applied;
-    memory.sequence += 1;
 
     call("setBadgeText", { tabId, text: badge.text });
     if (badge.text) call("setBadgeBackgroundColor", { tabId, color: badge.color });
     call("setTitle", { tabId, title });
+    // Same level in mascot mode: an animation that is running, or about to
+    // start once Chrome says whether the tab is in front, is left be.
+    if (mode === "mascot" && !levelChanged && (scheduler.isRunning(tabId) || memory.lookupPending)) return;
+    // Anything else replaces what this tab was doing.
+    memory.sequence += 1;
+    memory.lookupPending = false;
     if (mode !== "mascot") {
       scheduler.cancel(tabId);
       call("setIcon", { tabId, path: mode === "logo" ? LOGO_ICON_PATHS : DEFAULT_ICON_PATHS });
       return;
     }
-    if (!levelChanged) {
-      // Same level: leave a running animation be, otherwise (re)paint the
-      // held frame, which Chrome may have dropped with the old page.
-      if (!scheduler.isRunning(tabId)) scheduler.play(tabId, level, { animate: false });
-      return;
-    }
-    if (!animate || reducedMotion() === true || lastFrameIndex(level) === 0) {
+    // The held frame (Chrome may have dropped it with the old page), or a
+    // new level that does not move.
+    if (!levelChanged || !animate || reducedMotion() === true || lastFrameIndex(level) === 0) {
       scheduler.play(tabId, level, { animate: false });
       return;
     }
     // Only the tab in front of its window moves; Chrome says which it is.
     scheduler.cancel(tabId);
+    memory.lookupPending = true;
     const sequence = memory.sequence;
-    const current = () => tabs.get(tabId) === memory && memory.sequence === sequence;
+    const settle = (moves) => {
+      if (tabs.get(tabId) !== memory || memory.sequence !== sequence) return;
+      memory.lookupPending = false;
+      scheduler.play(tabId, level, { animate: moves });
+    };
     Promise.resolve()
       .then(() => getTab(tabId))
       .then(
-        (tab) => {
-          if (current()) scheduler.play(tabId, level, { animate: tab?.active === true });
-        },
-        () => {
-          if (current()) scheduler.play(tabId, level, { animate: false });
-        }
+        (tab) => settle(tab?.active === true),
+        () => settle(false)
       );
   }
 
@@ -247,8 +249,10 @@ export function createToolbarIconController({
   function show(tabId, indicator, { animate = true } = {}) {
     if (!validTabId(tabId)) return;
     const memory = memoryFor(tabId);
+    // An answer without a web address (none, or a browser page) keeps the
+    // origin the tab already had.
     const origin = originOf(indicator?.url);
-    if (origin || indicator?.url !== undefined) memory.origin = origin || memory.origin;
+    if (origin) memory.origin = origin;
     memory.indicator = indicator ? { level: indicator.level, source: indicator.source } : null;
     apply(tabId, memory, { animate });
   }
@@ -258,11 +262,6 @@ export function createToolbarIconController({
     const memory = memoryFor(tabId);
     memory.indicator = null;
     apply(tabId, memory);
-  }
-
-  function refresh(tabId) {
-    if (!validTabId(tabId) || !tabs.has(tabId)) return;
-    apply(tabId, tabs.get(tabId), { onlyIfChanged: true });
   }
 
   // The page-badge setting, the left-out sites or the language changed:
@@ -306,7 +305,6 @@ export function createToolbarIconController({
   return Object.freeze({
     show,
     clear,
-    refresh,
     refreshTabs,
     navigated,
     forget,

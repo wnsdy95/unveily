@@ -469,7 +469,6 @@ test("turning the page badge on or off switches every affected tab at once, with
   // Nothing changed: nothing is sent again.
   harness.calls.length = 0;
   harness.controller.refreshTabs(tabs);
-  harness.controller.refresh(1);
   assert.deepEqual(harness.calls, []);
   harness.controller.refreshTabs(null);
   harness.controller.refreshTabs([{ id: "x" }, null]);
@@ -523,6 +522,7 @@ test("navigation and tab close stop the animation and drop the tab's answer", as
   assert.equal(harness.calls.length, before, "nothing is painted for a closed tab");
   assert.equal(harness.clock.pending(), 0);
   assert.equal(harness.controller.trackedTabCount(), 0);
+  assert.equal(Object.hasOwn(harness.controller, "refresh"), false, "no unused single-tab refresh");
 });
 
 test("a stale active-tab answer cannot start an old animation", async () => {
@@ -553,6 +553,34 @@ test("a stale active-tab answer cannot start an old animation", async () => {
   assert.equal(harness.of(9, "icon").filter((call) => String(call.path[32]).includes("analyzing")).length, 0);
 });
 
+test("the same answer arriving while the active-tab lookup is pending does not cancel the animation", async () => {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const harness = controllerHarness({ tabs: { 13: { id: 13, active: true } } });
+  const originalGet = harness.tabMap.get.bind(harness.tabMap);
+  let firstLookup = true;
+  harness.tabMap.get = (id) => {
+    if (firstLookup) {
+      firstLookup = false;
+      return gate.then(() => originalGet(id));
+    }
+    return originalGet(id);
+  };
+  harness.controller.show(13, indicator("low"));
+  // The automatic scan repeats the popup's level before Chrome answers.
+  harness.controller.show(13, indicator("low", "page-scan"));
+  assert.equal(harness.of(13, "icon").length, 0, "nothing is painted over the pending start");
+  release();
+  await harness.settle();
+  harness.clock.advance(1_000);
+  assert.deepEqual(
+    harness.of(13, "icon").map((call) => call.path[32]),
+    Array.from({ length: 10 }, (_, index) => `/src/brand/toolbar/low/0${index}-32.png`)
+  );
+});
+
 test("restoring answers after a worker restart paints the held frame without replaying", async () => {
   const harness = controllerHarness({ tabs: { 10: { id: 10, active: true } } });
   harness.controller.show(10, indicator("medium"), { animate: false });
@@ -578,7 +606,6 @@ test("the controller remembers a bounded number of tabs and ignores invalid ids"
   for (const tabId of [-1, 1.5, "7", null, undefined]) {
     harness.controller.show(tabId, indicator("low"));
     harness.controller.clear(tabId);
-    harness.controller.refresh(tabId);
     harness.controller.navigated(tabId, "https://a.example/");
     harness.controller.forget(tabId);
   }
