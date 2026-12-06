@@ -75,13 +75,14 @@ Source code: https://github.com/wnsdy95/unveily
 
 The last paragraph points site operators to the paid self-serve audit. It is the only promotion in the listing; the extension itself shows no ads. The address is the free Render trial, so update it here and in the dashboard if the site moves to its own domain.
 
-**Graphics** (in this folder; the shop in the screenshots is a fictional demo site, served locally). The images currently in this folder show 0.1.0 and are regenerated before release (see the release checklist at the end):
+**Graphics** (in this folder, showing 0.2.0). `node scripts/store/capture-store.mjs` makes them all from the real extension UI: it serves a fictional shop ("Yesi Mall", `www.yesimall.example`) and its policy and terms from a local https server, with the ad and analytics hosts stubbed so nothing leaves the machine, captures the popup, the expanded areas and the welcome page in Korean and English, and lays them out at the exact sizes as 24-bit PNGs without alpha. How to run it is at the top of the script.
 
 | Asset | Files |
 | --- | --- |
 | Store icon 128×128 | `../../icons/icon.png` |
 | Screenshots 1280×800 | `store-ko-1.png` … `store-ko-4.png`, `store-en-1.png` … `store-en-4.png` |
 | Small promo tile 440×280 | `promo-small-ko.png`, `promo-small-en.png` |
+| Marquee promo tile 1400×560 (optional) | `promo-marquee-ko.png`, `promo-marquee-en.png` |
 
 ## 3. Privacy practices tab
 
@@ -122,7 +123,7 @@ If the current dashboard text says on-device-only handling is not "collection", 
 
 The text above is final for 0.2.0, including the mascot and logo branding (the store icon `icons/icon.png` is now the mascot). These steps wait for the user's go-ahead to publish:
 
-- ☐ Regenerate the 1280×800 screenshots (ko/en: popup verdict with the mascot, expanded behavior area, expanded policy area, welcome page) and the 440×280 promo tiles with the demo shop flow, now that the branding is in.
+- Done: the 1280×800 screenshots (ko/en: popup verdict with the mascot, expanded behavior area, expanded policy area, welcome page), the 440×280 promo tiles and the 1400×560 marquee tiles, made with `scripts/store/capture-store.mjs`. Run it again if the popup or welcome page changes before release.
 - ☐ `npm run package:extension`, then `npm run test:package` (creates and verifies `dist/unveily-0.2.0.zip`).
 - ☐ Render `PRIVACY.md` to `privacy.html` on the `gh-pages` branch with `gh api markdown -f mode=gfm -f text="$(cat PRIVACY.md)"`, commit and push it. This publishes a public page, so do it at release with the user's go-ahead.
 - ☐ Upload the zip, fill sections 2 and 3 from this file, and submit for review.
