@@ -267,11 +267,18 @@ export function createToolbarIconController({
 
   // The page-badge setting, the left-out sites or the language changed:
   // every tab whose picture or words change is updated, none replays.
-  function refreshTabs(tabList) {
+  // `includeUntracked` false leaves tabs this worker never painted alone:
+  // after a worker restart Chrome still shows what the last worker set.
+  function refreshTabs(tabList, { includeUntracked = true } = {}) {
     for (const tab of Array.isArray(tabList) ? tabList : []) {
       if (!validTabId(tab?.id)) continue;
       const origin = originOf(tab.url);
-      if (!tabs.has(tab.id) && !(origin && overlayAppliesTo(origin) === true)) continue;
+      if (
+        !tabs.has(tab.id) &&
+        !(origin && overlayAppliesTo(origin) === true && (includeUntracked || overlayEnabled() === true))
+      ) {
+        continue;
+      }
       const memory = memoryFor(tab.id);
       if (origin) memory.origin = origin;
       apply(tab.id, memory, { onlyIfChanged: true });

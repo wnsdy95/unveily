@@ -2310,7 +2310,7 @@ async function broadcastObservationSettings() {
   }
   // A site left out (or let back in) loses (or gets) the page badge, so its
   // toolbar switches between the mascot and the logo.
-  toolbarIcons.refreshTabs(tabs);
+  toolbarIcons.refreshTabs(tabs, { includeUntracked: false });
   tabs.forEach((tab) => {
     if (!Number.isInteger(tab.id)) return;
     reconcileTabObservationWithSettings(tab.id, tab.url || "");
@@ -2409,7 +2409,7 @@ const companionOverlayRuntime = createCompanionOverlayRuntime({
 });
 
 void observationStateReady.then(() => companionOverlayRuntime.broadcast()).catch(() => {});
-void observationStateReady.then(refreshToolbarIcons).catch(() => {});
+void observationStateReady.then(() => refreshToolbarIcons({ includeUntracked: false })).catch(() => {});
 
 void observationStateReady.then(scheduleObservationTtlAlarm).catch(() => {
   scheduleObservationTtlAlarm();
@@ -2461,7 +2461,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     // Open pages get the badge's words again, in the new language, and the
     // toolbar its title.
     void setLocalePreference(changes.uiLocaleOverride.newValue).then(() => {
-      void refreshToolbarIcons();
+      void refreshToolbarIcons({ includeUntracked: false });
       if (companionOverlayEnabled) return companionOverlayRuntime.broadcast();
       return undefined;
     });
@@ -2596,7 +2596,7 @@ function toolbarLevel(indicator = {}) {
 }
 
 // One place at a time (design: mascot brand): while the page badge is on for
-// a tab, the toolbar shows the logo with the badge words above; otherwise a
+// a tab, the toolbar shows the logo with the badge words on it; otherwise a
 // judged tab shows the mascot, animated once on a level change when it is the
 // tab in front and motion is allowed.
 const toolbarIcons = createToolbarIconController({
@@ -2616,14 +2616,17 @@ const toolbarIcons = createToolbarIconController({
   defaultTitle: () => t("actionTitle")
 });
 
-async function refreshToolbarIcons() {
+// `includeUntracked` false: only tabs this worker painted, plus the logo
+// where the page badge is on. A fresh worker leaves the rest as Chrome kept
+// them (a popup verdict held only in the last worker's memory stays shown).
+async function refreshToolbarIcons({ includeUntracked = true } = {}) {
   let tabs;
   try {
     tabs = await chrome.tabs.query({});
   } catch {
     return;
   }
-  toolbarIcons.refreshTabs(tabs);
+  toolbarIcons.refreshTabs(tabs, { includeUntracked });
 }
 
 function updateActionBadge(tabId, indicator, options = {}) {

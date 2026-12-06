@@ -476,6 +476,28 @@ test("turning the page badge on or off switches every affected tab at once, with
   assert.deepEqual(harness.calls, []);
 });
 
+test("a refresh can leave tabs this worker never painted alone, as after a worker restart", async () => {
+  // Chrome keeps each tab's icon when the worker stops; a new worker knows
+  // only the tabs it restores. Unknown tabs are touched only when told to.
+  const harness = controllerHarness({ tabs: { 1: { id: 1, url: "https://a.example/" }, 2: { id: 2, url: "https://b.example/" } } });
+  harness.controller.show(1, indicator("low", "popup-page", "https://a.example/"), { animate: false });
+  harness.calls.length = 0;
+  const tabs = [...harness.tabMap.values()];
+  harness.controller.refreshTabs(tabs, { includeUntracked: false });
+  assert.deepEqual(harness.calls, [], "nothing changed for the known tab; the unknown one is left alone");
+  // With the page badge on, the logo is right for every page it shows on,
+  // judged or not, so those tabs are painted either way.
+  harness.settings.overlay = true;
+  harness.controller.refreshTabs(tabs, { includeUntracked: false });
+  assert.deepEqual(harness.lastIcon(1), LOGO_ICON_PATHS);
+  assert.deepEqual(harness.lastIcon(2), LOGO_ICON_PATHS);
+  // Turned off by the user: every tab this worker painted goes back.
+  harness.settings.overlay = false;
+  harness.controller.refreshTabs(tabs);
+  assert.deepEqual(harness.lastIcon(1), framePaths("low", 9));
+  assert.deepEqual(harness.lastIcon(2), DEFAULT_ICON_PATHS);
+});
+
 test("navigation and tab close stop the animation and drop the tab's answer", async () => {
   const harness = controllerHarness({ overlay: false, tabs: { 8: { id: 8, active: true } } });
   harness.controller.show(8, indicator("high", "popup-page", "https://a.example/"));
