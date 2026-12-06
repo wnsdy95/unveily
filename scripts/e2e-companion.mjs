@@ -1130,7 +1130,9 @@ async function run() {
     assert.equal(browser.targets().some((target) => target.url() === optionsUrl), false, "settings do not open on install");
     await welcomePage.waitForFunction(
       () => document.querySelector("#uiLanguageSelect")?.disabled === false &&
-        document.querySelectorAll("#steps > li").length === 3 &&
+        document.querySelectorAll("#steps > li").length === 4 &&
+        document.querySelector("#steps > li:nth-child(4) #consentAutoReject[type=checkbox][role=switch]")?.checked === false &&
+        document.querySelector("#steps > li:nth-child(4) #cookieBlockAuto[type=checkbox][role=switch]")?.checked === false &&
         document.querySelectorAll("#badgeLegend .toolbar-mascot").length === 5 &&
         document.querySelectorAll("#logoLegend .toolbar-badge").length === 4 &&
         Array.from(document.querySelectorAll(".brand-logo, #badgeLegend img, #logoLegend img")).every((image) => image.complete && image.naturalWidth > 0),
@@ -1151,6 +1153,22 @@ async function run() {
     assert.ok(SITE_AUDIT_URLS.includes(auditLink.href), JSON.stringify(auditLink));
     assert.deepEqual([auditLink.rel, auditLink.target], ["noopener noreferrer", "_blank"]);
     assert.equal(await extensionPage.$eval("#advancedSettings", (details) => details.open), false);
+    // The cookie section starts off: both switches unchecked, no blocked
+    // sites, and neither "모두 해제" nor "권한 해제" shown (no permission yet).
+    // The permission is optional, so installing asks for nothing.
+    const cookieSection = await extensionPage.evaluate(() => ({
+      auto: document.querySelector("#cookieTitle ~ .switch-row #consentAutoReject")?.checked,
+      block: document.querySelector("#cookieBlockAuto")?.checked,
+      rows: document.querySelectorAll("#cookieBlockList > :not(.empty)").length,
+      empty: document.querySelectorAll("#cookieBlockList > .empty").length,
+      clearHidden: document.querySelector("#cookieBlockClearAll")?.hidden,
+      releaseHidden: document.querySelector("#cookieBlockReleasePermission")?.hidden
+    }));
+    assert.deepEqual(cookieSection, { auto: false, block: false, rows: 0, empty: 1, clearHidden: true, releaseHidden: true });
+    const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+    assert.deepEqual(manifest.optional_permissions, ["contentSettings"]);
+    assert.equal(manifest.permissions.includes("contentSettings"), false);
+    assert.equal(await worker.evaluate(() => chrome.permissions.contains({ permissions: ["contentSettings"] })), false);
     await closeTransientPage(welcomePage, "welcome page close");
     step("verified a clean install opens the welcome page (not settings), whose button opens settings with the badge off");
 
