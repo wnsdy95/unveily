@@ -1565,7 +1565,7 @@
       const kind = strictConsentLabelKind(consentOptionLabel(element, context));
       if (!kind) continue;
       if (!evidence.has(container)) evidence.set(container, hasCookieEvidence(container, context));
-      if (evidence.get(container)) add(element, kind, false);
+      if (evidence.get(container) || isVisibleKnownConsentButton(element, context)) add(element, kind, false);
     }
     return { found, knownPlatformIds };
   }
@@ -1573,12 +1573,23 @@
   // Ruling R-FR5: a dialog asking to agree to marketing messages, a third
   // party's use of an order or location access is not a cookie banner, even
   // with 동의 and 거부 side by side. The popup's options and automatic refusal
-  // need cookie evidence on the banner (the container or the outermost banner
-  // around it): a cookie word, a consent tool's marker or one of the known
-  // platform buttons. "동의" or "consent" alone is not enough.
+  // need cookie evidence on the banner: a cookie word, a consent tool's marker
+  // or one of the known platform buttons, visible. "동의" or "consent" alone
+  // is not enough. Ruling R-FR7: the evidence is read from the container and
+  // the consent-looking elements around it below <body>, never from <body>,
+  // <html> or the document, so a footer's "Cookie settings" link on a short
+  // page does not turn a newsletter dialog into a cookie banner.
   function hasCookieEvidence(container, context) {
-    const outermost = outermostConsentContainer(container, context);
-    return [container, outermost].some((element) => element instanceof Element && cookieEvidenceIn(element, context));
+    let candidate = container;
+    for (let depth = 0; candidate instanceof Element && depth < 8; depth += 1) {
+      if (!takeDomNode(context) || candidate === document.body || candidate === document.documentElement) return false;
+      if (["BODY", "HTML"].includes(candidate.tagName)) return false;
+      if ((candidate === container || looksLikeConsentElement(candidate, context)) && cookieEvidenceIn(candidate, context)) {
+        return true;
+      }
+      candidate = shadowIncludingParentElement(candidate);
+    }
+    return false;
   }
 
   function cookieEvidenceIn(element, context) {
@@ -1588,8 +1599,14 @@
     if (text.includes("cookie") || text.includes("쿠키")) return true;
     return KNOWN_CONSENT_BUTTONS.some(({ id }) => {
       const button = document.getElementById(id);
-      return button instanceof Element && element.contains(button);
+      return button instanceof Element && element.contains(button) && isVisible(button, context);
     });
+  }
+
+  // The pressed control itself is one of the known platform buttons.
+  function isVisibleKnownConsentButton(element, context) {
+    const id = String(element.getAttribute("id") || element.id || "");
+    return KNOWN_CONSENT_BUTTONS.some((known) => known.id === id) && isVisible(element, context);
   }
 
   function getConsentOptions() {

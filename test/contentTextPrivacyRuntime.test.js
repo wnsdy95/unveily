@@ -2078,3 +2078,93 @@ test("the popup's options and the behavior verdict agree on which labels refuse"
     }
   }
 });
+
+// Ruling R-FR7: on a short page <body> itself can look like a consent
+// banner. Cookie evidence is read only below it, so a footer's cookie link
+// does not make a newsletter or marketing dialog a cookie banner.
+function shortPageWithModal(text, buttons, footer) {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  body.appendChild(new MockText("주문서 작성"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog" }));
+  dialog.appendChild(new MockText(text));
+  const elements = buttons.map((label) => consentButton(dialog, label));
+  for (const element of elements) element.onClick = () => dialog.remove();
+  const foot = body.appendChild(new MockElement("footer"));
+  if (footer) consentButton(foot, footer.text, footer.attributes);
+  return { html, body, dialog, elements, document: new MockDocument(html, body) };
+}
+
+test("a footer cookie link or button on a short page is no cookie evidence for another dialog", () => {
+  for (const [text, buttons, footer] of [
+    ["Do you consent to receive our newsletter?", ["Agree", "Decline"], { text: "Cookie policy", attributes: { tag: "a", href: "/cookie-policy" } }],
+    ["Do you consent to receive our newsletter?", ["Agree", "Decline"], { text: "Cookie settings", attributes: { tag: "button" } }],
+    ["광고성 정보(SMS·이메일) 수신에 동의하시겠어요?", ["동의", "거부"], { text: "쿠키 정책", attributes: { tag: "a", href: "/cookie-policy" } }],
+    ["주문을 위해 개인정보 제3자 제공에 동의해 주세요.", ["동의", "거부"], { text: "쿠키 정책", attributes: { tag: "a", href: "/cookie-policy" } }]
+  ]) {
+    for (const filler of [0, 2000]) {
+      const page = shortPageWithModal(text, buttons, footer);
+      if (filler) page.body.appendChild(new MockElement("main")).appendChild(new MockText("x".repeat(filler)));
+      const runtime = autoRuntime(page.document);
+      const label = `${text} / ${footer.text} / ${filler}`;
+      assert.equal(autoPressTimers(runtime).length, 0, label);
+      for (const timer of Array.from(runtime.timers.values())) if (timer.delay === 600) timer.callback();
+      assert.deepEqual(page.elements.map((element) => element.clicks), [undefined, undefined], label);
+      const options = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+      assert.deepEqual(plain(options.options), [], label);
+      assert.equal(runtime.readPage().consent.choice, null, label);
+    }
+  }
+  // Nor does a known platform button elsewhere on the page, hidden or not.
+  const elsewhere = shortPageWithModal("Do you consent to receive our newsletter?", ["Agree", "Decline"], {
+    text: "Reject all",
+    attributes: { tag: "button", id: "onetrust-reject-all-handler" }
+  });
+  elsewhere.body.childNodes.at(-1).childNodes[0]._style = { display: "none" };
+  const runtime = autoRuntime(elsewhere.document);
+  assert.equal(autoPressTimers(runtime).length, 0);
+  assert.deepEqual(plain(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options), []);
+});
+
+test("on the same short page a real cookie banner, or a OneTrust one, is still offered and refused", () => {
+  const banner = shortPageWithModal("이 사이트는 쿠키를 사용해요.", ["모두 허용", "모두 거절"], {
+    text: "쿠키 정책",
+    attributes: { tag: "a", href: "/cookie-policy" }
+  });
+  const runtime = autoRuntime(banner.document);
+  assert.deepEqual(plain(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options.map((option) => option.kind)), [
+    "reject_all",
+    "accept_all"
+  ]);
+  pressAuto(runtime);
+  assert.deepEqual(banner.elements.map((element) => element.clicks), [undefined, 1]);
+  assert.equal(runtime.readPage().consent.choice.kind, "reject_all");
+
+  // OneTrust's own buttons, in a banner whose text names no cookie: its
+  // visible platform button is the evidence for the banner's other choices.
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  body.appendChild(new MockElement("footer")).appendChild(new MockText("Cookie policy"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog" }));
+  dialog.appendChild(new MockText("We and our partners ask for your consent."));
+  const accept = consentButton(dialog, "Accept", { id: "onetrust-accept-btn-handler" });
+  const reject = consentButton(dialog, "Reject", { id: "onetrust-reject-all-handler" });
+  const necessary = consentButton(dialog, "Necessary only");
+  for (const element of [accept, reject, necessary]) element.onClick = () => dialog.remove();
+  const oneTrust = autoRuntime(new MockDocument(html, body));
+  assert.deepEqual(plain(oneTrust.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options.map((option) => option.kind)), [
+    "reject_all",
+    "necessary_only",
+    "accept_all"
+  ]);
+  pressAuto(oneTrust);
+  assert.equal(reject.clicks, 1);
+  assert.equal(accept.clicks, undefined);
+  // Hidden, that button is no evidence: only the platform's own buttons stay.
+  dialog.isConnected = true;
+  body.appendChild(dialog);
+  reject._style = { display: "none" };
+  accept._style = { display: "none" };
+  const hidden = loadContentRuntime(new MockDocument(html, body));
+  assert.deepEqual(plain(hidden.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options), []);
+});

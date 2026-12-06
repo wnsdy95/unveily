@@ -705,13 +705,19 @@ test("‘권한 해제’ shows only while the permission is granted, lifts ever
     assert.equal(without.element("cookieBlockReleasePermission").hidden, true);
     closeOptions();
 
-    const page = await openOptions({ permission: true, cookieBlocks: sites });
+    const page = await openOptions({ permission: true, cookieBlocks: sites, storage: { cookieBlockAuto: true } });
+    assert.equal(page.element("cookieBlockAuto").checked, true);
     const release = page.element("cookieBlockReleasePermission");
     assert.equal(release.hidden, false);
     assert.match(tagWithId(optionsHtml, "cookieBlockReleasePermission"), /data-i18n="settingsCookieBlockReleasePermission"/);
     page.state.events.length = 0;
     await release.dispatch("click");
-    assert.deepEqual(page.state.events, ["unblock-all", "permission-remove"], "the blocks go while the permission still lets them");
+    // Ruling R-FR7: automatic blocking goes off first, so no automatic block
+    // lands between the clear and the removal; the blocks go while the
+    // permission still lets them.
+    assert.deepEqual(page.state.events, ["set:cookieBlockAuto", "unblock-all", "permission-remove"]);
+    assert.equal(page.storageData.cookieBlockAuto, false);
+    assert.equal(page.element("cookieBlockAuto").checked, false);
     assert.equal(page.element("status").textContent, realT("statusCookieBlockPermissionReleased"));
     assert.equal(release.hidden, true, "nothing left to release");
     assert.equal(visibleText(page.element("cookieBlockList").innerHTML), realT("cookieBlockListEmpty"));
@@ -721,7 +727,7 @@ test("‘권한 해제’ shows only while the permission is granted, lifts ever
     const failing = await openOptions({ permission: true, cookieBlocks: sites, unblockAll: () => ({ ok: false, code: "UNBLOCK_FAILED" }) });
     failing.state.events.length = 0;
     await failing.element("cookieBlockReleasePermission").dispatch("click");
-    assert.deepEqual(failing.state.events, ["unblock-all"]);
+    assert.deepEqual(failing.state.events, ["set:cookieBlockAuto", "unblock-all"]);
     assert.equal(failing.element("status").textContent, realT("statusCookieBlockPermissionReleaseFailed"));
     assert.equal(failing.element("status").classList.contains("error"), true);
     assert.equal(failing.element("cookieBlockReleasePermission").hidden, false);

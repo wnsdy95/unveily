@@ -590,10 +590,11 @@ async function handleCookieBlockClearAll() {
 }
 
 // Ruling R-FR3: Chrome's own pages may offer no way to take back an optional
-// permission, so settings does, while it is granted. Every block is lifted
-// first (Chrome's rules can only be cleared while the permission is held),
-// then the permission is given back; the worker then forgets the list and
-// turns automatic blocking off.
+// permission, so settings does, while it is granted. Automatic blocking is
+// turned off first, so no automatic block lands in between (ruling R-FR7);
+// then every block is lifted (Chrome's rules can only be cleared while the
+// permission is held), and the permission is given back; the worker then
+// forgets the list.
 async function loadCookieBlockPermissionControl() {
   cookieBlockReleaseButton.hidden = !(await hasContentSettingsPermission());
 }
@@ -603,6 +604,8 @@ async function handleCookieBlockReleasePermission() {
   cookieBlockReleaseButton.disabled = true;
   let released = false;
   try {
+    await saveCookieBlockAuto(false);
+    cookieBlockAutoToggle.checked = false;
     const cleared = await chrome.runtime.sendMessage({ type: "UNBLOCK_ALL_AD_COOKIES" });
     if (cleared?.ok === true) released = (await chrome.permissions.remove(CONTENT_SETTINGS_PERMISSION)) === true;
   } catch {
