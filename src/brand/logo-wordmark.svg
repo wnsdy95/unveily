@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 320" role="img" aria-label="unveily">
+  <defs>
+    <linearGradient id="unveilyShieldW" x1="0.2" y1="0" x2="0.75" y2="1">
+      <stop offset="0" stop-color="#9478E8"/>
+      <stop offset="1" stop-color="#664BD5"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(0 25)">
+    <path fill="url(#unveilyShieldW)" d="M125 2C160 2 205 18 228 30Q246 40 246 62V130C246 200 190 248 140 266Q125 272 110 266C60 248 4 200 4 130V62Q4 40 22 30C45 18 90 2 125 2Z"/>
+    <path fill="none" stroke="#F8F7FD" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" d="M125 82V166M82 124L125 167L168 124"/>
+  </g>
+  <g transform="translate(310 0) scale(1.1)">
+    <g fill="none" stroke="#1F212C" stroke-width="34" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 80V146C0 180 18 200 42 200C66 200 84 180 84 146V80M84 80V200"/>
+      <path d="M148 200V80M148 134C148 100 166 80 190 80C214 80 232 100 232 134V200"/>
+      <path d="M296 80L341 198L386 80"/>
+      <path d="M450 142H546C546 106 524 80 498 80C470 80 450 106 450 140C450 176 472 200 500 200C518 200 533 193 543 182"/>
+      <path d="M610 102V200"/>
+      <path d="M674 12V200"/>
+      <path d="M738 80L784 192M834 80L766 262"/>
+    </g>
+    <circle cx="610" cy="38" r="22" fill="#1F212C"/>
+  </g>
+</svg>

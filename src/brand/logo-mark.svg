@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 250 270" role="img" aria-label="unveily">
+  <defs>
+    <linearGradient id="unveilyShield" x1="0.2" y1="0" x2="0.75" y2="1">
+      <stop offset="0" stop-color="#9478E8"/>
+      <stop offset="1" stop-color="#664BD5"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#unveilyShield)" d="M125 2C160 2 205 18 228 30Q246 40 246 62V130C246 200 190 248 140 266Q125 272 110 266C60 248 4 200 4 130V62Q4 40 22 30C45 18 90 2 125 2Z"/>
+  <path fill="none" stroke="#F8F7FD" stroke-width="34" stroke-linecap="round" stroke-linejoin="round" d="M125 82V166M82 124L125 167L168 124"/>
+</svg>

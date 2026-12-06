@@ -1,0 +1,22 @@
+# unveily mascot, logo and dynamic icon
+
+Status: approved direction from the publisher (concept images, behaviour table and icon logic supplied on 2026-12-06).
+Branch: `feat/mascot-brand`, stacked on `feat/clear-verdicts` (PR #11).
+
+## What the publisher asked for
+
+- A logo: purple gradient shield with a white down-arrow and the "unveily" wordmark in a rounded bold sans (recreated rather than cropped).
+- A mascot: a small white character in a purple hood. Low = smile, holding a green shield; caution = surprised, holding a yellow warning sign; high = flustered, holding a red siren.
+- A dynamic toolbar icon: the mascot in a lavender rounded tile whose expression and motion follow the site's level, with a corner mark (green shield ✓ / yellow ! / red !).
+- One place at a time: when the mascot is shown on the page (the on-page badge), the toolbar shows the shield logo; when real-time watching is on but the on-page mascot is off, the toolbar shows the animated mascot.
+
+## Decisions
+
+- **Logo** is hand-drawn SVG (`src/brand/logo-mark.svg`, `src/brand/logo-wordmark.svg`): shield gradient #9478E8 → #664BD5 sampled from the concept, arrow #F8F7FD, wordmark strokes #1F212C with round caps. No font files are shipped; body text keeps the system font (the wordmark style has no Hangul).
+- **Mascot models** come from Tripo (image → 3D, HD v3.5, textured, 100k faces) generated from the publisher's concept crops: base (neutral smile), low (shield), caution (warning sign), high (siren). They are rendered headlessly in Blender on a transparent background. Source models and renders stay out of the repository (gitignored `eval-data/mascot/`); only the rendered PNG/WebP assets are committed.
+- **Levels** stay four (low / caution / high / not enough information) plus "analyzing". The publisher's "critical" state folds into high (red mark and a short shake).
+- **Toolbar icon**: frames per state at 16 and 32 px (10 frames, 10 fps) swapped with `chrome.action.setIcon` for about one second when the level changes on the active tab, then the last frame is held. Analyzing = looks left and right; low = smile with a small bob; caution = head tilt; high = sway and a short shake; unknown = neutral, still. The corner mark is drawn into the frames, so the mascot mode sets no badge text. In logo mode the toolbar shows the static shield with the existing badge text (OK / ! / !! / ?).
+- **Popup**: the verdict card shows the state's mascot (rendered rotation frames as a sprite, played once with CSS `steps()`, then held).
+- **On-page mascot**: the page badge becomes the state's mascot image with CSS transform motions on level change. Images are inlined as data URLs in the content script so no `web_accessible_resources` are exposed to sites.
+- **Reduced motion**: extension pages record `prefers-reduced-motion` in storage; when set, the worker shows the final frame only and the popup/page skip motion.
+- **Static icons** (manifest 16/32/48/128 and the store icon) are the smiling mascot in the lavender tile.
