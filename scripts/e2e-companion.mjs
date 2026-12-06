@@ -16,19 +16,31 @@ const HIDDEN_SCAN_WAIT_MS = 16_000;
 const COMPANION_OVERLAY_GENERATION_KEY = "companionOverlayWorkerGenerationV1";
 const COMPANION_OVERLAY_ENABLED_KEY = "companionOverlayEnabled";
 // The popup's verdict levels, their canonical scores (verdict.js levelScore)
-// and the toolbar badge each one shows (background.js BADGE_BY_LEVEL).
+// and the toolbar badge each one shows next to the logo while the page badge
+// is on (background.js BADGE_BY_LEVEL).
 const LEVEL_SCORES = Object.freeze({ low: 15, medium: 50, high: 85, unknown: null });
 const BADGES = Object.freeze({
   low: { text: "OK", rgba: [3, 152, 85, 255] },
   medium: { text: "!", rgba: [220, 104, 3, 255] },
   high: { text: "!!", rgba: [217, 45, 32, 255] }
 });
-// The on-page badge shows the same word and colour as the toolbar badge and
-// never a number (ruling R29).
-const PAGE_BADGES = Object.freeze({
-  low: { text: "OK", hex: "#039855" },
-  medium: { text: "!", hex: "#dc6803" },
-  high: { text: "!!", hex: "#d92d20" }
+// With the page badge off, the toolbar shows the mascot (its mark is drawn
+// into the frames, so no badge text) and names the level in its title, in
+// the language chosen in unveily. With it on, the title is just the name.
+const TOOLBAR_TITLES = Object.freeze({
+  analyzing: /^(?:Checking this page|이 페이지를 살펴보는 중)/,
+  low: /^unveily.*(?:Low|낮음)$/,
+  medium: /^unveily.*(?:Caution|주의)$/,
+  high: /^unveily.*(?:High|높음)$/,
+  unknown: /^unveily.*(?:Not enough information|판단 보류)$/
+});
+const PLAIN_TOOLBAR_TITLE = "unveily";
+// The on-page badge is the mascot with a corner mark in the toolbar frames'
+// colours, and never a number (ruling R29).
+const PAGE_MARKS = Object.freeze({
+  low: { mark: "✓", hex: "#2fa84f" },
+  medium: { mark: "!", hex: "#f2a516" },
+  high: { mark: "!", hex: "#e5484d" }
 });
 const SYNTHETIC_SCORES = Object.freeze([0, 25, 50, 75, 100]);
 // A tracker host the product-page fixture loads. Chrome is told it does not
@@ -47,8 +59,9 @@ function levelForScore(score) {
 function assertPageBadgeLevel(snapshot, level) {
   assert.equal(snapshot?.status, "ready");
   assert.equal(snapshot?.level, level);
-  assert.equal(snapshot?.text, PAGE_BADGES[level].text);
-  assert.equal(snapshot?.color, PAGE_BADGES[level].hex);
+  assert.equal(snapshot?.mascot, level);
+  assert.equal(snapshot?.mark, PAGE_MARKS[level].mark);
+  assert.equal(snapshot?.color, PAGE_MARKS[level].hex);
   assert.equal(snapshot?.role, "status");
   assert.ok((snapshot?.ariaLabel || "").includes("unveily"), JSON.stringify(snapshot));
   assert.doesNotMatch(snapshot?.ariaLabel || "", /\d/, "the badge speaks no score");
@@ -469,6 +482,87 @@ async function waitForBadge(worker, tabId, expectedText, timeoutMs = DEFAULT_TIM
     const state = await badgeState(worker, tabId);
     return state.text === expectedText ? state : null;
   }, { timeoutMs, label: `badge ${expectedText} on tab ${tabId}` });
+}
+
+// The toolbar as Chrome reports it for a tab: badge text, colour and title.
+// Chrome has no getIcon, so the title tells the mascot (level words) from
+// the logo (plain name); the icon paths themselves are checked separately.
+async function toolbarState(worker, tabId) {
+  return worker.evaluate(async (targetTabId) => ({
+    text: await chrome.action.getBadgeText({ tabId: targetTabId }),
+    color: await chrome.action.getBadgeBackgroundColor({ tabId: targetTabId }),
+    title: await chrome.action.getTitle({ tabId: targetTabId })
+  }), tabId);
+}
+
+// Mascot mode: the level's title and no badge text.
+async function waitForToolbarMascot(worker, tabId, level, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  let latest = null;
+  try {
+    return await waitFor(async () => {
+      latest = await toolbarState(worker, tabId);
+      return latest.text === "" && TOOLBAR_TITLES[level].test(latest.title) ? latest : null;
+    }, { timeoutMs, label: `the ${level} mascot on the toolbar of tab ${tabId}` });
+  } catch (error) {
+    throw new Error(`${error.message} Last toolbar: ${JSON.stringify(latest)}`);
+  }
+}
+
+// Logo mode (the page badge is on): today's badge word and colour, plain title.
+async function waitForToolbarLogo(worker, tabId, level, timeoutMs = DEFAULT_TIMEOUT_MS) {
+  let latest = null;
+  try {
+    const state = await waitFor(async () => {
+      latest = await toolbarState(worker, tabId);
+      return latest.text === BADGES[level].text && latest.title === PLAIN_TOOLBAR_TITLE ? latest : null;
+    }, { timeoutMs, label: `the logo with ${BADGES[level].text} on the toolbar of tab ${tabId}` });
+    assert.deepEqual(state.color, BADGES[level].rgba);
+    return state;
+  } catch (error) {
+    throw new Error(`${error.message} Last toolbar: ${JSON.stringify(latest)}`);
+  }
+}
+
+// Every icon the worker can set loads in Chrome (a missing or wrongly based
+// path makes setIcon fail). Set on a scratch tab that is closed afterwards.
+async function verifyToolbarIconPaths(worker, extensionPage, windowId) {
+  const paths = await extensionPage.evaluate(async () => {
+    const icons = await import(chrome.runtime.getURL("src/toolbarIcon.js"));
+    const sets = [icons.LOGO_ICON_PATHS, icons.DEFAULT_ICON_PATHS];
+    for (const state of icons.TOOLBAR_ICON_STATES) {
+      for (let index = 0; index <= icons.lastFrameIndex(state); index += 1) sets.push(icons.framePaths(state, index));
+    }
+    return sets;
+  });
+  const scratch = await createTab(worker, { windowId, url: "about:blank", active: false });
+  try {
+    const failures = await worker.evaluate(async ({ tabId, sets }) => {
+      const failed = [];
+      for (const path of sets) {
+        try {
+          await chrome.action.setIcon({ tabId, path });
+        } catch (error) {
+          failed.push(`${JSON.stringify(path)}: ${error?.message || error}`);
+        }
+      }
+      return failed;
+    }, { tabId: scratch.id, sets: paths });
+    assert.deepEqual(failures, [], "every toolbar icon path loads");
+    return paths.length;
+  } finally {
+    await worker.evaluate(async (tabId) => chrome.tabs.remove(tabId).catch(() => {}), scratch.id);
+  }
+}
+
+// The page mascot's picture came from the worker and decoded in the page
+// (a page CSP must not block it).
+async function waitForPagePicture(worker, tabId, state) {
+  return waitForOverlay(
+    worker,
+    tabId,
+    (overlay) => overlay.snapshot?.image === state && overlay.snapshot?.imageWidth > 0,
+    `the ${state} mascot picture decoded on tab ${tabId}`
+  );
 }
 
 async function networkActivity(extensionPage, tabId) {
@@ -1037,7 +1131,9 @@ async function run() {
     await welcomePage.waitForFunction(
       () => document.querySelector("#uiLanguageSelect")?.disabled === false &&
         document.querySelectorAll("#steps > li").length === 3 &&
-        document.querySelectorAll("#badgeLegend .toolbar-badge").length === 4,
+        document.querySelectorAll("#badgeLegend .toolbar-mascot").length === 4 &&
+        document.querySelectorAll("#logoLegend .toolbar-badge").length === 4 &&
+        Array.from(document.querySelectorAll(".brand-logo, #badgeLegend img, #logoLegend img")).every((image) => image.complete && image.naturalWidth > 0),
       { timeout: DEFAULT_TIMEOUT_MS }
     );
     const optionsTargetPromise = browser.waitForTarget((target) => target.url() === optionsUrl, {
@@ -1058,6 +1154,16 @@ async function run() {
     await closeTransientPage(welcomePage, "welcome page close");
     step("verified a clean install opens the welcome page (not settings), whose button opens settings with the badge off");
 
+    // The worker can't read media queries: settings records the system's
+    // reduce-motion setting in trusted storage on load and on change.
+    const storedMotion = () => worker.evaluate(async () => (await chrome.storage.local.get("prefersReducedMotion")).prefersReducedMotion);
+    await waitFor(async () => (await storedMotion()) === false, { label: "the reduce-motion setting recorded as false" });
+    await extensionPage.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "reduce" }]);
+    await waitFor(async () => (await storedMotion()) === true, { label: "the reduce-motion setting recorded as true" });
+    await extensionPage.emulateMediaFeatures([{ name: "prefers-reduced-motion", value: "no-preference" }]);
+    await waitFor(async () => (await storedMotion()) === false, { label: "the reduce-motion setting recorded as false again" });
+    step("verified settings records the system's reduce-motion setting for the worker, on load and on change");
+
     const policyUrl = `${fixture.baseUrl}/idle-policy`;
     const policyPage = await browser.newPage();
     await policyPage.goto(policyUrl, { waitUntil: "domcontentloaded" });
@@ -1076,7 +1182,10 @@ async function run() {
     assert.equal(defaultOverlay.host, null);
     step("verified a clean profile does not inject an overlay host by default");
 
-    await waitForBadge(worker, policyTab.id, BADGES.low.text);
+    // The page badge is off: the toolbar shows the low mascot, no badge text.
+    await waitForToolbarMascot(worker, policyTab.id, "low");
+    const iconSets = await verifyToolbarIconPaths(worker, extensionPage, policyTab.windowId);
+    step(`verified the automatic scan shows the low mascot on the toolbar with no badge text, and all ${iconSets} toolbar icon sets load`);
     const hiddenPageUrl = `${fixture.baseUrl}/ordinary-hidden`;
     const hiddenTab = await createTab(worker, {
       windowId: policyTab.windowId,
@@ -1114,14 +1223,15 @@ async function run() {
       return (activity?.requests || []).some((request) => request?.url === hiddenProbeUrl);
     }, { label: "the exact value-free network probe in a hidden tab" });
     await delay(HIDDEN_SCAN_WAIT_MS);
-    assert.equal((await badgeState(worker, policyTab.id)).text, BADGES.low.text, "hidden policy scan must remain idle");
+    const idleToolbar = await toolbarState(worker, policyTab.id);
+    assert.ok(idleToolbar.text === "" && TOOLBAR_TITLES.low.test(idleToolbar.title), `hidden policy scan must remain idle: ${JSON.stringify(idleToolbar)}`);
     await closeTransientPage(hiddenPopup, "hidden-tab popup close");
     await activateTab(worker, policyTab.id);
     await waitFor(
       () => policyPage.evaluate(() => document.visibilityState === "visible"),
       { label: "policy tab to become visible" }
     );
-    await waitForBadge(worker, policyTab.id, BADGES.high.text, 8_000);
+    await waitForToolbarMascot(worker, policyTab.id, "high", 8_000);
     step("verified hidden-tab DOM scans idle/resume while value-free network observation continues");
 
     const popup = await openPopup({ browser, extension, extensionId, page: policyPage });
@@ -1136,9 +1246,34 @@ async function run() {
       "the open policy page is used as the privacy policy"
     );
     assert.ok(completedAnalysis.score !== null, JSON.stringify(completedAnalysis));
-    const verdictBadge = await waitForBadge(worker, policyTab.id, BADGES[completedAnalysis.level].text);
-    assert.deepEqual(verdictBadge.color, BADGES[completedAnalysis.level].rgba);
-    step(`rendered the verdict on open (${completedAnalysis.level}: ${completedAnalysis.sentence}) and set the ${BADGES[completedAnalysis.level].text} badge`);
+    await waitForToolbarMascot(worker, policyTab.id, completedAnalysis.level);
+    // The popup's own brand: the logo in the header and the verdict's mascot
+    // beside the level word, on the first screen.
+    const popupBrand = await popup.evaluate(() => {
+      const logo = document.querySelector(".brand-logo");
+      const mascot = document.querySelector("#verdict .verdict-mascot");
+      const card = document.querySelector("#verdict .verdict-card").getBoundingClientRect();
+      return {
+        logo: { alt: logo?.alt, loaded: Boolean(logo?.complete && logo.naturalWidth > 0), height: logo?.getBoundingClientRect().height },
+        mascot: mascot && {
+          className: mascot.className,
+          hidden: mascot.getAttribute("aria-hidden"),
+          image: getComputedStyle(mascot).backgroundImage,
+          size: [mascot.offsetWidth, mascot.offsetHeight],
+          beforeWord: Boolean(mascot.compareDocumentPosition(document.querySelector("#verdict .level-word")) & Node.DOCUMENT_POSITION_FOLLOWING)
+        },
+        cardBottom: card.bottom,
+        viewportHeight: innerHeight
+      };
+    });
+    assert.deepEqual(popupBrand.logo, { alt: "unveily", loaded: true, height: 22 }, JSON.stringify(popupBrand));
+    assert.match(popupBrand.mascot.className, new RegExp(`^verdict-mascot mascot-${completedAnalysis.level}\\b`));
+    assert.equal(popupBrand.mascot.hidden, "true");
+    assert.match(popupBrand.mascot.image, new RegExp(`/src/brand/popup/${completedAnalysis.level}\\.webp`));
+    assert.deepEqual(popupBrand.mascot.size, [96, 96]);
+    assert.equal(popupBrand.mascot.beforeWord, true);
+    assert.ok(popupBrand.cardBottom <= popupBrand.viewportHeight, `the verdict card fits the first screen: ${JSON.stringify(popupBrand)}`);
+    step(`rendered the verdict on open (${completedAnalysis.level}: ${completedAnalysis.sentence}) with its mascot and the logo, and set the ${completedAnalysis.level} mascot on the toolbar`);
 
     // Review Focus 1 in real Chrome: the results already on screen follow a
     // language switch made in the ⋯ menu.
@@ -1172,7 +1307,9 @@ async function run() {
     const mountedOverlay = await waitForOverlayScore(worker, policyTab.id, completedAnalysis.score);
     assertMountedOverlayLayout(mountedOverlay);
     assertPageBadgeLevel(mountedOverlay.snapshot, completedAnalysis.level);
-    step(`turned the page badge on in settings; it shows the verdict as ${PAGE_BADGES[completedAnalysis.level].text} in one closed 56px bottom-left host`);
+    await waitForPagePicture(worker, policyTab.id, completedAnalysis.level);
+    await waitForToolbarLogo(worker, policyTab.id, completedAnalysis.level);
+    step(`turned the page badge on in settings; the page shows the ${completedAnalysis.level} mascot (mark ${PAGE_MARKS[completedAnalysis.level].mark}, picture from the worker) in one closed 56px bottom-left host, and the toolbar switched to the logo with ${BADGES[completedAnalysis.level].text}`);
 
     // The page badge speaks the language chosen in unveily, whatever Chrome's
     // own language is: the worker sends its words on every language switch.
@@ -1208,13 +1345,11 @@ async function run() {
       previousColorStamp = stamp;
       assertPageBadgeLevel(state.snapshot, levelForScore(score));
       assertMountedOverlayLayout(state);
-      const badge = await badgeState(worker, policyTab.id);
-      const expectedBadge = BADGES[levelForScore(score)];
-      assert.equal(badge.text, expectedBadge.text);
-      assert.equal(badge.text, state.snapshot.text, "page badge and toolbar badge say the same");
-      assert.deepEqual(badge.color, expectedBadge.rgba);
+      await waitForPagePicture(worker, policyTab.id, levelForScore(score));
+      const toolbar = await waitForToolbarLogo(worker, policyTab.id, levelForScore(score));
+      assert.equal(state.snapshot.level, levelForScore(score), `page mascot and toolbar badge show the same level: ${JSON.stringify(toolbar)}`);
     }
-    step("verified the page badge shows OK/!/!! in the toolbar's colours, with no number, for 0/25/50/75/100, matching the toolbar badge");
+    step("verified the page mascot shows ✓/!/! in the toolbar frames' colours, with no number, for 0/25/50/75/100, and the toolbar logo the matching OK/!/!!");
 
     await toggleOverlayFromSettings(extensionPage, false);
     const removedOverlay = await waitForOverlay(
@@ -1224,6 +1359,8 @@ async function run() {
       "overlay removal after popup toggle off"
     );
     assert.equal(removedOverlay.snapshot?.mounted, false);
+    // The badge is off: the same tab's toolbar goes back to the mascot at once.
+    await waitForToolbarMascot(worker, policyTab.id, "high");
     const whileDisabledResponse = await publishSyntheticRisk(popup, policyUrl, 75);
     assert.equal(whileDisabledResponse?.ok, true, JSON.stringify(whileDisabledResponse));
     await delay(200);
@@ -1231,7 +1368,8 @@ async function run() {
     await toggleOverlayFromSettings(extensionPage, true);
     const restoredOverlay = await waitForOverlayScore(worker, policyTab.id, 75);
     assertMountedOverlayLayout(restoredOverlay);
-    step("verified OFF removes the host and ON restores the latest tab score");
+    await waitForToolbarLogo(worker, policyTab.id, "high");
+    step("verified OFF removes the host and switches the toolbar to the mascot, and ON restores the latest tab score and the logo");
 
     await closeTransientPage(popup, "policy popup close");
     const reopenUrl = `${fixture.baseUrl}/ordinary-reopen`;
@@ -1476,7 +1614,8 @@ async function run() {
     assert.equal(strictResponse?.ok, true, JSON.stringify(strictResponse));
     const strictReady = await waitForOverlayScore(worker, strictCspTab.id, 50);
     assertPageBadgeLevel(strictReady.snapshot, "medium");
-    step("verified the isolated overlay lifecycle on a strict-CSP page");
+    await waitForPagePicture(worker, strictCspTab.id, "medium");
+    step("verified the isolated overlay lifecycle on a strict-CSP page, where the mascot picture still decodes");
 
     await waitForPersistedRisk(worker, {
       tabId: policyTab.id,
