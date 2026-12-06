@@ -65,6 +65,36 @@
   const MAX_DOCUMENT_LINK_FOOTER_NAME_LENGTH = 300;
   const MAX_PAGE_LANGUAGE_LENGTH = 35;
   const MAX_REMEMBERED_CONSENT_CONTAINERS = 8;
+  const MAX_CONSENT_OPTION_LABEL_LENGTH = 60;
+  // Page text is cut before it is compared, so a hostile label stays cheap.
+  const MAX_CONSENT_OPTION_MATCH_LENGTH = 120;
+  const MAX_SETTINGS_LINK_SCAN = 400;
+  const CONSENT_OPTION_KINDS = ["reject_all", "necessary_only", "accept_all"];
+  // Ids the big consent platforms give their banner buttons, tried first.
+  const KNOWN_CONSENT_BUTTONS = [
+    { id: "onetrust-reject-all-handler", kind: "reject_all" },
+    { id: "onetrust-accept-btn-handler", kind: "accept_all" },
+    { id: "CybotCookiebotDialogBodyButtonDecline", kind: "reject_all" },
+    { id: "CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll", kind: "accept_all" },
+    { id: "didomi-notice-disagree-button", kind: "reject_all" },
+    { id: "didomi-notice-agree-button", kind: "accept_all" }
+  ];
+  // Compacted labels (letters and digits only, lower case) of the controls
+  // that reopen a site's cookie settings.
+  const COOKIE_SETTINGS_LABELS = [
+    "쿠키 설정",
+    "쿠키 설정 변경",
+    "쿠키 관리",
+    "개인정보 선택",
+    "cookie settings",
+    "cookie preferences",
+    "manage cookies",
+    "privacy choices",
+    "your privacy choices",
+    "do not sell or share"
+  ].map(compactConsentLabel);
+  // A control with one of these words saves or opens settings, never a choice.
+  const CONSENT_SETTINGS_WORD_PATTERN = /설정|저장|save|manage|preferences|settings|customi[sz]e/i;
   const CONSENT_CANDIDATE_SELECTOR = [
     "[role='dialog']",
     "dialog",
@@ -153,6 +183,9 @@
   let consentDetectedAt = null;
   let consentChoiceAt = null;
   let consentChoice = null;
+  // Controls found by the last GET_CONSENT_OPTIONS, so a later press acts on
+  // the element the popup showed. Rebuilt on every read.
+  let consentOptionElements = new Map();
   // Ruling R23: banners seen during this page load, kept after they leave the
   // page so a choice made before the popup opened is still judged.
   let rememberedConsentContainers = new Map();
@@ -165,6 +198,13 @@
   let automaticObservationActive = false;
   let prerenderActivationListenerRegistered = false;
   let settingsSyncSequence = 0;
+
+  function compactConsentLabel(text) {
+    return String(text || "")
+      .slice(0, MAX_CONSENT_OPTION_MATCH_LENGTH)
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, "");
+  }
 
   function automaticScanContext() {
     return createDomWorkContext({
@@ -931,7 +971,8 @@
     consentChoice = {
       kind,
       at,
-      toggles: kind === "save_preferences" ? getConsentToggles(container, context) : []
+      toggles: kind === "save_preferences" ? getConsentToggles(container, context) : [],
+      via: "user"
     };
   }
 
@@ -941,7 +982,14 @@
     ).toLowerCase();
     if (!controlText) return "";
     if (
-      /\b(?:reject|reject all|decline|decline all|deny|deny all|refuse|essential only|necessary only|only necessary|do not accept|opt[ -]?out)\b|(?:모두|전체)?\s*(?:거부|거절)|필수만|필수\s*(?:쿠키)?만/.test(
+      /\b(?:necessary only|essential only|only necessary|only essential|accept necessary|accept essential)\b|필수\s*(?:쿠키)?\s*만/.test(
+        controlText
+      )
+    ) {
+      return "necessary_only";
+    }
+    if (
+      /\b(?:reject|reject all|decline|decline all|deny|deny all|refuse|do not accept|opt[ -]?out)\b|(?:모두|전체)?\s*(?:거부|거절)/.test(
         controlText
       )
     ) {
@@ -1112,8 +1160,7 @@
   // Audit runners drive consent banners with real pointer input, so they need
   // to know where each choice control is. Classification stays here so the
   // runner and the extension agree on what counts as accept or reject.
-  function locateConsentControls(focusKind) {
-    const context = consentScanContext();
+  function visibleConsentControls(context) {
     const candidates = boundedElements(
       document,
       CONSENT_CANDIDATE_SELECTOR,
@@ -1145,6 +1192,12 @@
         if (kind) controls.push({ element: control, kind });
       }
     }
+    return controls;
+  }
+
+  function locateConsentControls(focusKind) {
+    const context = consentScanContext();
+    const controls = visibleConsentControls(context);
     const focused = controls.find((control) => control.kind === focusKind);
     try {
       focused?.element.scrollIntoView({ block: "center", inline: "center" });
@@ -1160,6 +1213,134 @@
         hit: consentControlHit(element, rect)
       };
     });
+  }
+
+  // An anchor that leads to another URL; empty, "#..." and javascript: stay.
+  function anchorNavigates(element) {
+    if (element.tagName !== "A") return false;
+    const href = String(element.getAttribute("href") || "").trim().slice(0, 16).toLowerCase();
+    return !(href === "" || href.startsWith("#") || href.startsWith("javascript:"));
+  }
+
+  function consentOptionLabel(element, context) {
+    let label = normalizeText(boundedText(element, 240, 200, context));
+    if (!label) {
+      label = normalizeText(
+        String(element.getAttribute("aria-label") || element.getAttribute("title") || element.getAttribute("value") || "")
+      );
+    }
+    return label.slice(0, MAX_CONSENT_OPTION_LABEL_LENGTH);
+  }
+
+  function isPressable(element, context) {
+    if (!(element instanceof Element) || !element.isConnected || !isVisible(element, context)) return false;
+    const rect = consentControlRect(element);
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function findCookieSettingsLink(context) {
+    for (const control of boundedElements(
+      document,
+      "button, [role='button'], a",
+      MAX_SETTINGS_LINK_SCAN,
+      MAX_DOM_NODES_VISITED,
+      context
+    )) {
+      const label = consentOptionLabel(control, context);
+      const compact = compactConsentLabel(label);
+      if (!compact || !COOKIE_SETTINGS_LABELS.some((known) => compact.startsWith(known))) continue;
+      if (isPressable(control, context)) return { element: control, label };
+    }
+    return null;
+  }
+
+  // The choices on the page right now: known platform button ids first, then
+  // classified buttons inside a visible consent container. One option per kind.
+  function getConsentOptions() {
+    const context = consentScanContext();
+    const found = new Map();
+    const knownPlatformIds = [];
+    const taken = new Set();
+    const add = (element, kind, known) => {
+      if (found.has(kind) || taken.has(element) || !CONSENT_OPTION_KINDS.includes(kind)) return;
+      if (anchorNavigates(element) || !isPressable(element, context)) return;
+      const label = consentOptionLabel(element, context);
+      if (!label || CONSENT_SETTINGS_WORD_PATTERN.test(label)) return;
+      taken.add(element);
+      found.set(kind, { element, kind, label, known });
+    };
+    for (const { id, kind } of KNOWN_CONSENT_BUTTONS) {
+      const element = document.getElementById(id);
+      if (!(element instanceof Element)) continue;
+      knownPlatformIds.push(id);
+      add(element, kind, true);
+    }
+    for (const { element, kind } of visibleConsentControls(context)) add(element, kind, false);
+
+    consentOptionElements = new Map();
+    const options = [];
+    for (const kind of CONSENT_OPTION_KINDS) {
+      const option = found.get(kind);
+      if (!option) continue;
+      const id = `opt-${options.length + 1}`;
+      consentOptionElements.set(id, { ref: new WeakRef(option.element), kind, known: option.known, link: false });
+      options.push({ id, kind, label: option.label });
+    }
+    let settingsLink = null;
+    const link = findCookieSettingsLink(context);
+    if (link) {
+      consentOptionElements.set("link-1", { ref: new WeakRef(link.element), kind: "", known: false, link: true });
+      settingsLink = { id: "link-1", label: link.label };
+    }
+    const current = { reject_all: "rejected", necessary_only: "necessary_only", accept_all: "accepted" }[
+      consentChoice?.kind
+    ];
+    return {
+      ok: true,
+      source: options.length > 0 ? "banner" : settingsLink ? "settings_link" : "none",
+      options,
+      settingsLink,
+      current: current || "none",
+      knownPlatformIds
+    };
+  }
+
+  // The popup's own press or a platform call counts as the choice made on this
+  // page, in the same slot a real click fills.
+  function recordUnveilyConsentChoice(kind) {
+    const at = new Date().toISOString();
+    if (!consentDetectedAt) consentDetectedAt = at;
+    consentChoiceAt = at;
+    consentChoice = { kind, at, toggles: [], via: "unveily" };
+  }
+
+  function liveConsentElement(entry) {
+    const element = entry?.ref.deref();
+    return element && isPressable(element, consentScanContext()) ? element : null;
+  }
+
+  function applyConsentChoice(optionId) {
+    const entry = typeof optionId === "string" ? consentOptionElements.get(optionId) : undefined;
+    if (!entry || entry.link) return { ok: false, code: "NOT_FOUND" };
+    const element = liveConsentElement(entry);
+    // A button whose wording changed since it was listed is not the one the
+    // popup showed.
+    if (!element || (!entry.known && consentChoiceKind(element, consentScanContext()) !== entry.kind)) {
+      return { ok: false, code: "STALE" };
+    }
+    recordUnveilyConsentChoice(entry.kind);
+    element.click();
+    return { ok: true, kind: entry.kind };
+  }
+
+  function openCookieSettings(linkId) {
+    const entry = typeof linkId === "string" ? consentOptionElements.get(linkId) : undefined;
+    if (!entry || !entry.link) return { ok: false, code: "NOT_FOUND" };
+    const element = liveConsentElement(entry);
+    if (!element) return { ok: false, code: "STALE" };
+    if (anchorNavigates(element)) return { ok: false, code: "NAVIGATES" };
+    element.click();
+    return { ok: true };
   }
 
   function consentControlRect(element) {
@@ -1492,6 +1673,31 @@
 
     if (message?.type === "LOCATE_CONSENT_CONTROLS") {
       sendResponse({ ok: true, controls: locateConsentControls(message.focusKind) });
+      return false;
+    }
+
+    if (message?.type === "GET_CONSENT_OPTIONS") {
+      sendResponse(getConsentOptions());
+      return false;
+    }
+
+    if (message?.type === "APPLY_CONSENT_CHOICE") {
+      sendResponse(applyConsentChoice(message.optionId));
+      return false;
+    }
+
+    if (message?.type === "OPEN_COOKIE_SETTINGS") {
+      sendResponse(openCookieSettings(message.linkId));
+      return false;
+    }
+
+    if (message?.type === "RECORD_CONSENT_CHOICE") {
+      if (!CONSENT_OPTION_KINDS.includes(message.kind) || message.via !== "unveily") {
+        sendResponse({ ok: false });
+        return false;
+      }
+      recordUnveilyConsentChoice(message.kind);
+      sendResponse({ ok: true });
       return false;
     }
 

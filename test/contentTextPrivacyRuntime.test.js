@@ -97,6 +97,10 @@ class MockElement {
     this.scrolledIntoView = options;
   }
 
+  click() {
+    this.clicks = (this.clicks || 0) + 1;
+  }
+
   matches(selector) {
     if (selector === "main, article, section, [role='main'], body") {
       return ["BODY", "MAIN", "ARTICLE", "SECTION"].includes(this.tagName);
@@ -184,8 +188,16 @@ class MockDocument {
     };
   }
 
-  getElementById() {
-    return null;
+  getElementById(id) {
+    const find = (node) => {
+      if (node.nodeType === 1 && (node.id === id || node.getAttribute("id") === id)) return node;
+      for (const child of node.childNodes) {
+        const found = find(child);
+        if (found) return found;
+      }
+      return null;
+    };
+    return id ? find(this.documentElement) : null;
   }
 
   createElement(tagName) {
@@ -1052,4 +1064,274 @@ test("a menu far larger than the node budget ends the collection without reachin
     assert.equal(result.documentLinkCandidates.length, 120);
     assert.ok(result.documentLinkCandidates.every((candidate) => candidate.inFooter === false));
   }
+});
+
+// Consent options: the choices a site's own banner offers, read and pressed on
+// the popup's request.
+function consentButton(parent, text, attributes = {}) {
+  const button = parent.appendChild(new MockElement(attributes.tag || "button", attributes));
+  button.appendChild(new MockText(text));
+  button._rect = { x: 10, y: 10, width: 100, height: 30 };
+  return button;
+}
+
+function consentBanner(buttons) {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  dialog.appendChild(new MockText("쿠키 사용에 동의하시겠어요?"));
+  const elements = buttons.map((entry) =>
+    typeof entry === "string" ? consentButton(dialog, entry) : consentButton(dialog, entry.text, entry.attributes)
+  );
+  return { html, body, dialog, elements, document: new MockDocument(html, body) };
+}
+
+test("consent options list reject, necessary-only and accept buttons with the site's own labels", () => {
+  const { document, elements } = consentBanner(["모두 동의", "필수만 허용", "모두 거절"]);
+  const runtime = loadContentRuntime(document);
+
+  const { asynchronous, response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+
+  assert.equal(asynchronous, false);
+  assert.equal(response.ok, true);
+  assert.equal(response.source, "banner");
+  assert.deepEqual(
+    plain(response.options.map(({ kind, label }) => ({ kind, label }))),
+    [
+      { kind: "reject_all", label: "모두 거절" },
+      { kind: "necessary_only", label: "필수만 허용" },
+      { kind: "accept_all", label: "모두 동의" }
+    ]
+  );
+  assert.equal(new Set(response.options.map((option) => option.id)).size, 3);
+  assert.equal(response.current, "none");
+  assert.equal(response.settingsLink, null);
+  assert.deepEqual(plain(response.knownPlatformIds), []);
+  assert.ok(elements.every((element) => !element.clicks), "reading options never presses anything");
+});
+
+test("consent options cut long labels to 60 characters", () => {
+  const { document } = consentBanner([`모두 거절 ${"가".repeat(200)}`, "Accept all"]);
+  const { response } = loadContentRuntime(document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.equal(response.options[0].label.length, 60);
+});
+
+test("consent options match a OneTrust banner by its button ids", () => {
+  const { document, elements } = consentBanner([
+    { text: "Reject All", attributes: { id: "onetrust-reject-all-handler" } },
+    { text: "Allow everything", attributes: { id: "onetrust-accept-btn-handler" } },
+    { text: "Cookie Settings", attributes: { id: "onetrust-pc-btn-handler" } }
+  ]);
+  const runtime = loadContentRuntime(document);
+
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+
+  assert.equal(response.source, "banner");
+  assert.deepEqual(
+    plain(response.options.map(({ kind, label }) => ({ kind, label }))),
+    [
+      { kind: "reject_all", label: "Reject All" },
+      { kind: "accept_all", label: "Allow everything" }
+    ]
+  );
+  assert.deepEqual(plain(response.knownPlatformIds), [
+    "onetrust-reject-all-handler",
+    "onetrust-accept-btn-handler"
+  ]);
+  const applied = runtime.dispatchMessage({
+    type: "APPLY_CONSENT_CHOICE",
+    optionId: response.options[1].id
+  }).response;
+  assert.deepEqual(plain(applied), { ok: true, kind: "accept_all" });
+  assert.equal(elements[1].clicks, 1);
+});
+
+test("consent options never include settings, save or manage controls", () => {
+  const { document } = consentBanner([
+    "설정",
+    "쿠키 설정",
+    "설정 저장",
+    "저장",
+    "Save preferences",
+    "Manage preferences",
+    "Accept all"
+  ]);
+  const { response } = loadContentRuntime(document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.deepEqual(plain(response.options.map((option) => option.kind)), ["accept_all"]);
+  assert.equal(response.options[0].label, "Accept all");
+});
+
+test("consent options skip a link that would leave the page", () => {
+  const { document } = consentBanner([
+    { text: "모두 거절", attributes: { tag: "a", href: "https://elsewhere.example/refuse" } },
+    "모두 허용"
+  ]);
+  const { response } = loadContentRuntime(document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.deepEqual(plain(response.options.map((option) => option.kind)), ["accept_all"]);
+});
+
+for (const [label, element] of [
+  ["button", { tag: "button" }],
+  ["link to #", { tag: "a", href: "#" }]
+]) {
+  test(`consent options offer a footer cookie settings ${label} when no banner is showing`, () => {
+    const html = new MockElement("html");
+    const body = html.appendChild(new MockElement("body"));
+    body.appendChild(new MockText("A news article."));
+    const footer = body.appendChild(new MockElement("footer"));
+    const link = consentButton(footer, "쿠키 설정", element);
+    const runtime = loadContentRuntime(new MockDocument(html, body));
+
+    const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+
+    assert.equal(response.source, "settings_link");
+    assert.deepEqual(plain(response.options), []);
+    assert.equal(response.settingsLink.label, "쿠키 설정");
+    assert.equal(link.clicks, undefined);
+    const opened = runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id });
+    assert.deepEqual(plain(opened.response), { ok: true });
+    assert.equal(link.clicks, 1);
+  });
+}
+
+test("consent options report none for a page without a banner or settings link", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  consentButton(body, "Subscribe");
+  const { response } = loadContentRuntime(new MockDocument(html, body)).dispatchMessage({
+    type: "GET_CONSENT_OPTIONS"
+  });
+  assert.equal(response.source, "none");
+  assert.deepEqual(plain(response.options), []);
+  assert.equal(response.settingsLink, null);
+});
+
+test("applying a consent choice on a detached element answers STALE and presses nothing", () => {
+  const { document, elements } = consentBanner(["모두 거절", "모두 허용"]);
+  const runtime = loadContentRuntime(document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  elements[0].remove();
+
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id });
+
+  assert.deepEqual(plain(applied.response), { ok: false, code: "STALE" });
+  assert.equal(elements[0].clicks, undefined);
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "none");
+});
+
+test("applying a consent choice on a hidden element answers STALE", () => {
+  const { document, elements } = consentBanner(["모두 거절"]);
+  const runtime = loadContentRuntime(document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  elements[0]._style.display = "none";
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id });
+  assert.deepEqual(plain(applied.response), { ok: false, code: "STALE" });
+  assert.equal(elements[0].clicks, undefined);
+});
+
+test("applying an unknown consent option id answers NOT_FOUND", () => {
+  const { document } = consentBanner(["모두 거절"]);
+  const runtime = loadContentRuntime(document);
+  for (const optionId of ["opt-99", "", undefined, "__proto__"]) {
+    const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId });
+    assert.deepEqual(plain(applied.response), { ok: false, code: "NOT_FOUND" });
+  }
+});
+
+test("applying a consent choice presses once, records it as unveily's own, and reports it as current", () => {
+  const { document, elements } = consentBanner(["모두 거절", "필수만 허용", "모두 허용"]);
+  const runtime = loadContentRuntime(document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id });
+
+  assert.deepEqual(plain(applied.response), { ok: true, kind: "reject_all" });
+  assert.equal(elements[0].clicks, 1);
+  assert.equal(elements[1].clicks, undefined);
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "rejected");
+  const consent = runtime.readPage().consent;
+  assert.equal(consent.choiceKind, "reject_all");
+  assert.equal(consent.choice.via, "unveily");
+
+  const second = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: second.options[1].id });
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "necessary_only");
+  const third = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: third.options[2].id });
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "accepted");
+});
+
+test("a real click on a consent button is recorded as the user's own", () => {
+  const { document, elements } = consentBanner(["모두 거절", "필수만"]);
+  const runtime = loadContentRuntime(document, { automaticAllowed: true });
+  document.dispatch("click", { isTrusted: true, target: elements[1] });
+  const consent = runtime.readPage().consent;
+  assert.equal(consent.choice.kind, "necessary_only");
+  assert.equal(consent.choice.via, "user");
+});
+
+test("necessary-only wordings classify apart from reject-all", () => {
+  const wordings = {
+    necessary_only: [
+      "필수만",
+      "필수 쿠키만",
+      "필수만 허용",
+      "Necessary only",
+      "Essential only",
+      "Only necessary",
+      "Accept necessary cookies"
+    ],
+    reject_all: ["모두 거절", "모두 거부", "Reject all", "Decline", "Deny"],
+    accept_all: ["모두 허용", "Accept all", "동의"]
+  };
+  for (const [kind, labels] of Object.entries(wordings)) {
+    for (const label of labels) {
+      const { document } = consentBanner([label]);
+      const { response } = loadContentRuntime(document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+      assert.deepEqual(plain(response.options.map((option) => option.kind)), [kind], label);
+    }
+  }
+});
+
+test("opening cookie settings never follows a link to another page", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const link = consentButton(body, "Cookie settings", { tag: "a", href: "https://other.example/cookies" });
+  const runtime = loadContentRuntime(new MockDocument(html, body));
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.equal(response.source, "settings_link");
+
+  const opened = runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id });
+
+  assert.deepEqual(plain(opened.response), { ok: false, code: "NAVIGATES" });
+  assert.equal(link.clicks, undefined);
+});
+
+test("opening cookie settings answers STALE for a detached link and NOT_FOUND for an unknown id", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const link = consentButton(body, "Manage cookies");
+  const runtime = loadContentRuntime(new MockDocument(html, body));
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  link.remove();
+  assert.deepEqual(
+    plain(runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id }).response),
+    { ok: false, code: "STALE" }
+  );
+  assert.deepEqual(plain(runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: "nope" }).response), {
+    ok: false,
+    code: "NOT_FOUND"
+  });
+  assert.equal(link.clicks, undefined);
+});
+
+test("recording a consent choice made through a platform stores it as unveily's own", () => {
+  const { document } = consentBanner(["모두 거절"]);
+  const runtime = loadContentRuntime(document);
+  const recorded = runtime.dispatchMessage({ type: "RECORD_CONSENT_CHOICE", kind: "reject_all", via: "unveily" });
+  assert.deepEqual(plain(recorded.response), { ok: true });
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "rejected");
+  assert.equal(runtime.readPage().consent.choice.via, "unveily");
+  const bad = runtime.dispatchMessage({ type: "RECORD_CONSENT_CHOICE", kind: "save_preferences", via: "unveily" });
+  assert.equal(bad.response.ok, false);
 });
