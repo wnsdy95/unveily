@@ -1650,3 +1650,99 @@ test("automatic refusal presses nothing that is hidden, disabled or detached", (
   pressAuto(runtime);
   assert.equal(gone.elements[1].clicks, undefined);
 });
+
+// Fix round 1: the wall check sees the whole banner, labels are read strictly,
+// and a tab opened in the background is refused once it is shown.
+function nestedBanner(bodyText, rowAttributes, buttons = ["Accept all", "Reject all"]) {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  dialog.appendChild(new MockText(bodyText));
+  const row = dialog.appendChild(new MockElement("div", rowAttributes));
+  const elements = buttons.map((entry) =>
+    typeof entry === "string" ? consentButton(row, entry) : consentButton(row, entry.text, entry.attributes)
+  );
+  return { document: new MockDocument(html, body), elements, dialog, row };
+}
+
+test("automatic refusal checks the banner's body for cookie-wall words when the buttons sit in a nested row", () => {
+  for (const rowAttributes of [{ class: "cookie-actions" }, { id: "onetrust-button-group" }, { class: "didomi-popup-buttons" }]) {
+    const wall = nestedBanner("Accept cookies, or subscribe for an ad-free site at $2.99 per month.", rowAttributes);
+    assert.equal(autoPressTimers(autoRuntime(wall.document)).length, 0, JSON.stringify(rowAttributes));
+    assert.equal(wall.elements[1].clicks, undefined);
+
+    const plainBanner = nestedBanner("We use cookies to improve this site.", rowAttributes);
+    const runtime = autoRuntime(plainBanner.document);
+    pressAuto(runtime);
+    assert.equal(plainBanner.elements[1].clicks, 1, JSON.stringify(rowAttributes));
+  }
+  const platform = nestedBanner(
+    "구독하면 쿠키 없이 볼 수 있어요",
+    { id: "onetrust-button-group" },
+    [
+      { text: "Allow everything", attributes: { id: "onetrust-accept-btn-handler" } },
+      { text: "Reject All", attributes: { id: "onetrust-reject-all-handler" } }
+    ]
+  );
+  assert.equal(autoPressTimers(autoRuntime(platform.document)).length, 0);
+});
+
+test("automatic refusal and the options never read an accept button as a refusal", () => {
+  const cases = [
+    [{ text: "Accept all", attributes: { title: "You can reject later in settings" } }, "accept_all"],
+    [{ text: "동의 (거부 시 일부 기능 제한)", attributes: {} }, null],
+    [{ text: "Accept essential and analytics", attributes: {} }, null],
+    [{ text: "Accept all", attributes: { class: "reject-optional", "aria-label": "Decline nothing" } }, "accept_all"]
+  ];
+  for (const [button, expectedKind] of cases) {
+    const banner = consentBanner(["Accept everything", button]);
+    const runtime = autoRuntime(banner.document);
+    assert.equal(autoPressTimers(runtime).length, 0, button.text);
+    assert.equal(banner.elements[1].clicks, undefined, button.text);
+    const options = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options;
+    assert.ok(!options.some((option) => option.kind === "reject_all" || option.kind === "necessary_only"), button.text);
+    if (expectedKind === null) assert.ok(!options.some((option) => option.label === button.text), button.text);
+  }
+  // The strict reading still offers the real ones.
+  const real = consentBanner(["모두 동의", "필수만 허용", "모두 거절"]);
+  const kinds = loadContentRuntime(real.document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options.map((option) => option.kind);
+  assert.deepEqual(plain(kinds), ["reject_all", "necessary_only", "accept_all"]);
+});
+
+test("automatic refusal waits for a hidden tab to be shown, then presses once with no page change", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  document.visibilityState = "hidden";
+  const runtime = autoRuntime(document);
+  assert.equal(autoPressTimers(runtime).length, 0);
+  assert.ok(!Array.from(runtime.timers.values()).some((timer) => timer.delay === 30000), "the window has not opened");
+
+  document.visibilityState = "visible";
+  document.dispatch("visibilitychange");
+  assert.equal(autoPressTimers(runtime).length, 1);
+  pressAuto(runtime);
+  assert.equal(elements[1].clicks, 1);
+  document.dispatch("visibilitychange");
+  assert.equal(elements[1].clicks, 1);
+});
+
+test("the watch for a banner ends after 30 seconds, and a later update does not open a new window", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const runtime = autoRuntime(new MockDocument(html, body));
+  const observer = runtime.mutationObservers.find((item) => item.active);
+  assert.ok(observer);
+  runtime.runTimerWithDelay(30000);
+  assert.equal(observer.active, false);
+  const before = runtime.mutationObservers.length;
+  const noNewWindow = () => {
+    assert.equal(
+      runtime.mutationObservers.slice(before).filter((item) => item.options?.attributeFilter?.join() === "class,style,hidden,aria-hidden" && item.active && item.callback.name === "queueAutoRejectCheck").length,
+      0
+    );
+  };
+  runtime.dispatchMessage({ type: "OBSERVATION_SETTINGS_UPDATE", settings: { enabled: true, allowed: true, consentAutoReject: true } });
+  noNewWindow();
+  runtime.dispatchWindow("pagehide", { isTrusted: true, persisted: true });
+  runtime.dispatchWindow("pageshow", { isTrusted: true, persisted: true });
+  noNewWindow();
+});

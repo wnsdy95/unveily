@@ -213,7 +213,9 @@
   let autoRejectTimer = null;
   let autoRejectCheckTimer = null;
   let autoRejectObserver = null;
-  let autoRejectWatchUntil = 0;
+  let autoRejectWindowEndsAt = 0;
+  let autoRejectWindowOver = false;
+  let autoRejectWindowTimer = null;
   let prerenderActivationListenerRegistered = false;
   let settingsSyncSequence = 0;
 
@@ -1307,6 +1309,36 @@
 
   // The choices on the page right now: known platform button ids first, then
   // classified buttons inside a visible consent container. One option per kind.
+  // The kind of a choice by its visible label alone. Automatic refusal and the
+  // popup's options use it, never consentChoiceKind, which also reads ids,
+  // classes and titles and tests refusal first: a button reading "Accept all"
+  // with a title about rejecting later must not count as a refusal. A label
+  // with accept wording beyond the necessary-only phrase gets no kind.
+  function strictConsentLabelKind(label) {
+    const text = String(label || "").slice(0, MAX_CONSENT_OPTION_LABEL_LENGTH * 2).toLowerCase();
+    const necessary =
+      /\b(?:necessary only|essential only|only necessary|only essential|accept necessary|accept essential)\b|필수\s*(?:쿠키)?\s*만/;
+    const reject = /\b(?:reject all|reject|decline all|decline|deny all|deny|refuse|do not accept|opt[ -]?out)\b|(?:모두|전체)?\s*(?:거부|거절)/;
+    const accept = /\b(?:accept all|allow all|agree all|accept|agree|allow)\b|(?:모두|전체|전부)\s*(?:허용|동의|수락)|수락|허용|동의/;
+    const leftover = (rest, allowed) =>
+      rest
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean)
+        .every((word) => allowed.has(word));
+    if (necessary.test(text)) {
+      if (reject.test(text.replace(necessary, " "))) return "";
+      return leftover(
+        text.replace(necessary, " "),
+        new Set(["cookies", "cookie", "쿠키", "허용", "동의", "수락", "only", "please", "만", "하기"])
+      )
+        ? "necessary_only"
+        : "";
+    }
+    if (reject.test(text)) return accept.test(text.replace(reject, " ")) ? "" : "reject_all";
+    if (accept.test(text)) return /않|\bnot\b|\bdon'?t\b|\bno\b|\bnever\b/.test(text) ? "" : "accept_all";
+    return "";
+  }
+
   function collectConsentOptions(context) {
     const found = new Map();
     const knownPlatformIds = [];
@@ -1325,7 +1357,10 @@
       knownPlatformIds.push(id);
       add(element, kind, true);
     }
-    for (const { element, kind } of visibleConsentControls(context)) add(element, kind, false);
+    for (const { element } of visibleConsentControls(context)) {
+      const kind = strictConsentLabelKind(consentOptionLabel(element, context));
+      if (kind) add(element, kind, false);
+    }
     return { found, knownPlatformIds };
   }
 
@@ -1403,6 +1438,19 @@
     return element.disabled !== true && element.getAttribute("aria-disabled") !== "true";
   }
 
+  // The cookie-wall words sit in the banner's body, not in its button row, so
+  // the check needs the outermost banner around the button. Start above the
+  // button (a platform id can make the button itself look like a banner).
+  function outermostConsentContainer(start, context) {
+    let outermost = null;
+    let candidate = start;
+    for (let depth = 0; candidate && depth < 8; depth += 1, candidate = shadowIncludingParentElement(candidate)) {
+      if (!takeDomNode(context)) break;
+      if (looksLikeConsentElement(candidate, context)) outermost = candidate;
+    }
+    return outermost;
+  }
+
   // The refusal to press now, or null. The banner must also offer an accept
   // button, so a lone "refuse" that is not a real choice is never pressed.
   function planAutoReject() {
@@ -1414,9 +1462,8 @@
     for (const kind of ["reject_all", "necessary_only"]) {
       const option = found.get(kind);
       if (!option || !autoRejectElementOk(option.element) || !autoRejectLabelOk(option.label)) continue;
-      if (!option.known && consentChoiceKind(option.element, context) !== kind) continue;
-      // Start above the button: a platform id can make the button itself look like a banner.
-      const container = findConsentContainer(shadowIncludingParentElement(option.element), context);
+      if (!option.known && strictConsentLabelKind(option.label) !== kind) continue;
+      const container = outermostConsentContainer(shadowIncludingParentElement(option.element), context);
       if (!container || !container.contains(accept.element)) continue;
       const text = boundedText(container, MAX_COOKIE_WALL_TEXT_LENGTH + 1, MAX_CONTAINER_NODES_VISITED, context);
       if (hasCookieWallWords(text)) return null;
@@ -1431,9 +1478,36 @@
     window.clearTimeout(autoRejectCheckTimer);
     autoRejectTimer = null;
     autoRejectCheckTimer = null;
+    window.clearTimeout(autoRejectWindowTimer);
+    autoRejectWindowTimer = null;
     autoRejectObserver?.disconnect();
     autoRejectObserver = null;
     document.removeEventListener("click", noteUserConsentClick, true);
+    document.removeEventListener("visibilitychange", handleAutoRejectVisibility);
+  }
+
+  // The watch window opens when the page is first seen and ends the watch for
+  // this page load, whatever settings updates or cache restores follow.
+  function endAutoRejectWindow() {
+    autoRejectWindowOver = true;
+    stopAutoReject();
+  }
+
+  function startAutoRejectWindow() {
+    if (autoRejectWindowTimer || autoRejectWindowOver || document.visibilityState === "hidden") return;
+    if (!autoRejectWindowEndsAt) autoRejectWindowEndsAt = Date.now() + AUTO_REJECT_WATCH_MS;
+    const remaining = autoRejectWindowEndsAt - Date.now();
+    if (remaining <= 0) {
+      endAutoRejectWindow();
+      return;
+    }
+    autoRejectWindowTimer = window.setTimeout(endAutoRejectWindow, remaining);
+  }
+
+  function handleAutoRejectVisibility() {
+    if (!autoRejectEnabled || document.visibilityState === "hidden") return;
+    startAutoRejectWindow();
+    checkAutoReject();
   }
 
   // The user's own click on any consent choice ends automatic refusal, even
@@ -1455,17 +1529,13 @@
   function checkAutoReject() {
     autoRejectCheckTimer = null;
     if (!autoRejectEnabled || autoRejectDone || autoRejectTimer) return;
-    if (Date.now() > autoRejectWatchUntil) {
-      stopAutoReject();
-      return;
-    }
     if (document.visibilityState === "hidden" || !planAutoReject()) return;
     autoRejectTimer = window.setTimeout(pressAutoReject, AUTO_REJECT_DELAY_MS);
   }
 
   function pressAutoReject() {
     autoRejectTimer = null;
-    if (!autoRejectEnabled || autoRejectDone) return;
+    if (!autoRejectEnabled || autoRejectDone || document.visibilityState === "hidden") return;
     const plan = planAutoReject();
     if (!plan) return;
     autoRejectDone = true;
@@ -1479,14 +1549,15 @@
   // Watching being off everywhere does not stop it, only the exclusion does.
   function applyAutoRejectSetting(settings) {
     const excluded = settings?.enabled === true && settings?.allowed === false;
-    if (settings?.consentAutoReject !== true || excluded || autoRejectDone || document.prerendering === true) {
+    if (settings?.consentAutoReject !== true || excluded || autoRejectDone || autoRejectWindowOver || document.prerendering === true) {
       stopAutoReject();
       return;
     }
     if (!autoRejectEnabled) {
       autoRejectEnabled = true;
-      autoRejectWatchUntil = Date.now() + AUTO_REJECT_WATCH_MS;
       document.addEventListener("click", noteUserConsentClick, true);
+      document.addEventListener("visibilitychange", handleAutoRejectVisibility);
+      startAutoRejectWindow();
       if (typeof MutationObserver === "function" && document.documentElement) {
         autoRejectObserver = new MutationObserver(queueAutoRejectCheck);
         autoRejectObserver.observe(document.documentElement, {
@@ -1515,7 +1586,7 @@
     const element = liveConsentElement(entry);
     // A button whose wording changed since it was listed is not the one the
     // popup showed.
-    if (!element || (!entry.known && consentChoiceKind(element, consentScanContext()) !== entry.kind)) {
+    if (!element || (!entry.known && strictConsentLabelKind(consentOptionLabel(element, consentScanContext())) !== entry.kind)) {
       return { ok: false, code: "STALE" };
     }
     recordUnveilyConsentChoice(entry.kind);
