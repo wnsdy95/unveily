@@ -116,15 +116,54 @@ test("three steps: pin the icon from the puzzle-piece menu, click it on any site
   await setLocalePreference("auto");
 });
 
-test("the toolbar badge legend shows OK, !, !! and ? in the toolbar's colours", () => {
+test("the toolbar legend shows the mascot with its corner marks, then the logo with OK, !, !! and ? for when the page badge is on", async () => {
   const legend = /<ul id="badgeLegend"[^>]*>([\s\S]*?)<\/ul>/.exec(welcomeHtml)?.[1] || "";
-  const badges = [...legend.matchAll(/<span class="toolbar-badge badge-([a-z]+)"[^>]*>([^<]+)<\/span>/g)].map((match) => [match[1], match[2]]);
+  const rows = legend.split("<li").slice(1);
+  assert.equal(rows.length, 4);
+  ["low", "medium", "high", "unknown"].forEach((level, index) => {
+    const frame = level === "unknown" ? "00" : "09";
+    // The very picture the toolbar shows: the mascot with its mark drawn in.
+    assert.match(rows[index], new RegExp(`<img class="toolbar-mascot" src="\\./brand/toolbar/${level}/${frame}-32\\.png" alt="" width="32" height="32">`), level);
+    assert.match(rows[index], new RegExp(`data-i18n="welcomeMark_${level}"`), level);
+    assert.match(rows[index], new RegExp(`data-i18n="verdictLevel_${level}"`), level);
+  });
+
+  const logoLegend = /<ul id="logoLegend"[^>]*>([\s\S]*?)<\/ul>/.exec(welcomeHtml)?.[1] || "";
+  assert.ok(welcomeHtml.indexOf('id="logoLegend"') > welcomeHtml.indexOf('id="badgeLegend"'));
+  assert.ok(welcomeHtml.indexOf('data-i18n="welcomeBadgeLogoNote"') > welcomeHtml.indexOf('id="badgeLegend"'));
+  const badges = [...logoLegend.matchAll(/<span class="toolbar-badge badge-([a-z]+)"[^>]*>([^<]+)<\/span>/g)].map((match) => [match[1], match[2]]);
   assert.deepEqual(badges, [["low", "OK"], ["medium", "!"], ["high", "!!"], ["unknown", "?"]]);
+  assert.equal([...logoLegend.matchAll(/<img src="\.\/brand\/toolbar\/logo-32\.png" alt="" width="24" height="24">/g)].length, 4);
   for (const level of ["low", "medium", "high", "unknown"]) {
-    assert.match(legend, new RegExp(`data-i18n="verdictLevel_${level}"`), `the ${level} badge is named in words`);
+    assert.match(logoLegend, new RegExp(`data-i18n="verdictLevel_${level}"`), `the ${level} badge is named in words`);
   }
   for (const [level, color] of [["low", "#039855"], ["medium", "#dc6803"], ["high", "#d92d20"], ["unknown", "#667085"]]) {
     assert.match(welcomeCss, new RegExp(`\\.badge-${level}\\s*\\{[^}]*background:\\s*${color}`, "i"), level);
+  }
+
+  const expected = {
+    ko: { low: "웃는 얼굴과 초록 ✓", medium: "주황 !", high: "빨간 !", unknown: "표시 없음" },
+    en: { low: "Smile and green ✓", medium: "Amber !", high: "Red !", unknown: "No mark" }
+  };
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const level of ["low", "medium", "high", "unknown"]) assert.equal(realT(`welcomeMark_${level}`), expected[locale][level]);
+    assert.match(realT("welcomeBadgeIntro"), locale === "ko" ? /캐릭터/ : /character/);
+    const note = realT("welcomeBadgeLogoNote");
+    assert.match(note, locale === "ko" ? /페이지 배지/ : /page badge/);
+    assert.match(note, locale === "ko" ? /로고/ : /logo/);
+    assert.match(note, /OK, !, !!/);
+    assert.match(note, locale === "ko" ? /설정/ : /[Ss]ettings/);
+  }
+  await setLocalePreference("auto");
+});
+
+test("the welcome and settings headers show the unveily logo with its name", async () => {
+  const optionsHtml = await readFile(new URL("../src/options.html", import.meta.url), "utf8");
+  for (const [name, html] of [["welcome", welcomeHtml], ["settings", optionsHtml]]) {
+    const header = /<header class="page-header">([\s\S]*?)<\/header>/.exec(html)?.[1] || "";
+    assert.match(header, /<img class="brand-logo" src="\.\/brand\/logo-wordmark\.svg" alt="unveily" width="\d+" height="(?:2[2-8])">/, name);
+    assert.doesNotMatch(header, /brand-icon|<span>unveily<\/span>/, name);
   }
 });
 

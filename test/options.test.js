@@ -361,6 +361,28 @@ test("the page-badge switch is on the settings page, off by default, and gone fr
   assert.doesNotMatch(menu, /data-action="overlay"|companionOverlayToggleButton/);
 });
 
+test("the page-badge section previews the mascot with its corner marks, and says how the toolbar changes", async () => {
+  const section = /<section class="card" aria-labelledby="badgeTitle">([\s\S]*?)<\/section>/.exec(optionsHtml)?.[1] || "";
+  const preview = /<div class="badge-preview" aria-hidden="true">([\s\S]*?)<\/div>\s*<p/.exec(section)?.[1] || "";
+  assert.doesNotMatch(section, /badge-dot/, "the round badges are gone");
+  const tiles = preview.split('<span class="mascot-tile').slice(1);
+  assert.equal(tiles.length, 4);
+  [["low", "✓"], ["medium", "!"], ["high", "!"], ["unknown", ""]].forEach(([level, mark], index) => {
+    assert.match(tiles[index], new RegExp(`<img src="\\./brand/page/${level}\\.webp" alt="" width="40" height="40">`), level);
+    if (mark) assert.match(tiles[index], new RegExp(`<span class="tile-mark mark-${level}">${mark.replace("!", "\\!")}</span>`), level);
+    else assert.doesNotMatch(tiles[index], /tile-mark/, level);
+  });
+  const expected = {
+    ko: [/캐릭터/, /초록 ✓는 낮음/, /주황 !는 주의/, /빨간 !는 높음/, /표시가 없으면 판단 보류/, /안전하다는 뜻은 아니에요/, /unveily 로고와 OK, !, !!, \?/, /알아채거나 가릴 수/, /처음에는 꺼져/],
+    en: [/character/, /green ✓ for Low/, /amber ! for Caution/, /red ! for High/, /no mark for Not enough information/, /doesn't mean the page is safe/, /unveily logo with OK, !, !! or \?/, /notice or cover/, /off until you turn it on/]
+  };
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const pattern of expected[locale]) assert.match(realT("settingsBadgeDescription"), pattern, `${locale}: ${realT("settingsBadgeDescription")}`);
+  }
+  await setLocalePreference("auto");
+});
+
 test("the footer links site operators to the audit page with no tracking and no opener", () => {
   const link = tagWithId(optionsHtml, "siteAuditLink");
   assert.match(link, /^<a\b/);

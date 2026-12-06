@@ -91,8 +91,10 @@ select:focus-visible {
   letter-spacing: 0.01em;
 }
 
-.brand-icon {
-  width: 28px;
+/* The shield and the wordmark (src/brand/logo-wordmark.svg, 4:1). */
+.brand-logo {
+  display: block;
+  width: 112px;
   height: 28px;
 }
 
@@ -398,6 +400,13 @@ h1 {
   margin-top: 14px;
 }
 
+/* One column on a narrow phone, so a mark never wraps away from its words. */
+@media (max-width: 479px) {
+  .legend {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .legend li {
   display: flex;
   align-items: center;
@@ -409,7 +418,36 @@ h1 {
   font-weight: 600;
 }
 
-/* The icon with Chrome's badge on its lower right, as in the toolbar. */
+/* The toolbar's mascot, its mark drawn into the picture. */
+.toolbar-mascot {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+}
+
+.legend-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.legend-mark {
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.legend-level {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.logo-note {
+  margin-top: 16px;
+}
+
+/* The logo with Chrome's badge on its lower right, as in the toolbar. */
 .toolbar-icon {
   position: relative;
   display: inline-block;

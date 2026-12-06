@@ -83,8 +83,10 @@ a:focus-visible {
   letter-spacing: 0.02em;
 }
 
-.brand-icon {
-  width: 24px;
+/* The shield and the wordmark (src/brand/logo-wordmark.svg, 4:1). */
+.brand-logo {
+  display: block;
+  width: 96px;
   height: 24px;
 }
 
@@ -301,43 +303,61 @@ textarea {
 .badge-preview {
   display: flex;
   flex: 0 0 auto;
-  gap: 8px;
+  gap: 10px;
   margin-top: 10px;
 }
 
-.badge-dot {
+/* The page badge as pages show it: the mascot on a lavender tile with the
+   level's corner mark (src/companionOverlay.js), here a little smaller. */
+.mascot-tile {
+  position: relative;
+  display: inline-block;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgba(102, 75, 213, 0.22);
+  border-radius: 12px;
+  background: #e9e2fc;
+  box-shadow: 0 1px 5px rgba(16, 24, 40, 0.24);
+}
+
+.mascot-tile img {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 40px;
+  height: 40px;
+}
+
+.tile-mark {
+  position: absolute;
+  top: -5px;
+  right: -5px;
   display: inline-flex;
-  width: 36px;
-  height: 36px;
+  width: 19px;
+  height: 19px;
   align-items: center;
   justify-content: center;
   border: 2px solid #ffffff;
   border-radius: 50%;
-  box-shadow: 0 1px 5px rgba(16, 24, 40, 0.3), 0 0 0 1px rgba(16, 24, 40, 0.2);
-  font-size: 13px;
+  color: #ffffff;
+  font-size: 10.5px;
   font-weight: 800;
   line-height: 1;
 }
 
-/* Same colours, and the same dark-or-white text, as the badge on pages. */
-.badge-dot.level-low {
-  background: #039855;
-  color: #101828;
+.tile-mark.mark-low {
+  border: 0;
+  border-radius: 4px 4px 10px 10px;
+  box-shadow: 0 0 0 2px #ffffff;
+  background: #2fa84f;
 }
 
-.badge-dot.level-medium {
-  background: #dc6803;
-  color: #101828;
+.tile-mark.mark-medium {
+  background: #f2a516;
 }
 
-.badge-dot.level-high {
-  background: #d92d20;
-  color: #ffffff;
-}
-
-.badge-dot.level-unknown {
-  background: #667085;
-  color: #ffffff;
+.tile-mark.mark-high {
+  background: #e5484d;
 }
 
 /* Lists of watched documents and added companies. */
