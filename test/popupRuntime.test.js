@@ -988,7 +988,10 @@ test("pressing an option presses the site's button, says so, and checks the page
     await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-1" }) });
     await waitUntil(() => /모두 거절을 적용했어요\. 이후 요청을 확인하고 있어요/.test(behaviorText(popup)), "the applied status");
     const [apply] = tabMessages(popup, "APPLY_CONSENT_CHOICE");
-    assert.deepEqual(apply, { message: { type: "APPLY_CONSENT_CHOICE", optionId: "opt-1" }, options: { documentId: "document-7" } });
+    assert.deepEqual(apply, {
+      message: { type: "APPLY_CONSENT_CHOICE", optionId: "opt-1", kind: "reject_all" },
+      options: { documentId: "document-7" }
+    });
     assert.equal(popup.state.pageWorldCalls.filter((call) => call.name === "applyConsentPlatformChoice").length, 0);
 
     // The content script recorded the choice (via unveily); afterwards the
@@ -1104,6 +1107,79 @@ test("a failed press shows a short error, reads the choices again, and leaves th
     assert.equal(areaState(popup, "behavior"), "ready");
     assert.equal(level(), levelBefore);
     assert.equal(popup.state.timers.filter((timer) => timer.delay === 4_000).length, 0, "nothing applied, nothing to check");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// Fix round 1: option ids are positions in the content script's latest read.
+// While a fresh read is in flight the ids on screen may name other buttons,
+// so nothing can be pressed until it lands.
+test("after a STALE press, the buttons stay disabled until the fresh read lands, and a press meanwhile sends nothing", async () => {
+  try {
+    const reads = [];
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") {
+          if (reads.length === 0) {
+            reads.push("first");
+            return consentOptions();
+          }
+          const pending = deferred();
+          reads.push(pending);
+          return pending.promise;
+        }
+        if (message.type === "APPLY_CONSENT_CHOICE") return { ok: false, code: "STALE" };
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-2" }) });
+    await waitUntil(() => reads.length === 2, "the fresh read to start");
+    await waitUntil(() => /사이트에 적용하지 못했어요/.test(behaviorText(popup)), "the error");
+    assert.ok(consentButtons(popup).every((button) => / disabled/.test(button)), "disabled while the read is in flight");
+
+    // The banner lost its necessary-only button: opt-2 now names accept.
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-2" }) });
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(tabMessages(popup, "APPLY_CONSENT_CHOICE").length, 1, "nothing is sent during the read");
+
+    reads[1].resolve(
+      consentOptions({
+        options: [
+          { id: "opt-1", kind: "reject_all", label: "Reject all" },
+          { id: "opt-2", kind: "accept_all", label: "Accept all cookies" }
+        ]
+      })
+    );
+    await waitUntil(() => consentButtons(popup).length === 2 && consentButtons(popup).every((button) => !/ disabled/.test(button)), "the fresh choices");
+    assert.match(consentButtons(popup)[1], /data-consent-option="opt-2"[\s\S]*모두 허용/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a press the page answers with another kind counts as a failure, and no check is queued", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") return consentOptions();
+        if (message.type === "APPLY_CONSENT_CHOICE") return { ok: true, kind: "accept_all" };
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-2" }) });
+    await waitUntil(() => /사이트에 적용하지 못했어요\. 사이트 화면에서 직접 골라 주세요/.test(behaviorText(popup)), "the error");
+    assert.doesNotMatch(behaviorText(popup), /적용했어요\./);
+    assert.match(areaHtml(popup, "behavior"), /consent-notice is-error/);
+    assert.equal(popup.state.timers.filter((timer) => timer.delay === 4_000).length, 0);
   } finally {
     await setLocalePreference("auto");
   }

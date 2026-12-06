@@ -65,6 +65,8 @@ const userToggledAreas = new Set();
 // The one pending cookie-choice follow-up (re-check after applying, or a
 // fresh read after opening the site's settings).
 let consentTimer = null;
+// Only the latest read of the site's choices is kept.
+let consentReadSeq = 0;
 
 const MAX_PASTED_POLICY_LENGTH = 120_000;
 const PASTED_ANALYSIS_DELAY_MS = 150;
@@ -493,7 +495,7 @@ function consentChoicesView(state, behavior) {
     options,
     settingsLink: state.settingsLink,
     platform: platform?.platform || null,
-    busy: state.busy === true,
+    busy: state.busy === true || state.reading === true,
     notice: state.notice || null
   };
 }
@@ -550,11 +552,19 @@ function scheduleConsentFollowUp(callback, delay) {
 async function loadConsentChoices(generation) {
   const inputs = lastInputs;
   if (!inputs || !isCurrentAnalysis(generation)) return;
+  const read = ++consentReadSeq;
+  // The content script numbers its options anew on every read, so once this
+  // read starts the ids on screen may name other buttons: nothing can be
+  // pressed until it lands.
+  if (inputs.consentChoices) {
+    inputs.consentChoices.reading = true;
+    renderAndPublish(generation);
+  }
   const [response, probe] = await Promise.all([
     sendConsentMessage(inputs, { type: "GET_CONSENT_OPTIONS" }),
     runInPageWorld(inputs, probeConsentPlatforms)
   ]);
-  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs || read !== consentReadSeq) return;
   const page = readConsentOptions(response);
   inputs.consentChoices = {
     readable: Boolean(page),
@@ -562,6 +572,7 @@ async function loadConsentChoices(generation) {
     platform: readPlatformProbe(probe),
     // A press still in flight keeps the buttons disabled.
     busy: inputs.consentChoices?.busy === true,
+    reading: false,
     notice: inputs.consentChoices?.notice || null
   };
   // The block opens with its area when there is something to press.
@@ -573,7 +584,7 @@ async function loadConsentChoices(generation) {
 async function applyConsentChoice(control) {
   const inputs = lastInputs;
   const state = inputs?.consentChoices;
-  if (!state || state.busy || viewMode !== "site") return;
+  if (!state || state.busy || state.reading || viewMode !== "site") return;
   const generation = analysisGeneration;
   const platformKind = control.dataset.consentPlatform;
   const option = platformKind ? null : state.options.find((item) => item.id === control.dataset.consentOption);
@@ -593,13 +604,16 @@ async function applyConsentChoice(control) {
     // The platform's choice counts as made on this page, like a banner press.
     if (result?.ok === true) await sendConsentMessage(inputs, { type: "RECORD_CONSENT_CHOICE", kind, via: "unveily" });
   } else {
-    result = await sendConsentMessage(inputs, { type: "APPLY_CONSENT_CHOICE", optionId: option.id });
+    // The kind shown goes along: the content script presses nothing else.
+    result = await sendConsentMessage(inputs, { type: "APPLY_CONSENT_CHOICE", optionId: option.id, kind: option.kind });
   }
   if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
   // A fresh read may have replaced the state while the press was in flight.
   const settled = inputs.consentChoices;
   settled.busy = false;
-  if (result?.ok === true) {
+  // A banner press must report the kind that was asked for.
+  const applied = result?.ok === true && (viaPlatform || result.kind === kind);
+  if (applied) {
     settled.notice = { id: "applied", kind };
     renderAndPublish(generation);
     // The verdict then reflects what the site did after the choice.
@@ -609,15 +623,16 @@ async function applyConsentChoice(control) {
     return;
   }
   settled.notice = { id: "apply_failed" };
-  renderAndPublish(generation);
-  // The banner changed under the popup: show what the page offers now.
-  if (result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
+  // The banner changed under the popup (or answered for another button):
+  // read what the page offers now, the buttons disabled until it lands.
+  if (result?.ok === true || result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
+  else renderAndPublish(generation);
 }
 
 async function openSiteCookieSettings(linkId) {
   const inputs = lastInputs;
   const state = inputs?.consentChoices;
-  if (!state || state.busy || viewMode !== "site" || !state.settingsLink || state.settingsLink.id !== linkId) return;
+  if (!state || state.busy || state.reading || viewMode !== "site" || !state.settingsLink || state.settingsLink.id !== linkId) return;
   const generation = analysisGeneration;
   state.busy = true;
   state.notice = null;
@@ -634,8 +649,8 @@ async function openSiteCookieSettings(linkId) {
     return;
   }
   settled.notice = { id: result?.code === "NAVIGATES" ? "settings_navigates" : "settings_failed" };
-  renderAndPublish(generation);
   if (result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
+  else renderAndPublish(generation);
 }
 
 // --- Page access (unchanged safety plumbing) ---------------------------------

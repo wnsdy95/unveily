@@ -1140,7 +1140,8 @@ test("consent options match a OneTrust banner by its button ids", () => {
   ]);
   const applied = runtime.dispatchMessage({
     type: "APPLY_CONSENT_CHOICE",
-    optionId: response.options[1].id
+    optionId: response.options[1].id,
+    kind: response.options[1].kind
   }).response;
   assert.deepEqual(plain(applied), { ok: true, kind: "accept_all" });
   assert.equal(elements[1].clicks, 1);
@@ -1212,7 +1213,7 @@ test("applying a consent choice on a detached element answers STALE and presses 
   const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
   elements[0].remove();
 
-  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id });
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: response.options[0].kind });
 
   assert.deepEqual(plain(applied.response), { ok: false, code: "STALE" });
   assert.equal(elements[0].clicks, undefined);
@@ -1224,9 +1225,34 @@ test("applying a consent choice on a hidden element answers STALE", () => {
   const runtime = loadContentRuntime(document);
   const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
   elements[0]._style.display = "none";
-  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id });
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: response.options[0].kind });
   assert.deepEqual(plain(applied.response), { ok: false, code: "STALE" });
   assert.equal(elements[0].clicks, undefined);
+});
+
+// Option ids are positions in the latest read. After the banner changes, the
+// id the popup still shows can name another button: the popup sends the kind
+// it showed, and a different kind is never pressed (no accepting by mistake).
+test("applying a consent choice whose kind no longer matches the id answers STALE and presses nothing", () => {
+  const { document, elements } = consentBanner(["모두 거절", "필수만 허용", "모두 허용"]);
+  const runtime = loadContentRuntime(document);
+  const first = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  const necessary = first.options[1];
+  assert.equal(necessary.kind, "necessary_only");
+  elements[1].remove();
+  const second = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.equal(second.options[1].id, necessary.id, "the id now names the accept button");
+  assert.equal(second.options[1].kind, "accept_all");
+
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: necessary.id, kind: "necessary_only" });
+
+  assert.deepEqual(plain(applied.response), { ok: false, code: "STALE" });
+  assert.equal(elements[2].clicks, undefined);
+  // A press that names no kind is refused the same way.
+  const bare = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: second.options[0].id });
+  assert.deepEqual(plain(bare.response), { ok: false, code: "STALE" });
+  assert.equal(elements[0].clicks, undefined);
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "none");
 });
 
 test("applying an unknown consent option id answers NOT_FOUND", () => {
@@ -1243,7 +1269,7 @@ test("applying a consent choice presses once, records it as unveily's own, and r
   const runtime = loadContentRuntime(document);
   const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
 
-  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id });
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: "reject_all" });
 
   assert.deepEqual(plain(applied.response), { ok: true, kind: "reject_all" });
   assert.equal(elements[0].clicks, 1);
@@ -1254,10 +1280,10 @@ test("applying a consent choice presses once, records it as unveily's own, and r
   assert.equal(consent.choice.via, "unveily");
 
   const second = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
-  runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: second.options[1].id });
+  runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: second.options[1].id, kind: second.options[1].kind });
   assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "necessary_only");
   const third = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
-  runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: third.options[2].id });
+  runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: third.options[2].id, kind: third.options[2].kind });
   assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "accepted");
 });
 

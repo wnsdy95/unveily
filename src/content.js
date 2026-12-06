@@ -1352,9 +1352,13 @@
     return element && isPressable(element, consentScanContext()) ? element : null;
   }
 
-  function applyConsentChoice(optionId) {
+  // `expectedKind` is the kind the popup showed for this id. Ids are positions
+  // in the latest read, so after the banner changes the same id can name
+  // another button: a different kind is never pressed.
+  function applyConsentChoice(optionId, expectedKind) {
     const entry = typeof optionId === "string" ? consentOptionElements.get(optionId) : undefined;
     if (!entry || entry.link) return { ok: false, code: "NOT_FOUND" };
+    if (entry.kind !== expectedKind) return { ok: false, code: "STALE" };
     const element = liveConsentElement(entry);
     // A button whose wording changed since it was listed is not the one the
     // popup showed.
@@ -1715,7 +1719,7 @@
     }
 
     if (message?.type === "APPLY_CONSENT_CHOICE") {
-      sendResponse(applyConsentChoice(message.optionId));
+      sendResponse(applyConsentChoice(message.optionId, message.kind));
       return false;
     }
 
