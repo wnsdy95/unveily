@@ -1610,7 +1610,21 @@ test("the worker answers the page badge's picture request with the packaged WebP
     assert.equal(off.ok, false);
     assert.equal(off.dataUrl, undefined);
     await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
+    // A site the user left out never shows the badge, so it gets no picture.
+    const settings = (value) => {
+      mock.localData.observationSettings = value;
+      for (const listener of mock.chrome.storage.onChanged.listeners) listener({ observationSettings: { newValue: value } }, "local");
+    };
+    settings({ enabled: true, excludedOrigins: [new URL(tab.url).origin] });
+    await flushBackgroundWork();
+    const leftOut = await sendRuntimeMessageFromSender(onMessage, { type: "GET_MASCOT_IMAGE", state: "medium" }, contentSender);
+    assert.equal(leftOut.ok, false);
+    assert.equal(leftOut.dataUrl, undefined);
+    settings({ enabled: true, excludedOrigins: [] });
+    await flushBackgroundWork();
     assert.equal(reads.length, 1, "nothing is read for a refused request");
+    const back = await sendRuntimeMessageFromSender(onMessage, { type: "GET_MASCOT_IMAGE", state: "medium" }, contentSender);
+    assert.equal(back.ok, true, "let back in, it gets its picture again");
   } finally {
     globalThis.fetch = originalFetch;
     await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });

@@ -34,13 +34,6 @@
     medium: Object.freeze({ mark: "!", color: "#f2a516", shape: "round", messageKey: "companionCautionRisk" }),
     high: Object.freeze({ mark: "!", color: "#e5484d", shape: "round", messageKey: "companionHighRisk" })
   });
-  // Where unveily is not looking, a small grey sign says so; "unknown",
-  // "analyzing" and a result that can't be loaded show the mascot alone.
-  const STATUS_MARKS = Object.freeze({
-    paused: "Ⅱ",
-    excluded: "×",
-    unsupported: "—"
-  });
   // A short motion when the picture changes; "unknown" stands still.
   const MOTIONS = Object.freeze({
     analyzing: "look",
@@ -52,6 +45,10 @@
   const MASCOT_STATES = new Set(Object.keys(MOTIONS));
   // The page pictures are about 3 KB; a data URL far longer is not one.
   const MAX_DATA_URL_CHARS = 90_000;
+  // A picture the worker could not give is asked for again once after a
+  // moment and on later updates, at most this many times per document.
+  const MAX_IMAGE_ATTEMPTS = 3;
+  const IMAGE_RETRY_MS = 1_500;
   const MASCOT_DATA_URL = /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/;
   const AVAILABLE_STATUSES = new Set(["ready", "available", "complete"]);
   const KNOWN_STATUSES = new Set(Object.keys(STATUS_MESSAGES));
@@ -69,12 +66,14 @@
   let indicator = null;
   let mascot = null;
   let mark = null;
+  let label = null;
   // The picture state shown now, and the one whose picture is in the <img>.
   let shownMascot = "";
   let imageState = "";
   // Pictures the worker sent, by state, for this document only.
   const mascotImages = new Map();
   const pendingImages = new Set();
+  const imageAttempts = new Map();
   // `score` stays in this isolated-world snapshot for the E2E's bookkeeping;
   // it is never shown or spoken.
   const HIDDEN_SNAPSHOT = Object.freeze({
@@ -213,15 +212,22 @@
         width: 22px;
       }
       .mark-none { display: none; }
-      .mark-round, .mark-status { border-radius: 50%; }
-      .mark-status { background: #667085; font-size: 11px; }
+      .mark-round { border-radius: 50%; }
+      /* The white ring is the mark's own border, inside its box: the host's
+         paint containment would cut a ring drawn outside it. */
       .mark-shield {
-        border: 0;
         border-radius: 4px 4px 11px 11px;
-        height: 22px;
-        padding-bottom: 2px;
+        padding-bottom: 1px;
         width: 20px;
-        box-shadow: 0 0 0 2px #fff;
+      }
+      /* Read by screen readers as the live region's text, not shown. */
+      .label {
+        position: absolute;
+        clip-path: inset(50%);
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        white-space: nowrap;
       }
       .motion-look { animation: unveily-look 1s ease-in-out 1; }
       .motion-bob { animation: unveily-bob 1s ease-in-out 1; }
@@ -273,8 +279,14 @@
     const nextMark = document.createElement("span");
     nextMark.className = "mark mark-none";
     nextMark.setAttribute("aria-hidden", "true");
+    // The words a screen reader announces when the level changes: a live
+    // region speaks its text, while a changed aria-label alone is usually
+    // not announced.
+    const nextLabel = document.createElement("span");
+    nextLabel.className = "label";
     nextIndicator.appendChild(nextMascot);
     nextIndicator.appendChild(nextMark);
+    nextIndicator.appendChild(nextLabel);
     nextShadow.append(style, nextIndicator);
 
     host = nextHost;
@@ -282,6 +294,7 @@
     indicator = nextIndicator;
     mascot = nextMascot;
     mark = nextMark;
+    label = nextLabel;
     shownMascot = "";
     imageState = "";
     return nextHost;
@@ -301,6 +314,7 @@
     indicator = null;
     mascot = null;
     mark = null;
+    label = null;
     shownMascot = "";
     imageState = "";
   }
@@ -328,23 +342,37 @@
 
   function requestMascotImage(state) {
     if (mascotImages.has(state) || pendingImages.has(state)) return;
+    const attempts = imageAttempts.get(state) || 0;
+    if (attempts >= MAX_IMAGE_ATTEMPTS) return;
+    imageAttempts.set(state, attempts + 1);
     pendingImages.add(state);
+    const failed = () => {
+      pendingImages.delete(state);
+      // The first failure is tried again once, shortly, if that picture is
+      // still the one shown; later updates may try until the cap.
+      if (attempts === 0 && typeof setTimeout === "function") {
+        setTimeout(() => {
+          if (enabled && shownMascot === state && imageState !== state) requestMascotImage(state);
+        }, IMAGE_RETRY_MS);
+      }
+    };
     try {
       chrome.runtime.sendMessage({ type: "GET_MASCOT_IMAGE", state }, (response) => {
-        pendingImages.delete(state);
         if (
           chrome.runtime.lastError ||
           response?.ok !== true ||
           response.state !== state ||
           !validMascotDataUrl(response.dataUrl)
         ) {
+          failed();
           return;
         }
+        pendingImages.delete(state);
         mascotImages.set(state, response.dataUrl);
         if (enabled) applyMascotImage(state);
       });
     } catch {
-      pendingImages.delete(state);
+      failed();
     }
   }
 
@@ -361,10 +389,13 @@
       setMascotClass("mascot");
       if (mascotImages.has(state)) applyMascotImage(state);
       else requestMascotImage(state);
+    } else if (imageState !== state) {
+      // Still without its picture (the last request failed): try again.
+      requestMascotImage(state);
     }
     mark.textContent = markStyle?.mark || "";
     mark.className = `mark mark-${markStyle?.shape || "none"}`;
-    mark.style.backgroundColor = markStyle?.shape === "status" ? "" : markStyle?.color || "";
+    mark.style.backgroundColor = markStyle?.color || "";
   }
 
   function renderUnavailable(status, labels) {
@@ -372,10 +403,10 @@
     const normalizedStatus = KNOWN_STATUSES.has(status) ? status : "unknown";
     const message = labels?.ariaLabel || t(STATUS_MESSAGES[normalizedStatus]);
     const state = normalizedStatus === "analyzing" ? "analyzing" : "unknown";
-    const statusMark = STATUS_MARKS[normalizedStatus] || "";
-    showMascot(state, statusMark ? { mark: statusMark, shape: "status" } : null);
+    showMascot(state, null);
     indicator.setAttribute("role", "status");
     indicator.setAttribute("aria-label", message);
+    if (label) label.textContent = message;
     currentSnapshot = Object.freeze({
       enabled,
       mounted: host.isConnected,
@@ -385,7 +416,7 @@
       source: "none",
       color: NEUTRAL_COLOR,
       mascot: state,
-      mark: statusMark,
+      mark: "",
       image: imageState,
       role: "status",
       ariaLabel: message,
@@ -417,6 +448,7 @@
     showMascot(level, levelMark);
     indicator.setAttribute("role", "status");
     indicator.setAttribute("aria-label", ariaLabel);
+    if (label) label.textContent = ariaLabel;
     currentSnapshot = Object.freeze({
       enabled,
       mounted: host.isConnected,

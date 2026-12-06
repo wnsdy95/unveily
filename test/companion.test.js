@@ -197,11 +197,17 @@ function executeOverlay({
     },
     runtime
   };
+  // Timers the tests run by hand (the picture retry).
+  const timers = [];
   const sandbox = {
     addEventListener(type, listener) {
       const registered = windowListeners.get(type) || [];
       registered.push(listener);
       windowListeners.set(type, registered);
+    },
+    setTimeout(callback, delay) {
+      timers.push({ callback, delay });
+      return timers.length;
     },
     chrome,
     document,
@@ -219,6 +225,10 @@ function executeOverlay({
     requests,
     imageRequests,
     heldImageAnswers,
+    timers,
+    runTimers() {
+      for (const timer of timers.splice(0)) timer.callback();
+    },
     sandbox,
     dispatch(message, sender = { id: runtime.id }) {
       let response;
@@ -263,7 +273,12 @@ function fakeDataUrl(state) {
 // indicator holds the mascot picture and its corner mark.
 function badgeParts(harness) {
   const indicator = overlayHost(harness)?.closedShadow?.children[1] || null;
-  return { indicator, mascot: indicator?.children[0] || null, mark: indicator?.children[1] || null };
+  return {
+    indicator,
+    mascot: indicator?.children[0] || null,
+    mark: indicator?.children[1] || null,
+    label: indicator?.children[2] || null
+  };
 }
 
 test("is a top-frame, display-only classic content script with a closed shadow root", () => {
@@ -357,7 +372,7 @@ test("shows the level as the mascot with its corner mark, never a number", () =>
     assert.match(snapshot.ariaLabel, { low: /Low/, medium: /Caution/, high: /High/ }[level]);
 
     const { indicator, mascot, mark } = badgeParts(harness);
-    assert.equal(indicator.children.length, 2);
+    assert.equal(indicator.children.length, 3, "picture, mark and spoken label");
     assert.equal(mascot.tagName, "IMG");
     assert.equal(mascot.getAttribute("alt"), "", "the picture is decorative; the status carries the words");
     assert.equal(mascot.getAttribute("width"), "48");
@@ -368,10 +383,23 @@ test("shows the level as the mascot with its corner mark, never a number", () =>
     assert.equal(mark.textContent, LEVEL_MARKS[level].mark);
     assert.equal(mark.className, `mark mark-${LEVEL_MARKS[level].shape}`);
     assert.equal(mark.style.backgroundColor, LEVEL_MARKS[level].color);
+    // The live region's text, so a level change is announced (an
+    // aria-label change alone generally is not).
+    const label = badgeParts(harness).label;
+    assert.equal(label.tagName, "SPAN");
+    assert.equal(label.className, "label");
+    assert.equal(label.getAttribute("aria-hidden"), null);
+    assert.equal(label.textContent, snapshot.ariaLabel, `score ${score}`);
   }
 
-  const { indicator } = badgeParts(harness);
-  assert.equal(indicator.textContent, "", "no word or number is written on the badge itself");
+  // What the badge holds as text: the decorative mark (hidden from screen
+  // readers) and the spoken label, the same words as its name. No number.
+  const { indicator, mascot, mark, label } = badgeParts(harness);
+  assert.equal(indicator.children.length, 3);
+  assert.equal(mascot.textContent, "");
+  assert.equal(mark.textContent, "!");
+  assert.equal(label.textContent, indicator.getAttribute("aria-label"));
+  assert.doesNotMatch(label.textContent, /\d/);
   assert.equal(indicator.getAttribute("role"), "status");
   for (const attribute of ["aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext"]) {
     assert.equal(indicator.getAttribute(attribute), null, attribute);
@@ -473,6 +501,44 @@ test("a late or malformed picture answer never shows the wrong picture", () => {
   assert.equal(harness.imageRequests.length, 2);
 });
 
+test("a picture that failed is asked for again once after a moment and on the next update, at most three times", () => {
+  const answers = [];
+  const harness = executeOverlay({
+    initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(90) },
+    imageAnswer: (message) => answers.shift()?.(message) ?? { ok: false }
+  });
+  assert.deepEqual(harness.imageRequests.map((request) => request.state), ["high"]);
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), null);
+  // One timed retry is scheduled, short and bounded.
+  assert.equal(harness.timers.length, 1);
+  assert.ok(harness.timers[0].delay >= 500 && harness.timers[0].delay <= 5_000, String(harness.timers[0].delay));
+  harness.runTimers();
+  assert.deepEqual(harness.imageRequests.map((request) => request.state), ["high", "high"]);
+  assert.equal(harness.timers.length, 0, "the timed retry happens once");
+  // The next update for the same state tries a last time, and it works.
+  answers.push((message) => ({ ok: true, state: message.state, dataUrl: fakeDataUrl(message.state) }));
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(95) });
+  assert.equal(harness.imageRequests.length, 3);
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), fakeDataUrl("high"));
+  assert.equal(badgeParts(harness).mascot.className, "mascot motion-shake");
+
+  // A picture that keeps failing stops after three tries.
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 3, state: readyState(10) });
+  harness.runTimers();
+  for (let revision = 4; revision < 10; revision += 1) {
+    harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision, state: readyState(10) });
+    harness.runTimers();
+  }
+  assert.equal(harness.imageRequests.filter((request) => request.state === "low").length, 3);
+  // A timed retry for a state no longer shown does nothing.
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 20, state: { status: "analyzing", level: "analyzing", score: null, source: "none" } });
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 21, state: readyState(50) });
+  const before = harness.imageRequests.length;
+  harness.runTimers();
+  assert.equal(harness.imageRequests.filter((request) => request.state === "analyzing").length, 1, "analyzing is no longer shown");
+  assert.ok(harness.imageRequests.length - before <= 1);
+});
+
 test("a level change plays a short motion (look, bob, tilt, shake) that a redraw does not restart", () => {
   const harness = executeOverlay({
     initialResponse: { ok: true, enabled: true, revision: 1, state: { status: "analyzing", level: "analyzing", score: null, source: "none" } }
@@ -510,6 +576,16 @@ test("the badge's styles size the mascot at 48 px, define each motion for about 
     assert.match(css, new RegExp(`@keyframes unveily-${motion}\\s*\\{`), motion);
   }
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.mascot\s*\{\s*animation:\s*none !important;/);
+  // The spoken label is visually hidden, not hidden from screen readers.
+  assert.match(css, /\.label\s*\{[^}]*position:\s*absolute;[^}]*clip-path:\s*inset\(50%\);[^}]*width:\s*1px;/);
+  assert.doesNotMatch(css, /\.label\s*\{[^}]*display:\s*none/);
+  // Every mark, the shield included, draws its white ring inside its own
+  // box, so the host's paint containment never cuts it.
+  const shield = /\.mark-shield\s*\{([^}]*)\}/.exec(css)?.[1] || "";
+  assert.ok(shield, "the shield has its own rule");
+  assert.doesNotMatch(shield, /box-shadow|border:\s*0/);
+  assert.match(/\.mark\s*\{([^}]*)\}/.exec(css)?.[1] || "", /border:\s*2px solid #fff;[^}]*box-sizing:\s*border-box;/);
+  assert.doesNotMatch(css, /mark-status|Ⅱ|×|—/, "no grey status signs");
   // Only DOM calls build it: no HTML strings, no page-visible attributes.
   assert.doesNotMatch(overlaySource, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   assert.doesNotMatch(overlaySource, /web_accessible|getURL\(/);
@@ -544,13 +620,16 @@ test("shows analyzing and unavailable states without pretending they are numeric
   assert.equal(snapshot.mascot, "unknown");
   assert.equal(snapshot.mark, "");
   assert.equal(snapshot.color, "#667085");
-  // Where unveily is not looking, a small grey sign says so.
-  for (const [status, mark] of [["paused", "Ⅱ"], ["excluded", "×"], ["unsupported", "—"]]) {
+  assert.equal(badgeParts(harness).label.textContent, snapshot.ariaLabel, "the unavailable words are spoken too");
+  // Where unveily is not looking, the mascot shows no mark; the words say why.
+  for (const status of ["paused", "excluded", "unsupported"]) {
     harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 3 + ["paused", "excluded", "unsupported"].indexOf(status), state: { status, level: "unknown", score: null, source: "none" } });
     snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
     assert.equal(snapshot.mascot, "unknown", status);
-    assert.equal(snapshot.mark, mark, status);
-    assert.equal(badgeParts(harness).mark.className, "mark mark-status", status);
+    assert.equal(snapshot.mark, "", status);
+    assert.equal(badgeParts(harness).mark.className, "mark mark-none", status);
+    assert.equal(badgeParts(harness).mark.textContent, "", status);
+    assert.equal(badgeParts(harness).label.textContent, snapshot.ariaLabel, status);
   }
   const indicator = overlayHost(harness).closedShadow.children[1];
   assert.equal(indicator.getAttribute("aria-valuenow"), null);
