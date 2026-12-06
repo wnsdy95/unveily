@@ -105,7 +105,7 @@ test("the store listing describes the new flow in both languages and keeps the o
   assert.match(storeGuide, /사이트를 운영하신다면/);
   assert.match(storeGuide, /Release checklist/);
   assert.match(storeGuide, /gh api markdown/);
-  for (const permission of manifest.permissions) {
+  for (const permission of [...manifest.permissions, ...(manifest.optional_permissions || [])]) {
     assert.ok(storeGuide.includes(`\`${permission}\``), `store guide justifies ${permission}`);
   }
 });
@@ -248,4 +248,40 @@ test("the store guide's host-permission and data-usage text name the sister doma
   const dataUsage = storeGuide.split("\n").find((line) => line.startsWith("**Data usage.**"));
   assert.doesNotMatch(dataUsage, /go to that site and/);
   assert.match(dataUsage, /own domain or a listed sister domain/);
+});
+
+// Final review: what the privacy policy and the store kit promise about
+// cookie blocking, the permission and the discovery budget.
+test("the privacy policy names the protected domains, the release control and the 60-second pending press", () => {
+  const blocking = privacy.split("\n").find((line) => line.startsWith("**Ad-cookie blocking.**"));
+  assert.ok(blocking);
+  assert.match(blocking, /fixed list of login, payment, captcha and CDN domains/);
+  assert.match(blocking, /daum\.net/);
+  assert.match(blocking, /Facebook login button, may stop working/);
+  assert.match(blocking, /undoing the site brings them back/);
+  assert.match(blocking, /custom company rules/);
+  assert.match(blocking, /"Release permission"/);
+  assert.doesNotMatch(blocking, /extensions page|withdraw/);
+  const session = privacy.split("\n").find((line) => line.startsWith("`chrome.storage.session` is used"));
+  assert.match(session, /60 seconds/);
+  assert.doesNotMatch(privacy, /Usercentrics/);
+  const discovery = privacy.split("\n").find((line) => line.startsWith("**Document discovery"));
+  assert.match(discovery, /up to 21 requests per site address, at most once per 30 minutes/);
+  assert.doesNotMatch(discovery, /\b15 requests/);
+  assert.match(discovery, /about 20 seconds/);
+  assert.match(discovery, /per site address \(host\)/);
+});
+
+test("the store kit states the discovery budget as up to 21 requests per site address, at most once per 30 minutes", () => {
+  const hostRow = storeGuide.split("\n").find((line) => line.startsWith("| Host permissions"));
+  const dataUsage = storeGuide.split("\n").find((line) => line.startsWith("**Data usage.**"));
+  for (const text of [hostRow, dataUsage]) {
+    assert.match(text, /up to 21 requests per site address, at most once per 30 minutes/);
+    assert.doesNotMatch(text, /a few requests|at most a few/);
+  }
+  assert.match(storeGuide, /사이트 주소당 최대 21번, 30분에 한 번까지/);
+  assert.match(storeGuide, /up to 21 requests per site address, at most once per 30 minutes\), and re-checking/);
+  assert.doesNotMatch(storeGuide, /\b15 (?:requests )?per site|최대 15번/);
+  assert.doesNotMatch(storeGuide, /사이트당 몇 번뿐/);
+  assert.match(storeGuide, /"Release permission" button lifts every block/);
 });

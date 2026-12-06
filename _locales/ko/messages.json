@@ -1,6 +1,6 @@
 {
   "appName": { "message": "unveily" },
-  "appDescription": { "message": "기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고, 개인정보·약관 위험을 로컬에서 판정해 알려 줘요." },
+  "appDescription": { "message": "웹사이트가 내 정보를 어떻게 다루는지 약관·개인정보처리방침과 실제 활동으로 보여 주고, 그 사이트의 쿠키 선택을 하거나 바꿀 수 있게 해 줘요." },
   "actionTitle": { "message": "unveily" },
   "enableCompanionOverlay": { "message": "페이지 위험도 배지 켜기" },
   "disableCompanionOverlay": { "message": "페이지 위험도 배지 끄기" },

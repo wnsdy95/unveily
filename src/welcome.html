@@ -10,8 +10,7 @@
     <main class="page">
       <header class="page-header">
         <div class="brand">
-          <img class="brand-icon" src="../icons/icon-48.png" alt="" width="28" height="28">
-          <span>unveily</span>
+          <img class="brand-logo" src="./brand/logo-wordmark.svg" alt="unveily" width="112" height="28">
         </div>
         <label class="language-field">
           <span data-i18n="languageLabel">언어</span>
@@ -96,18 +95,51 @@
               <li><span class="level-pill level-unknown" data-i18n="verdictLevel_unknown">판단 보류</span><span data-i18n="welcomeLevelMeaning_unknown">안전하다는 뜻은 아니에요</span></li>
             </ul>
           </li>
+          <li class="step" id="cookieStep">
+            <div class="illustration" aria-hidden="true">
+              <div class="mock-banner">
+                <svg class="mock-cookie" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M12 3a9 9 0 1 0 9 9 4 4 0 0 1-4-4 4 4 0 0 1-5-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="9" cy="11" r="1.2" fill="currentColor"/><circle cx="14" cy="15" r="1.2" fill="currentColor"/></svg>
+                <span class="mock-line wide"></span>
+                <span class="mock-line short"></span>
+                <span class="mock-banner-buttons">
+                  <span class="mock-choice refuse"></span>
+                  <span class="mock-choice"></span>
+                </span>
+              </div>
+            </div>
+            <span class="step-number" aria-hidden="true">4</span>
+            <h3 data-i18n="welcomeStep4Title">쿠키 선택</h3>
+            <p data-i18n="welcomeStep4Detail">켜면 쿠키 배너가 뜰 때 그 사이트가 직접 만든 ‘거절’ 버튼을 대신 눌러 줘요. 거절이 분명할 때만 누르고, 동의는 절대 누르지 않아요. 처음에는 꺼져 있고, 설정에서 언제든 바꿀 수 있어요.</p>
+            <label class="switch-row">
+              <span data-i18n="welcomeStep4Toggle">앞으로 쿠키 배너에서 자동으로 거절</span>
+              <input id="consentAutoReject" class="switch" type="checkbox" role="switch">
+            </label>
+            <p data-i18n="welcomeStep4BlockDetail">팝업에서 그 사이트의 광고 회사 쿠키를 막을 수도 있어요. 아래를 켜면 페이지를 열 때마다 자동으로 막아요. 켤 때 Chrome이 권한을 물어보고, 요청 자체는 막지 않아요. 처음에는 꺼져 있어요.</p>
+            <label class="switch-row">
+              <span data-i18n="welcomeStep4BlockToggle">광고 회사 쿠키 자동 차단</span>
+              <input id="cookieBlockAuto" class="switch" type="checkbox" role="switch">
+            </label>
+          </li>
         </ol>
       </section>
 
       <div class="columns">
         <section class="card" aria-labelledby="badgeTitle">
           <h2 id="badgeTitle" class="card-title" data-i18n="welcomeBadgeTitle">도구 모음 아이콘의 표시</h2>
-          <p class="card-text" data-i18n="welcomeBadgeIntro">unveily가 살펴본 페이지에서는 아이콘 위에 결과가 작게 떠요.</p>
+          <p class="card-text" data-i18n="welcomeBadgeIntro">unveily가 살펴본 페이지에서는 도구 모음의 unveily 캐릭터가 표정과 오른쪽 아래 표시로 결과를 알려 줘요.</p>
           <ul id="badgeLegend" class="legend">
-            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-low">OK</span></span><span data-i18n="verdictLevel_low">낮음</span></li>
-            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-medium">!</span></span><span data-i18n="verdictLevel_medium">주의</span></li>
-            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-high">!!</span></span><span data-i18n="verdictLevel_high">높음</span></li>
-            <li><span class="toolbar-icon"><img src="../icons/icon-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-unknown">?</span></span><span data-i18n="verdictLevel_unknown">판단 보류</span></li>
+            <li><img class="toolbar-mascot" src="./brand/legend/low.png" alt="" width="32" height="32"><span class="legend-text"><span class="legend-mark" data-i18n="welcomeMark_low">웃는 얼굴 + 초록 ✓</span><span class="legend-level" data-i18n="verdictLevel_low">낮음</span></span></li>
+            <li><img class="toolbar-mascot" src="./brand/legend/medium.png" alt="" width="32" height="32"><span class="legend-text"><span class="legend-mark" data-i18n="welcomeMark_medium">놀란 얼굴 + 노란 !</span><span class="legend-level" data-i18n="verdictLevel_medium">주의</span></span></li>
+            <li><img class="toolbar-mascot" src="./brand/legend/high.png" alt="" width="32" height="32"><span class="legend-text"><span class="legend-mark" data-i18n="welcomeMark_high">당황한 얼굴 + 빨간 !</span><span class="legend-level" data-i18n="verdictLevel_high">높음</span></span></li>
+            <li><img class="toolbar-mascot" src="./brand/legend/unknown.png" alt="" width="32" height="32"><span class="legend-text"><span class="legend-mark" data-i18n="welcomeMark_unknown">회색 ?</span><span class="legend-level" data-i18n="verdictLevel_unknown">판단 보류</span></span></li>
+            <li><img class="toolbar-mascot" src="./brand/legend/analyzing.png" alt="" width="32" height="32"><span class="legend-text"><span class="legend-mark" data-i18n="welcomeMark_analyzing">표시 없음</span><span class="legend-level" data-i18n="welcomeLevel_analyzing">살펴보는 중</span></span></li>
+          </ul>
+          <p class="card-text logo-note" data-i18n="welcomeBadgeLogoNote">설정에서 페이지 배지를 켜면 캐릭터는 웹페이지 왼쪽 아래에 나오고, 도구 모음에는 unveily 로고와 OK, !, !!, ?가 떠요.</p>
+          <ul id="logoLegend" class="legend logo-legend">
+            <li><span class="toolbar-icon"><img src="./brand/toolbar/logo-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-low">OK</span></span><span data-i18n="verdictLevel_low">낮음</span></li>
+            <li><span class="toolbar-icon"><img src="./brand/toolbar/logo-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-medium">!</span></span><span data-i18n="verdictLevel_medium">주의</span></li>
+            <li><span class="toolbar-icon"><img src="./brand/toolbar/logo-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-high">!!</span></span><span data-i18n="verdictLevel_high">높음</span></li>
+            <li><span class="toolbar-icon"><img src="./brand/toolbar/logo-32.png" alt="" width="24" height="24"><span class="toolbar-badge badge-unknown">?</span></span><span data-i18n="verdictLevel_unknown">판단 보류</span></li>
           </ul>
         </section>
 

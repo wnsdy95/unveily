@@ -11,11 +11,17 @@ import {
   loadPolicySnapshots
 } from "./policySnapshots.js";
 import {
+  COOKIE_BLOCK_AUTO_KEY,
+  loadConsentAutoReject,
+  loadCookieBlockAuto,
   loadObservationSettings,
+  saveConsentAutoReject,
+  saveCookieBlockAuto,
   OBSERVATION_SETTINGS_VALIDATION_ERRORS,
   saveObservationSettings,
   validateObservationSettingsInput
 } from "./observationSettings.js";
+import { COOKIE_BLOCK_RULES_KEY, MAX_COOKIE_BLOCK_SITES } from "./cookieBlocks.js";
 import {
   applyI18n,
   applyI18nWithoutStorage,
@@ -27,6 +33,7 @@ import {
 } from "./i18n.js";
 import { vendorCategoryLabelKey, vendorRoleLabelKey } from "./vendorRules.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
+import { recordReducedMotion, reducedMotionQuery } from "./motionPreference.js";
 
 const ruleForm = document.querySelector("#ruleForm");
 const ruleId = document.querySelector("#ruleId");
@@ -43,6 +50,11 @@ const observationEnabled = document.querySelector("#observationEnabled");
 const excludedOrigins = document.querySelector("#excludedOrigins");
 const saveObservationSettingsButton = document.querySelector("#saveObservationSettingsButton");
 const overlayToggle = document.querySelector("#companionOverlayEnabled");
+const consentAutoRejectToggle = document.querySelector("#consentAutoReject");
+const cookieBlockAutoToggle = document.querySelector("#cookieBlockAuto");
+const cookieBlockList = document.querySelector("#cookieBlockList");
+const cookieBlockClearAllButton = document.querySelector("#cookieBlockClearAll");
+const cookieBlockReleaseButton = document.querySelector("#cookieBlockReleasePermission");
 const checkPoliciesButton = document.querySelector("#checkPoliciesButton");
 const siteAuditLink = document.querySelector("#siteAuditLink");
 
@@ -53,6 +65,11 @@ let policyCheckHealth = {};
 // unfinished edit of the excluded-site list.
 let savedObservationSettings = { enabled: true, excludedOrigins: [] };
 let overlayBusy = false;
+let consentAutoRejectBusy = false;
+let cookieBlockAutoBusy = false;
+// The worker's list of blocked sites, newest first; null when it can't be read.
+let cookieBlockSites = [];
+let cookieBlockListGeneration = 0;
 
 const RISK_LEVELS = new Set(["low", "medium", "high", "unknown"]);
 // Policy sections a custom rule can expect, named by this page's own labels.
@@ -64,6 +81,15 @@ const SECTION_LABEL_KEYS = {
   third_party: "thirdParty",
   overseas_transfer: "overseasTransfer"
 };
+
+// Who blocked a site's ad-company cookies: the user's press, or automatic mode.
+const COOKIE_BLOCK_VIA_LABEL_KEYS = {
+  button: "settingsCookieBlockVia_button",
+  auto: "settingsCookieBlockVia_auto"
+};
+// Chrome's optional permission behind the block (design 2026-12-06 §4).
+const CONTENT_SETTINGS_PERMISSION = Object.freeze({ permissions: ["contentSettings"] });
+const MAX_SITE_CHARS = 253;
 
 const POLICY_HEALTH_ERROR_MESSAGE_KEYS = {
   network: "policyCheckErrorNetwork",
@@ -288,6 +314,7 @@ async function handleLanguageChange(event) {
   updateSiteAuditLink();
   renderRules();
   renderSnapshots();
+  renderCookieBlockList();
   setStatus(t("statusLanguageUpdated"));
 }
 
@@ -391,6 +418,213 @@ async function handleOverlayChange() {
   overlayToggle.disabled = false;
 }
 
+// --- Cookie choices ---------------------------------------------------------------
+
+// Off and unavailable until the saved choice is read.
+async function loadConsentAutoRejectControl() {
+  consentAutoRejectToggle.checked = false;
+  consentAutoRejectToggle.disabled = true;
+  try {
+    consentAutoRejectToggle.checked = await loadConsentAutoReject();
+    consentAutoRejectToggle.disabled = false;
+  } catch {
+    // Left off when the saved choice can't be read safely.
+  }
+}
+
+async function handleConsentAutoRejectChange() {
+  if (consentAutoRejectBusy) return;
+  const enabled = consentAutoRejectToggle.checked === true;
+  consentAutoRejectBusy = true;
+  consentAutoRejectToggle.disabled = true;
+  try {
+    await saveConsentAutoReject(enabled);
+    setStatus(t(enabled ? "statusConsentAutoRejectOn" : "statusConsentAutoRejectOff"));
+  } catch {
+    consentAutoRejectToggle.checked = !enabled;
+    setStatus(t("statusConsentAutoRejectFailed"), true);
+  }
+  consentAutoRejectBusy = false;
+  consentAutoRejectToggle.disabled = false;
+}
+
+// --- Ad-cookie blocking (design 2026-12-06 §4) ------------------------------------
+
+// Chrome shows its permission prompt only within the click, so this is
+// called before anything in the click handler is awaited.
+function requestContentSettingsPermission() {
+  try {
+    return Promise.resolve(chrome.permissions.request(CONTENT_SETTINGS_PERMISSION)).then(
+      (granted) => granted === true,
+      () => false
+    );
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
+async function hasContentSettingsPermission() {
+  try {
+    return (await chrome.permissions.contains(CONTENT_SETTINGS_PERMISSION)) === true;
+  } catch {
+    return false;
+  }
+}
+
+// On only when saved on and Chrome still grants the permission; off and
+// unavailable until both are read.
+async function loadCookieBlockAutoControl() {
+  cookieBlockAutoToggle.checked = false;
+  cookieBlockAutoToggle.disabled = true;
+  try {
+    const [saved, permitted] = await Promise.all([loadCookieBlockAuto(), hasContentSettingsPermission()]);
+    cookieBlockAutoToggle.checked = saved && permitted;
+    cookieBlockAutoToggle.disabled = false;
+  } catch {
+    // Left off when the saved choice can't be read safely.
+  }
+}
+
+// Turning it on asks Chrome for the permission first; refused, the switch
+// goes back off. Turning it off asks nothing.
+async function handleCookieBlockAutoChange() {
+  if (cookieBlockAutoBusy) return;
+  const enabled = cookieBlockAutoToggle.checked === true;
+  const permitted = enabled ? requestContentSettingsPermission() : Promise.resolve(true);
+  cookieBlockAutoBusy = true;
+  cookieBlockAutoToggle.disabled = true;
+  try {
+    if (await permitted) {
+      await saveCookieBlockAuto(enabled);
+      setStatus(t(enabled ? "statusCookieBlockAutoOn" : "statusCookieBlockAutoOff"));
+      if (enabled) await loadCookieBlockPermissionControl();
+    } else {
+      cookieBlockAutoToggle.checked = false;
+      setStatus(t("cookieBlockNeedsPermission"), true);
+    }
+  } catch {
+    cookieBlockAutoToggle.checked = !enabled;
+    setStatus(t("statusCookieBlockAutoFailed"), true);
+  }
+  cookieBlockAutoBusy = false;
+  cookieBlockAutoToggle.disabled = false;
+}
+
+// The worker's LIST_COOKIE_BLOCKS answer, kept only in its known shape.
+function readCookieBlockSites(response) {
+  if (response?.ok !== true || !Array.isArray(response.sites)) return null;
+  return response.sites
+    .slice(0, MAX_COOKIE_BLOCK_SITES)
+    .filter((entry) => typeof entry?.site === "string" && entry.site.length > 0 && entry.site.length <= MAX_SITE_CHARS);
+}
+
+function cookieBlockRow(entry) {
+  const count = Number.isInteger(entry.count) && entry.count > 0 ? entry.count : 1;
+  const via = t(COOKIE_BLOCK_VIA_LABEL_KEYS[entry.via] || COOKIE_BLOCK_VIA_LABEL_KEYS.button);
+  return `
+        <article class="item">
+          <div class="item-text">
+            <strong>${escapeHtml(entry.site)}</strong>
+            <span>${escapeHtml(t("settingsCookieBlockSiteDetail", [String(count), via, formatDateTime(entry.at)]))}</span>
+          </div>
+          <div class="item-actions">
+            <button type="button" data-action="unblock-site" data-site="${escapeHtml(entry.site)}" aria-label="${escapeHtml(t("settingsCookieBlockRemoveLabel", [entry.site]))}" class="button secondary small">${escapeHtml(t("settingsCookieBlockRemove"))}</button>
+          </div>
+        </article>
+      `;
+}
+
+function renderCookieBlockList() {
+  cookieBlockClearAllButton.hidden = !(cookieBlockSites?.length > 0);
+  if (!cookieBlockSites || cookieBlockSites.length === 0) {
+    const key = cookieBlockSites ? "cookieBlockListEmpty" : "cookieBlockListFailed";
+    cookieBlockList.innerHTML = `<p class="empty">${escapeHtml(t(key))}</p>`;
+    return;
+  }
+  cookieBlockList.innerHTML = cookieBlockSites.map(cookieBlockRow).join("");
+}
+
+// Only the newest read is shown when reads overlap.
+async function loadCookieBlockList() {
+  const generation = ++cookieBlockListGeneration;
+  let sites;
+  try {
+    sites = readCookieBlockSites(await chrome.runtime.sendMessage({ type: "LIST_COOKIE_BLOCKS" }));
+  } catch {
+    sites = null;
+  }
+  if (generation !== cookieBlockListGeneration) return;
+  cookieBlockSites = sites;
+  renderCookieBlockList();
+}
+
+async function handleCookieBlockListClick(event) {
+  const button = event.target.closest("button[data-action='unblock-site']");
+  if (!button) return;
+  const site = button.dataset.site;
+  button.disabled = true;
+  let response = null;
+  try {
+    response = await chrome.runtime.sendMessage({ type: "UNBLOCK_AD_COOKIES", site });
+  } catch {
+    // Reported below.
+  }
+  if (response?.ok === true) setStatus(t("statusCookieBlockRemoved", [site]));
+  else setStatus(t("cookieBlockUndoFailed"), true);
+  await loadCookieBlockList();
+}
+
+async function handleCookieBlockClearAll() {
+  if (!globalThis.confirm(t("confirmCookieBlockClearAll"))) return;
+  cookieBlockClearAllButton.disabled = true;
+  let response = null;
+  try {
+    response = await chrome.runtime.sendMessage({ type: "UNBLOCK_ALL_AD_COOKIES" });
+  } catch {
+    // Reported below.
+  }
+  if (response?.ok === true) setStatus(t("statusCookieBlockClearedAll"));
+  else setStatus(t("cookieBlockUndoFailed"), true);
+  cookieBlockClearAllButton.disabled = false;
+  await loadCookieBlockList();
+}
+
+// Ruling R-FR3: Chrome's own pages may offer no way to take back an optional
+// permission, so settings does, while it is granted. Automatic blocking is
+// turned off first, so no automatic block lands in between (ruling R-FR7);
+// then every block is lifted (Chrome's rules can only be cleared while the
+// permission is held), and the permission is given back; the worker then
+// forgets the list.
+async function loadCookieBlockPermissionControl() {
+  cookieBlockReleaseButton.hidden = !(await hasContentSettingsPermission());
+}
+
+async function handleCookieBlockReleasePermission() {
+  if (!globalThis.confirm(t("confirmCookieBlockReleasePermission"))) return;
+  cookieBlockReleaseButton.disabled = true;
+  let released = false;
+  try {
+    await saveCookieBlockAuto(false);
+    cookieBlockAutoToggle.checked = false;
+    const cleared = await chrome.runtime.sendMessage({ type: "UNBLOCK_ALL_AD_COOKIES" });
+    if (cleared?.ok === true) released = (await chrome.permissions.remove(CONTENT_SETTINGS_PERMISSION)) === true;
+  } catch {
+    released = false;
+  }
+  setStatus(t(released ? "statusCookieBlockPermissionReleased" : "statusCookieBlockPermissionReleaseFailed"), !released);
+  cookieBlockReleaseButton.disabled = false;
+  await loadCookieBlockPermissionControl();
+  await loadCookieBlockList();
+}
+
+// A site blocked from the popup or automatically, or the switch turned off
+// when Chrome's permission is taken back, shows here at once.
+function handleStorageChanged(changes, areaName) {
+  if (areaName !== "local" || !changes) return;
+  if (changes[COOKIE_BLOCK_RULES_KEY]) void loadCookieBlockList();
+  if (changes[COOKIE_BLOCK_AUTO_KEY] && !cookieBlockAutoBusy) void loadCookieBlockAutoControl();
+}
+
 // --- Company rules ----------------------------------------------------------------
 
 async function persistRules(nextRules) {
@@ -476,7 +710,16 @@ function bindOptionsEvents() {
   observationEnabled.addEventListener("change", handleObservationToggle);
   saveObservationSettingsButton.addEventListener("click", persistObservationControls);
   overlayToggle.addEventListener("change", handleOverlayChange);
+  consentAutoRejectToggle.addEventListener("change", handleConsentAutoRejectChange);
+  cookieBlockAutoToggle.addEventListener("change", handleCookieBlockAutoChange);
+  cookieBlockList.addEventListener("click", handleCookieBlockListClick);
+  cookieBlockClearAllButton.addEventListener("click", handleCookieBlockClearAll);
+  cookieBlockReleaseButton.addEventListener("click", handleCookieBlockReleasePermission);
+  // The permission granted from the popup, or taken back, shows here too.
+  chrome.permissions?.onAdded?.addListener?.(() => void loadCookieBlockPermissionControl());
+  chrome.permissions?.onRemoved?.addListener?.(() => void loadCookieBlockPermissionControl());
   checkPoliciesButton.addEventListener("click", checkWatchedPoliciesNow);
+  chrome.storage.onChanged?.addListener?.(handleStorageChanged);
 }
 
 async function startOptions() {
@@ -488,10 +731,17 @@ async function startOptions() {
     observationEnabled.checked = false;
     excludedOrigins.value = "";
     overlayToggle.checked = false;
+    consentAutoRejectToggle.checked = false;
+    cookieBlockAutoToggle.checked = false;
+    cookieBlockClearAllButton.hidden = true;
+    cookieBlockReleaseButton.hidden = true;
     setStatus(t("statusStorageIsolationUnavailable"), true);
     return;
   }
 
+  // The worker can't read media queries; it animates the toolbar icon only
+  // when this setting allows motion.
+  recordReducedMotion(chrome.storage.local, reducedMotionQuery(globalThis));
   try {
     await applyI18n();
     updateSiteAuditLink();
@@ -502,6 +752,10 @@ async function startOptions() {
     setOptionsControlsEnabled(true);
     bindOptionsEvents();
     await loadOverlayPreference();
+    await loadConsentAutoRejectControl();
+    await loadCookieBlockAutoControl();
+    await loadCookieBlockPermissionControl();
+    await loadCookieBlockList();
   } catch {
     setStatus(t("statusStorageFailed"), true);
   }

@@ -1,6 +1,6 @@
 {
   "appName": { "message": "unveily" },
-  "appDescription": { "message": "By default, observes value-free request and cookie metadata on all HTTP(S) sites and rates their privacy and terms risk locally." },
+  "appDescription": { "message": "Shows how a website handles your data (its terms, privacy policy and what it does) and lets you make or change its cookie choices." },
   "actionTitle": { "message": "unveily" },
   "enableCompanionOverlay": { "message": "Turn on the page risk badge" },
   "disableCompanionOverlay": { "message": "Turn off the page risk badge" },

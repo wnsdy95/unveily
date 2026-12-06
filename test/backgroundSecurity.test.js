@@ -1102,6 +1102,57 @@ test("companion overlay messages derive document authority from the top-level co
   }
 });
 
+// The page badge asks the worker for its mascot picture instead of reading a
+// web-accessible file: only this extension's content script in a web page's
+// top frame may ask, and only for one of the five pictures by name.
+test("mascot pictures are given only to this extension's content scripts, by one of five names", () => {
+  const runtimeId = "extension-id";
+  const contentSender = {
+    id: runtimeId,
+    tab: { id: 9, url: "https://example.com/privacy" },
+    frameId: 0,
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://example.com/privacy"
+  };
+  for (const state of ["analyzing", "low", "medium", "high", "unknown"]) {
+    assert.deepEqual(validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state }, contentSender, runtimeId), {
+      ok: true,
+      type: "GET_MASCOT_IMAGE",
+      source: "content",
+      tabId: 9
+    }, state);
+  }
+  assert.equal(
+    validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state: "low" }, { ...contentSender, url: "http://127.0.0.1:8080/", tab: { id: 3 } }, runtimeId).ok,
+    true
+  );
+  for (const state of ["critical", "LOW", "../popup/low", "low.webp", "", null, 1, undefined, ["low"], { toString: () => "low" }]) {
+    assert.equal(validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state }, contentSender, runtimeId).ok, false, String(state));
+  }
+  for (const message of [
+    { type: "GET_MASCOT_IMAGE" },
+    { type: "GET_MASCOT_IMAGE", state: "low", tabId: 9 },
+    { type: "GET_MASCOT_IMAGE", state: "low", path: "src/brand/page/low.webp" }
+  ]) {
+    assert.equal(validateRuntimeMessage(message, contentSender, runtimeId).ok, false, JSON.stringify(message));
+  }
+  for (const sender of [
+    // The popup, the settings page in a tab, another extension, a subframe,
+    // a page that is not a web page, or no sender address.
+    { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` },
+    { id: runtimeId, frameId: 0, tab: { id: 12 }, url: `chrome-extension://${runtimeId}/src/options.html` },
+    { ...contentSender, id: "another-extension" },
+    { ...contentSender, frameId: 2 },
+    { ...contentSender, url: "file:///Users/me/page.html" },
+    { ...contentSender, url: "chrome://settings/" },
+    { ...contentSender, url: undefined },
+    { ...contentSender, url: "not a url" }
+  ]) {
+    assert.equal(validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state: "low" }, sender, runtimeId).ok, false, JSON.stringify(sender));
+  }
+});
+
 test("policy fetching omits credentials, rejects redirects, and enforces content limits", async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {
@@ -1202,6 +1253,158 @@ test("site-document fetch requests come only from extension pages with an exact 
   }
 });
 
+test("site-document discovery requests come only from extension pages with an exact shape", () => {
+  const runtimeId = "extension-id";
+  const popupSender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const request = { type: "DISCOVER_SITE_DOCUMENTS", tabId: 9, documentId: "current-document", kinds: ["privacy", "terms"] };
+  assert.deepEqual(validateRuntimeMessage(request, popupSender, runtimeId), {
+    ok: true,
+    type: "DISCOVER_SITE_DOCUMENTS",
+    source: "extension-page",
+    tabId: 9
+  });
+  assert.equal(validateRuntimeMessage({ ...request, kinds: ["terms"], language: "ko-KR" }, popupSender, runtimeId).ok, true);
+
+  const contentSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 9, url: "https://www.example.com/" },
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://www.example.com/"
+  };
+  for (const sender of [
+    contentSender,
+    { id: runtimeId },
+    { id: runtimeId, url: "https://www.example.com/popup.html" },
+    { id: "other-extension", url: "chrome-extension://other-extension/src/popup.html" }
+  ]) {
+    assert.equal(validateRuntimeMessage(request, sender, runtimeId).ok, false);
+  }
+
+  for (const invalid of [
+    { ...request, tabId: -1 },
+    { ...request, documentId: "" },
+    { ...request, documentId: "x".repeat(129) },
+    { ...request, kinds: [] },
+    { ...request, kinds: "privacy" },
+    { ...request, kinds: ["cookies"] },
+    { ...request, kinds: ["privacy", "privacy"] },
+    { ...request, kinds: ["privacy", "terms", "terms"] },
+    { ...request, language: 42 },
+    { ...request, language: "x".repeat(36) },
+    { ...request, url: "https://www.example.com/" },
+    { type: "DISCOVER_SITE_DOCUMENTS", tabId: 9, documentId: "current-document" }
+  ]) {
+    assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+  }
+});
+
+// Spec §4: the worker reads the tab's own observed requests, so the popup
+// sends no domain list; undoing a site is also open to the settings page (R-P3).
+test("ad-cookie block requests come only from extension pages with an exact shape", () => {
+  const runtimeId = "extension-id";
+  const popupSender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const settingsSender = { id: runtimeId, frameId: 0, tab: { id: 12 }, url: `chrome-extension://${runtimeId}/src/options.html` };
+  const contentSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 9, url: "https://www.example.com/" },
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://www.example.com/"
+  };
+  const otherSenders = [
+    contentSender,
+    { id: runtimeId },
+    { id: runtimeId, url: "https://www.example.com/popup.html" },
+    { id: "other-extension", url: "chrome-extension://other-extension/src/popup.html" }
+  ];
+
+  // QUEUE_AD_COOKIE_BLOCK: sent in the click before Chrome's prompt, which
+  // may close the popup, so the worker can block once the permission is added.
+  for (const type of ["BLOCK_AD_COOKIES", "GET_COOKIE_BLOCK_STATE", "QUEUE_AD_COOKIE_BLOCK"]) {
+    const request = { type, tabId: 9, documentId: "current-document" };
+    assert.deepEqual(validateRuntimeMessage(request, popupSender, runtimeId), {
+      ok: true,
+      type,
+      source: "extension-page",
+      tabId: 9
+    });
+    for (const sender of [...otherSenders, settingsSender]) {
+      assert.equal(validateRuntimeMessage(request, sender, runtimeId).ok, false, `${type} from ${sender.url}`);
+    }
+    for (const invalid of [
+      { ...request, domains: ["criteo.net"] },
+      { ...request, site: "example.com" },
+      { ...request, url: "https://www.example.com/" },
+      { ...request, tabId: -1 },
+      { ...request, tabId: "9" },
+      { ...request, documentId: "" },
+      { ...request, documentId: 7 },
+      { ...request, documentId: "x".repeat(129) },
+      { type, tabId: 9 }
+    ]) {
+      assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+    }
+  }
+
+  const undo = { type: "UNBLOCK_AD_COOKIES", site: "example.com" };
+  for (const sender of [popupSender, settingsSender]) {
+    assert.equal(validateRuntimeMessage(undo, sender, runtimeId).ok, true, sender.url);
+  }
+  for (const sender of otherSenders) {
+    assert.equal(validateRuntimeMessage(undo, sender, runtimeId).ok, false, `undo from ${sender.url}`);
+  }
+  for (const invalid of [
+    { ...undo, tabId: 9 },
+    { ...undo, domains: ["criteo.net"] },
+    { ...undo, site: "" },
+    { ...undo, site: "*.example.com" },
+    { ...undo, site: "localhost" },
+    { ...undo, site: 42 },
+    { ...undo, site: `${"a".repeat(250)}.com` },
+    { type: "UNBLOCK_AD_COOKIES" }
+  ]) {
+    assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+  }
+});
+
+// Ruling R-P3: the blocked-site list, and "모두 해제", belong to the settings
+// page alone: not the popup, the welcome page or any web page.
+test("only the settings page lists the blocked sites or unblocks them all, with nothing else in the message", () => {
+  const runtimeId = "extension-id";
+  const settingsSender = { id: runtimeId, frameId: 0, tab: { id: 12 }, url: `chrome-extension://${runtimeId}/src/options.html` };
+  for (const type of ["LIST_COOKIE_BLOCKS", "UNBLOCK_ALL_AD_COOKIES"]) {
+    assert.deepEqual(validateRuntimeMessage({ type }, settingsSender, runtimeId), { ok: true, type, source: "extension-page" });
+    for (const sender of [
+      { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` },
+      { ...settingsSender, url: `chrome-extension://${runtimeId}/src/popup.html` },
+      { ...settingsSender, url: `chrome-extension://${runtimeId}/src/welcome.html` },
+      { ...settingsSender, url: `chrome-extension://${runtimeId}/src/options.html/extra` },
+      { ...settingsSender, url: "chrome-extension://another-extension/src/options.html" },
+      { ...settingsSender, url: `chrome-extension://user:pass@${runtimeId}/src/options.html` },
+      { ...settingsSender, url: "https://www.example.com/src/options.html" },
+      { ...settingsSender, id: "another-extension" },
+      { ...settingsSender, frameId: 2 },
+      { ...settingsSender, frameId: undefined },
+      {
+        id: runtimeId,
+        frameId: 0,
+        tab: { id: 9, url: "https://www.example.com/" },
+        documentId: "current-document",
+        documentLifecycle: "active",
+        url: "https://www.example.com/"
+      }
+    ]) {
+      assert.equal(validateRuntimeMessage({ type }, sender, runtimeId).ok, false, `${type} from ${sender.url} frame ${sender.frameId}`);
+    }
+    for (const invalid of [{ type, tabId: 12 }, { type, site: "example.com" }, { type, all: true }]) {
+      assert.equal(validateRuntimeMessage(invalid, settingsSender, runtimeId).ok, false, JSON.stringify(invalid));
+    }
+  }
+});
+
 function redirectedResponse(finalUrl, body = "<main>Privacy policy</main>", headers = {}) {
   const response = new Response(body, {
     status: 200,
@@ -1294,6 +1497,41 @@ test("site-document fetches report redirects and never follow them", async () =>
       }
     );
   }
+});
+
+test("a host that gives no answer at all is reported as a network error only where redirects are answers", async () => {
+  const offline = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  await assert.rejects(
+    () => fetchPolicyDocument("https://example.com/", { reportRedirects: true, fetchImpl: offline }),
+    (error) => {
+      assert.equal(error.code, "NETWORK_ERROR");
+      return true;
+    }
+  );
+  // With redirect: "error" a refused redirect rejects the same way, so the
+  // rejection says nothing about the host.
+  await assert.rejects(
+    () => fetchPolicyDocument("https://example.com/", { fetchImpl: offline }),
+    (error) => {
+      assert.equal(error.code, undefined);
+      return true;
+    }
+  );
+  // A timeout stays a timeout.
+  await assert.rejects(
+    () =>
+      fetchPolicyDocument("https://example.com/", {
+        reportRedirects: true,
+        timeoutMs: 1,
+        fetchImpl: (url, options) =>
+          new Promise((resolve, reject) => {
+            options.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+          })
+      }),
+    /timed out/
+  );
 });
 
 test("policy monitoring keeps rejecting every redirect with redirect: error", async () => {

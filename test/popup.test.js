@@ -61,6 +61,16 @@ test("the popup shows the answer first: verdict, areas, actions, and tools behin
   assert.match(popupSource, /startPopup\(\);\s*$/);
 });
 
+test("the popup header shows the unveily logo with its name, and keeps its controls", () => {
+  const header = /<header class="topbar">([\s\S]*?)<\/header>/.exec(popupHtml)?.[1] || "";
+  assert.match(header, /<img class="brand-logo" src="\.\/brand\/logo-wordmark\.svg" alt="unveily" width="88" height="22">/);
+  assert.doesNotMatch(header, /brand-name/, "the plain text title is gone");
+  for (const id of ["siteHost", "settingsButton", "moreMenuButton", "moreMenu"]) assert.match(header, new RegExp(`id="${id}"`), id);
+  const logoRule = /\.brand-logo\s*\{([^}]*)\}/.exec(popupCss)?.[1] || "";
+  const height = Number(/height:\s*(\d+)px/.exec(logoRule)?.[1]);
+  assert.ok(height >= 22 && height <= 24, `logo height ${height}`);
+});
+
 test("analysis runs on open, without remembered modes or a cookie-only analysis", () => {
   assert.doesNotMatch(popupSource, /analysisModePreference|ANALYSIS_MODE_PREFERENCE|analyzeCookies|popup-cookie|mode-button/);
   assert.match(popupSource, /async function startPopup\(\) \{[\s\S]*?await analyzeCurrentPage\(\);\s*\n\}/);

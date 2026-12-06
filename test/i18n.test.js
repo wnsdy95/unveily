@@ -31,18 +31,20 @@ test("provides Chrome i18n manifest messages for Korean and English", () => {
   }
 });
 
-test("manifest descriptions disclose default all-site value-free local observation", () => {
+// Ruling R-FR6: the store summary states the single purpose, how a site
+// handles the user's data and its cookie choices, within 132 characters. The
+// default watching of every site is told in the store description, the
+// welcome page and settings.
+test("manifest descriptions state the single purpose, cookie choices included, within 132 characters", () => {
   const koreanDescription = koMessages.appDescription.message;
   const englishDescription = enMessages.appDescription.message;
 
-  assert.match(koreanDescription, /기본적으로/);
-  assert.match(koreanDescription, /모든 HTTP\(S\) 사이트/);
-  assert.match(koreanDescription, /값 없는 요청·쿠키 메타데이터/);
-  assert.match(koreanDescription, /로컬/);
-  assert.match(englishDescription, /By default/);
-  assert.match(englishDescription, /all HTTP\(S\) sites/);
-  assert.match(englishDescription, /value-free request and cookie metadata/);
-  assert.match(englishDescription, /locally/);
+  assert.match(koreanDescription, /내 정보를 어떻게 다루는지/);
+  assert.match(koreanDescription, /약관·개인정보처리방침/);
+  assert.match(koreanDescription, /쿠키 선택을 하거나 바꿀 수 있게/);
+  assert.match(englishDescription, /handles your data/);
+  assert.match(englishDescription, /terms, privacy policy/);
+  assert.match(englishDescription, /make or change its cookie choices/);
   assert.ok(koreanDescription.length <= 132);
   assert.ok(englishDescription.length <= 132);
 });
@@ -66,14 +68,10 @@ test("localizes the page-badge switch and its trust boundary in plain words", ()
 });
 
 test("localizes the popup entry point for global pause and exact-origin exclusions", () => {
-  assert.match(koMessages.appDescription.message, /기본적으로/);
-  assert.match(koMessages.appDescription.message, /모든 HTTP\(S\) 사이트/);
   assert.equal(koMessages.observationControlsTitle.message, "사이트 활동 살펴보기");
   assert.match(koMessages.observationControlsDescription.message, /끄거나/);
   assert.match(koMessages.observationControlsDescription.message, /사이트를 빼면/);
 
-  assert.match(enMessages.appDescription.message, /By default/);
-  assert.match(enMessages.appDescription.message, /all HTTP\(S\) sites/);
   assert.equal(enMessages.observationControlsTitle.message, "Watch site activity");
   assert.match(enMessages.observationControlsDescription.message, /Turning this off/);
   assert.match(enMessages.observationControlsDescription.message, /leaving a site out/);
@@ -87,7 +85,7 @@ test("falls back to local UI messages outside Chrome", async () => {
 
   assert.equal(t("analyzeCookies"), "쿠키 분석");
   assert.equal(t("enableCompanionOverlay"), "페이지 위험도 배지 켜기");
-  assert.match(t("appDescription"), /모든 HTTP\(S\) 사이트/);
+  assert.match(t("appDescription"), /쿠키 선택/);
   assert.equal(
     t("statusPoliciesChecked", [2, 1, 1, 0]),
     "정책 확인 완료: 2개 확인, 1개 변경, 1개 알림, 0개 실패"
@@ -171,7 +169,7 @@ test("respects manual locale override", async () => {
 
   await setLocalePreference("en");
   assert.equal(t("analyzeCookies"), "Cookie analysis");
-  assert.match(t("appDescription"), /all HTTP\(S\) sites/);
+  assert.match(t("appDescription"), /cookie choices/);
   assert.equal(t("statusPageReadFailed"), "Could not read the current page. Refresh and retry, or use paste analysis.");
   assert.match(t("statusPageChangedDuringAnalysis"), /stale result was discarded/);
   assert.equal(t("observationControlsTitle"), "Watch site activity");
@@ -218,7 +216,7 @@ test("respects manual locale override", async () => {
 
   await setLocalePreference("ko");
   assert.equal(t("analyzeCookies"), "쿠키 분석");
-  assert.match(t("appDescription"), /모든 HTTP\(S\) 사이트/);
+  assert.match(t("appDescription"), /쿠키 선택/);
   assert.match(t("settingsWatchPageText"), /처리방침이나 약관인지 알아보는 데만/);
   assert.match(t("settingsWatchPageText"), /입력하는 칸은 읽지 않아요/);
   assert.match(t("settingsWatchDescription"), /이 브라우저 안에만 남고 다른 곳으로 보내지 않아요/);
@@ -444,8 +442,6 @@ test("Chrome's message files have the same keys in both languages and read plain
   };
   for (const [locale, messages] of [["ko", koMessages], ["en", enMessages]]) {
     for (const [key, { message }] of Object.entries(messages)) {
-      // The store description is rewritten with the store listing (release).
-      if (key === "appDescription") continue;
       assert.doesNotMatch(message, banned[locale], `${locale}:${key} → ${message}`);
       assert.doesNotMatch(message, /\d+\/100|점수/, `${locale}:${key} names a score`);
     }

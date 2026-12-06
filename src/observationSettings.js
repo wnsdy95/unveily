@@ -6,6 +6,52 @@ export const DEFAULT_OBSERVATION_SETTINGS = Object.freeze({
   excludedOrigins: []
 });
 
+// Opt-in: press a cookie banner's own refusal for the user. Content scripts
+// cannot read storage, so the worker passes the value along with the rest of
+// the observation settings.
+export const CONSENT_AUTO_REJECT_KEY = "consentAutoReject";
+
+export function normalizeConsentAutoReject(value) {
+  return value === true;
+}
+
+export async function loadConsentAutoReject() {
+  const storage = await trustedObservationStorage();
+  if (!storage) return false;
+  const stored = await storage.get(CONSENT_AUTO_REJECT_KEY);
+  return normalizeConsentAutoReject(stored[CONSENT_AUTO_REJECT_KEY]);
+}
+
+export async function saveConsentAutoReject(enabled) {
+  const value = normalizeConsentAutoReject(enabled);
+  const storage = await trustedObservationStorage();
+  if (storage) await storage.set({ [CONSENT_AUTO_REJECT_KEY]: value });
+  return value;
+}
+
+// Opt-in: block the ad companies' cookies after each page load (design
+// 2026-12-06 §4). The settings page turns it on only once Chrome has granted
+// the optional contentSettings permission.
+export const COOKIE_BLOCK_AUTO_KEY = "cookieBlockAuto";
+
+export function normalizeCookieBlockAuto(value) {
+  return value === true;
+}
+
+export async function loadCookieBlockAuto() {
+  const storage = await trustedObservationStorage();
+  if (!storage) return false;
+  const stored = await storage.get(COOKIE_BLOCK_AUTO_KEY);
+  return normalizeCookieBlockAuto(stored[COOKIE_BLOCK_AUTO_KEY]);
+}
+
+export async function saveCookieBlockAuto(enabled) {
+  const value = normalizeCookieBlockAuto(enabled);
+  const storage = await trustedObservationStorage();
+  if (storage) await storage.set({ [COOKIE_BLOCK_AUTO_KEY]: value });
+  return value;
+}
+
 export const MAX_EXCLUDED_ORIGINS = 100;
 export const OBSERVATION_SETTINGS_VALIDATION_ERRORS = Object.freeze({
   TOO_MANY_EXCLUDED_ORIGINS: "too_many_excluded_origins",

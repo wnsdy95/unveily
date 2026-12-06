@@ -90,10 +90,13 @@ test("records consent timing metadata without reading field or cookie values", (
   assert.match(contentSource, /let consentDetectedAt\s*=\s*null;/);
   assert.match(contentSource, /let consentChoiceAt\s*=\s*null;/);
   assert.match(contentSource, /document\.addEventListener\("click", recordConsentChoice, true\)/);
-  assert.match(contentSource, /if \(!event\.isTrusted/);
+  // Only the user's own clicks, read at the element really clicked (inside
+  // an open shadow root too).
+  assert.match(contentSource, /const target = event\?\.isTrusted === true \? clickedElement\(event\) : null;/);
+  assert.match(contentSource, /event\.composedPath\(\)\[0\]/);
   assert.match(
     contentSource,
-    /boundedClosest\(event\.target, "button, \[role='button'\], a", context, 16\)/
+    /boundedClosest\(target, "button, \[role='button'\], a", context, 16\)/
   );
   assert.match(
     contentSource,

@@ -1,3 +1,5 @@
+import { isBlockableDomain } from "./cookieBlocks.js";
+
 const DEFAULT_MAX_FIELD_KEYS = 24;
 const DEFAULT_MAX_FIELD_KEY_LENGTH = 48;
 const DEFAULT_MAX_PATH_SEGMENTS = 3;
@@ -23,8 +25,20 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "PAGE_RISK_SCAN",
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
-  "FETCH_SITE_DOCUMENT"
+  "FETCH_SITE_DOCUMENT",
+  "DISCOVER_SITE_DOCUMENTS",
+  "GET_MASCOT_IMAGE",
+  "BLOCK_AD_COOKIES",
+  "QUEUE_AD_COOKIE_BLOCK",
+  "UNBLOCK_AD_COOKIES",
+  "GET_COOKIE_BLOCK_STATE",
+  "LIST_COOKIE_BLOCKS",
+  "UNBLOCK_ALL_AD_COOKIES"
 ]);
+
+// The settings page's own messages (ruling R-P3): the list of blocked sites
+// and "모두 해제". Not the popup, the welcome page or a web page.
+const OPTIONS_PAGE_MESSAGE_TYPES = new Set(["LIST_COOKIE_BLOCKS", "UNBLOCK_ALL_AD_COOKIES"]);
 
 const POPUP_MESSAGE_TYPES = new Set([
   "GET_NETWORK_ACTIVITY",
@@ -35,14 +49,23 @@ const POPUP_MESSAGE_TYPES = new Set([
   "SET_COMPANION_OVERLAY_PREFERENCE",
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
-  "FETCH_SITE_DOCUMENT"
+  "FETCH_SITE_DOCUMENT",
+  "DISCOVER_SITE_DOCUMENTS",
+  "BLOCK_AD_COOKIES",
+  "QUEUE_AD_COOKIE_BLOCK",
+  "UNBLOCK_AD_COOKIES",
+  "GET_COOKIE_BLOCK_STATE"
 ]);
 
 const CONTENT_MESSAGE_TYPES = new Set([
   "GET_OBSERVATION_SETTINGS",
   "GET_COMPANION_OVERLAY_STATE",
+  "GET_MASCOT_IMAGE",
   "PAGE_RISK_SCAN"
 ]);
+// The page badge's pictures, by name (src/brand/page/<name>.webp).
+export const MASCOT_IMAGE_STATES = Object.freeze(["analyzing", "low", "medium", "high", "unknown"]);
+const MASCOT_IMAGE_STATE_SET = new Set(MASCOT_IMAGE_STATES);
 const SENSITIVE_QUERY_KEY = /(?:^|[_.\[-])(access|auth|code|credential|jwt|key|nonce|otp|pass|password|secret|session|signature|ticket|token)(?:$|[_.\]-])/i;
 const TOKEN_LIKE_PATH = /^(?:[a-f\d]{8}-[a-f\d-]{27,}|[a-f\d]{24,}|eyJ[a-zA-Z\d_-]{16,}|[a-zA-Z\d_-]{32,})$/;
 const KEPT_FILE_EXTENSIONS = "css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp";
@@ -952,12 +975,28 @@ function isTabbedExtensionPageSender(sender, runtimeId) {
   }
 }
 
+function isOptionsPageSender(sender, runtimeId) {
+  if (!isTabbedExtensionPageSender(sender, runtimeId)) return false;
+  try {
+    return new URL(sender.url).pathname === "/src/options.html";
+  } catch {
+    return false;
+  }
+}
+
 export function validateRuntimeMessage(message, sender, runtimeId) {
   if (!isPlainObject(message) || !ALLOWED_MESSAGE_TYPES.has(message.type)) {
     return { ok: false, error: "Unsupported message type" };
   }
   if (!sender || sender.id !== runtimeId) {
     return { ok: false, error: "Untrusted message sender" };
+  }
+
+  if (OPTIONS_PAGE_MESSAGE_TYPES.has(message.type)) {
+    if (!isOptionsPageSender(sender, runtimeId) || !hasExactKeys(message, ["type"])) {
+      return { ok: false, error: "Invalid settings page request" };
+    }
+    return { ok: true, type: message.type, source: "extension-page" };
   }
 
   const isContent = Number.isInteger(sender.tab?.id) && sender.tab.id >= 0;
@@ -984,6 +1023,24 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         return { ok: false, error: "Invalid companion overlay sender" };
       }
     }
+    if (message.type === "GET_MASCOT_IMAGE") {
+      // The page badge's own content script, in a web page: never the
+      // settings page in a tab, which Chrome also reports with a tab.
+      let senderUrl;
+      try {
+        senderUrl = new URL(sender.url);
+      } catch {
+        // Rejected below.
+      }
+      if (
+        !hasExactKeys(message, ["type", "state"]) ||
+        typeof message.state !== "string" ||
+        !MASCOT_IMAGE_STATE_SET.has(message.state) ||
+        !["http:", "https:"].includes(senderUrl?.protocol)
+      ) {
+        return { ok: false, error: "Invalid mascot image request" };
+      }
+    }
     if (message.type === "PAGE_RISK_SCAN") {
       const hasValidAssessment =
         typeof message.policyLike === "boolean" &&
@@ -1007,7 +1064,8 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
     const tablessMessage = [
       "CHECK_SAVED_POLICIES_NOW",
       "GET_COMPANION_OVERLAY_PREFERENCE",
-      "SET_COMPANION_OVERLAY_PREFERENCE"
+      "SET_COMPANION_OVERLAY_PREFERENCE",
+      "UNBLOCK_AD_COOKIES"
     ].includes(message.type);
     // The settings page is opened in a tab, so Chrome reports a tab for it as
     // it does for a content script; its address (one of this extension's own
@@ -1095,6 +1153,64 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         !validUrl
       ) {
         return { ok: false, error: "Invalid site document request" };
+      }
+    }
+    if (message.type === "DISCOVER_SITE_DOCUMENTS") {
+      // The popup found no link to a document on the page and asks the
+      // service worker to look on the site. `language` (the page's own
+      // <html lang>) is optional and only orders the addresses tried.
+      const validDocumentId =
+        typeof message.documentId === "string" &&
+        message.documentId.length > 0 &&
+        message.documentId.length <= 128;
+      const validKinds =
+        Array.isArray(message.kinds) &&
+        message.kinds.length >= 1 &&
+        message.kinds.length <= 2 &&
+        new Set(message.kinds).size === message.kinds.length &&
+        message.kinds.every((kind) => kind === "privacy" || kind === "terms");
+      const withLanguage = Object.prototype.hasOwnProperty.call(message, "language");
+      const validShape = hasExactKeys(
+        message,
+        withLanguage ? ["type", "tabId", "documentId", "kinds", "language"] : ["type", "tabId", "documentId", "kinds"]
+      );
+      const validLanguage = !withLanguage || (typeof message.language === "string" && message.language.length <= 35);
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !validShape ||
+        !validDocumentId ||
+        !validKinds ||
+        !validLanguage
+      ) {
+        return { ok: false, error: "Invalid site document discovery request" };
+      }
+    }
+    if (["BLOCK_AD_COOKIES", "QUEUE_AD_COOKIE_BLOCK", "GET_COOKIE_BLOCK_STATE"].includes(message.type)) {
+      // Spec §4: the worker blocks the ad companies it saw on the tab's
+      // current page, so the popup names only that page, never a domain.
+      // QUEUE_AD_COOKIE_BLOCK is the same block, run when the permission is
+      // added (Chrome's prompt may close the popup first).
+      const validDocumentId =
+        typeof message.documentId === "string" &&
+        message.documentId.length > 0 &&
+        message.documentId.length <= 128;
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !hasExactKeys(message, ["type", "tabId", "documentId"]) ||
+        !validDocumentId
+      ) {
+        return { ok: false, error: "Invalid cookie block request" };
+      }
+    }
+    if (message.type === "UNBLOCK_AD_COOKIES") {
+      // The popup and the settings page undo one site, named by its
+      // registrable domain (ruling R-P3).
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !hasExactKeys(message, ["type", "site"]) ||
+        !isBlockableDomain(message.site)
+      ) {
+        return { ok: false, error: "Invalid cookie unblock request" };
       }
     }
     if (message.type === "SET_RISK_INDICATOR") {
@@ -1391,13 +1507,24 @@ export async function fetchPolicyDocument(rawUrl, options = {}) {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetchImpl(requestUrl.href, {
-      credentials: "omit",
-      cache: "no-store",
-      redirect: reportRedirects ? "manual" : "error",
-      signal: controller.signal,
-      headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
-    });
+    let response;
+    try {
+      response = await fetchImpl(requestUrl.href, {
+        credentials: "omit",
+        cache: "no-store",
+        redirect: reportRedirects ? "manual" : "error",
+        signal: controller.signal,
+        headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
+      });
+    } catch (error) {
+      // With `redirect: "manual"` a redirect is an answer, so a rejection means
+      // the host gave none (its name did not resolve, or the connection or TLS
+      // failed). Document discovery tells such a host from one that redirects.
+      if (reportRedirects && error?.name !== "AbortError") {
+        throw Object.assign(new Error("Policy fetch failed: network error"), { code: "NETWORK_ERROR" });
+      }
+      throw error;
+    }
 
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       await cancelResponseBody(response);

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const REPOSITORY_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const FIXED_DOS_TIME = 0;
@@ -10,7 +11,31 @@ const FIXED_DOS_DATE = 0x21; // 1980-01-01, the earliest ZIP timestamp.
 const UTF8_FLAG = 0x0800;
 const STORED_METHOD = 0;
 
-const EXTENSION_FILES = Object.freeze([
+// The brand pictures the extension draws (scripts/brand/README.md): the
+// toolbar frames (ten per state, one for "unknown") and the logo the worker
+// sets with chrome.action.setIcon, the popup sprites and page pictures, the
+// welcome legend's pictures, and the wordmark in the page headers. The bare shield mark (logo-mark.svg) is a
+// source file only. test/packageExtension.test.js checks this list against
+// the files on disk.
+const MASCOT_STATES = Object.freeze(["analyzing", "high", "low", "medium", "unknown"]);
+export const BRAND_FILES = Object.freeze([
+  "src/brand/logo-wordmark.svg",
+  "src/brand/toolbar/logo-16.png",
+  "src/brand/toolbar/logo-32.png",
+  ...MASCOT_STATES.flatMap((state) => [
+    `src/brand/legend/${state}.png`,
+    `src/brand/page/${state}.webp`,
+    `src/brand/popup/${state}.webp`
+  ]),
+  ...MASCOT_STATES.flatMap((state) =>
+    Array.from({ length: state === "unknown" ? 1 : 10 }, (_, frame) =>
+      [16, 32].map((size) => `src/brand/toolbar/${state}/${String(frame).padStart(2, "0")}-${size}.png`)
+    ).flat()
+  )
+]);
+
+export const EXTENSION_FILES = Object.freeze([
+  ...BRAND_FILES,
   "LICENSE",
   "THIRD_PARTY_NOTICES.md",
   "_locales/en/messages.json",
@@ -22,6 +47,7 @@ const EXTENSION_FILES = Object.freeze([
   "manifest.json",
   "src/analyzer.js",
   "src/analyzerText.js",
+  "src/autoCookieBlocks.js",
   "src/background.js",
   "src/backgroundSecurity.js",
   "src/behavior.js",
@@ -29,11 +55,16 @@ const EXTENSION_FILES = Object.freeze([
   "src/companionOverlayRuntime.js",
   "src/companionRuntime.js",
   "src/companionSettings.js",
+  "src/consentPlatforms.js",
   "src/content.js",
+  "src/cookieBlocks.js",
   "src/customRulesStorage.js",
+  "src/documentDiscovery.js",
   "src/documentLinks.js",
   "src/domWorkLimits.js",
   "src/i18n.js",
+  "src/mascotImages.js",
+  "src/motionPreference.js",
   "src/observationSettings.js",
   "src/options.css",
   "src/options.html",
@@ -52,6 +83,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/siteDocuments.js",
   "src/siteFamilies.js",
   "src/termsRules.js",
+  "src/toolbarIcon.js",
   "src/trustedLocalStorage.js",
   "src/vendorRules.js",
   "src/verdict.js",
@@ -107,12 +139,14 @@ function manifestReferences(manifest) {
   return references;
 }
 
-function relativeCodeReferences(fileName, source) {
+export function relativeCodeReferences(fileName, source) {
   const references = new Set();
   const patterns = [
     /(?:from\s+|import\s*\()\s*["'](\.[^"']+)["']/g,
     /\bimport\s*["'](\.[^"']+)["']/g,
-    /<(?:script|link)\b[^>]*(?:src|href)=["']([^"']+)["']/gi
+    /<(?:script|link|img)\b[^>]*(?:src|href)=["']([^"']+)["']/gi,
+    // Stylesheet pictures (the popup's mascot sprites).
+    /url\(\s*["']?(\.[^"')\s]+)["']?\s*\)/g
   ];
   for (const pattern of patterns) {
     for (const match of source.matchAll(pattern)) {
@@ -146,7 +180,7 @@ async function loadExtensionEntries() {
   }
 
   for (const entry of entries) {
-    if (!/\.(?:html|js)$/u.test(entry.name)) continue;
+    if (!/\.(?:css|html|js)$/u.test(entry.name)) continue;
     const source = entry.data.toString("utf8");
     for (const reference of relativeCodeReferences(entry.name, source)) {
       assert.ok(expected.has(reference), `${entry.name} references unpackaged file ${reference}`);
@@ -263,27 +297,40 @@ function validateArchive(archive, expectedEntries) {
   assert.equal(offset, endOffset, "ZIP central directory was not consumed exactly");
 }
 
-const { entries, version } = await loadExtensionEntries();
-const archive = createArchive(entries);
-validateArchive(archive, entries);
-const outputPath = join(REPOSITORY_ROOT, "dist", `unveily-${version}.zip`);
-
-if (process.argv.includes("--verify")) {
-  const existing = await readFile(outputPath);
-  validateArchive(existing, entries);
-  assert.deepEqual(existing, archive, "existing package is not reproducible from the current source");
-} else {
-  await mkdir(dirname(outputPath), { recursive: true });
-  const temporaryPath = `${outputPath}.${process.pid}.tmp`;
+// Run as a script; imported (by the tests) it only exposes the lists and the
+// reference check. Node names this module by its real path, so the started
+// path is resolved too: a symlinked start must not skip the packaging.
+function startedDirectly() {
   try {
-    await writeFile(temporaryPath, archive, { flag: "wx" });
-    await rename(temporaryPath, outputPath);
-  } finally {
-    await rm(temporaryPath, { force: true });
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1] || "")).href;
+  } catch {
+    return false;
   }
 }
 
-const digest = createHash("sha256").update(archive).digest("hex");
-process.stdout.write(
-  `${process.argv.includes("--verify") ? "Verified" : "Created"} ${outputPath} (${entries.length} files, sha256 ${digest})\n`
-);
+if (startedDirectly()) {
+  const { entries, version } = await loadExtensionEntries();
+  const archive = createArchive(entries);
+  validateArchive(archive, entries);
+  const outputPath = join(REPOSITORY_ROOT, "dist", `unveily-${version}.zip`);
+
+  if (process.argv.includes("--verify")) {
+    const existing = await readFile(outputPath);
+    validateArchive(existing, entries);
+    assert.deepEqual(existing, archive, "existing package is not reproducible from the current source");
+  } else {
+    await mkdir(dirname(outputPath), { recursive: true });
+    const temporaryPath = `${outputPath}.${process.pid}.tmp`;
+    try {
+      await writeFile(temporaryPath, archive, { flag: "wx" });
+      await rename(temporaryPath, outputPath);
+    } finally {
+      await rm(temporaryPath, { force: true });
+    }
+  }
+
+  const digest = createHash("sha256").update(archive).digest("hex");
+  process.stdout.write(
+    `${process.argv.includes("--verify") ? "Verified" : "Created"} ${outputPath} (${entries.length} files, sha256 ${digest})\n`
+  );
+}

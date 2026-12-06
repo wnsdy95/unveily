@@ -94,6 +94,41 @@ test("a fetched privacy policy comes back bounded, named and kinded", async () =
   assert.deepEqual(state.fetches, ["https://example.com/privacy"]);
 });
 
+// Live QA (www.tripo3d.ai/privacy, a Nuxt page; Next.js pages have the same
+// shape): the title names only the brand, the policy is server-rendered in
+// <main>, and the framework's data scripts repeat it. The text comes from the
+// markup; scripts are never read, so a page that only carries its policy in a
+// data script has too little text.
+test("a server-rendered app page gives its policy from the markup, never from its data scripts", async () => {
+  const { state, request } = harness();
+  const dataScripts =
+    `<script id="__NUXT_DATA__" type="application/json">["Privacy Policy","<p>ONLY-IN-DATA</p></main></body>"]</script>` +
+    `<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"body":"ONLY-IN-DATA"}}}</script>` +
+    `<script>self.__next_f.push([1,"ONLY-IN-DATA"])</script>`;
+  state.respond = (url) => ({
+    url,
+    text:
+      `<!DOCTYPE html><html><head><title>Tripo AI</title><script src="/_nuxt/entry.js"></script></head>` +
+      `<body><div id="__nuxt"><header><nav><a href="/">Home</a></nav></header>` +
+      `<main><div class="policy"><h1>Privacy Policy</h1><p>Effective Date: November 13, 2026</p><p>${PRIVACY_TEXT}</p></div></main>` +
+      `</div>${dataScripts}</body></html>`,
+    contentType: "text/html; charset=utf-8"
+  });
+  const result = await request("https://www.example.com/ko/privacy");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(result.kind, "privacy");
+  assert.equal(result.title, "Privacy Policy");
+  assert.match(result.text, /^Privacy Policy Effective Date: November 13, 2026 We collect your name/);
+  assert.doesNotMatch(result.text, /ONLY-IN-DATA|Home/);
+
+  state.respond = (url) => ({
+    url,
+    text: `<html><head><title>Tripo AI</title></head><body><div id="__next"></div><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"body":${JSON.stringify(`Privacy Policy ${PRIVACY_TEXT}`)}}}}</script></body></html>`,
+    contentType: "text/html; charset=utf-8"
+  });
+  assert.deepEqual(await request("https://www.example.com/privacy"), { ok: false, code: "TOO_LITTLE_TEXT" });
+});
+
 test("terms are recognised through their title and plain-text documents are read as text", async () => {
   const { state, request } = harness();
   state.respond = (url) => htmlDocument(url, `<h2>서비스 이용약관</h2>${TERMS_TEXT}`, "이용약관");

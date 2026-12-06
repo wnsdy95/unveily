@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  adCookieCompanyCount,
+  adCookieDomains,
   analyzeBehavior,
   BEHAVIOR_FINDING_IDS,
   CONSENT_FRAMEWORK_HOSTS,
   isConsentFrameworkHost,
+  PROTECTED_COOKIE_DOMAINS,
   siteJurisdiction
 } from "../src/behavior.js";
 import { sanitizeCookieRecord } from "../src/backgroundSecurity.js";
@@ -185,7 +188,7 @@ test("brief: the same pixels on a .de site with a OneTrust banner and no choice 
   assert.equal(result.jurisdiction, "optin");
   assert.ok(ids(result).includes("ads_before_choice_optin"));
   assert.equal(finding(result, "ads_before_choice_optin").severity, "high");
-  assert.deepEqual(result.consent, { present: true, cmp: "OneTrust", rejectAvailable: true, choice: "none" });
+  assert.deepEqual(result.consent, { present: true, cmp: "OneTrust", rejectAvailable: true, choice: "none", noRefusalOption: false });
 });
 
 test("brief: a .co.uk banner with accept and settings only has no reject option", () => {
@@ -200,6 +203,69 @@ test("brief: a .co.uk banner with accept and settings only has no reject option"
   assert.ok(ids(result).includes("no_reject_option_optin"));
   assert.equal(result.level, "high");
   assert.equal(result.consent.rejectAvailable, false);
+});
+
+// Spec §5: where a missing refusal is not a violation, a banner without one is
+// plain information. It never changes the level; opt-in sites keep the finding.
+test("a Korean banner with accept only has no refusal option, as a note that leaves the level alone", () => {
+  const site = { pageUrl: "https://shop.example.co.kr/", pageLanguage: "ko", requests: ["shop.example.co.kr", "connect.facebook.net"] };
+  const plain = analyzeBehavior(inputFor(site));
+  const acceptOnly = analyzeBehavior(inputFor({ ...site, consent: { banner: ["모두 동의", "쿠키 설정"] } }));
+  assert.equal(acceptOnly.jurisdiction, "kr");
+  assert.equal(acceptOnly.consent.noRefusalOption, true);
+  assert.equal(acceptOnly.level, plain.level);
+  assert.deepEqual(ids(acceptOnly), ids(plain));
+  assert.equal(plain.consent.noRefusalOption, false, "no banner, nothing to note");
+
+  // "모두 거절" and "필수만 허용" both count as a refusal option.
+  for (const refusal of ["모두 거절", "필수만 허용"]) {
+    const offered = analyzeBehavior(inputFor({ ...site, consent: { banner: ["모두 동의", refusal] } }));
+    assert.equal(offered.consent.noRefusalOption, false, refusal);
+  }
+  // A notice with no choice buttons at all is not "accept without refusal".
+  assert.equal(analyzeBehavior(inputFor({ ...site, consent: { banner: ["자세히 보기"] } })).consent.noRefusalOption, false);
+});
+
+// Final review: Korean refusals written as a negated accept word, and
+// refusals that are themselves negated.
+test("a Korean banner's negated accept wording counts as a refusal, and a negated refusal does not", () => {
+  const site = { pageUrl: "https://shop.example.co.kr/", pageLanguage: "ko", requests: ["shop.example.co.kr"] };
+  for (const refusal of ["동의 안 함", "동의안함", "동의 안함", "허용 안 함", "허용안함", "수락 안 함", "미동의", "비동의", "부동의", "동의하지 않음", "Disagree", "Don't allow"]) {
+    const offered = analyzeBehavior(inputFor({ ...site, consent: { banner: ["동의", refusal] } }));
+    assert.equal(offered.consent.rejectAvailable, true, refusal);
+    assert.equal(offered.consent.noRefusalOption, false, refusal);
+  }
+  for (const notRefusal of ["거절하지 않음", "Don't reject", "Do not reject"]) {
+    const result = analyzeBehavior(inputFor({ ...site, consent: { banner: ["동의", notRefusal] } }));
+    assert.equal(result.consent.rejectAvailable, false, notRefusal);
+    assert.equal(result.consent.noRefusalOption, true, notRefusal);
+  }
+  // "전부 동의" (agree to all) is acceptance, and "동의 안내" (about consent) no refusal.
+  for (const accept of ["전부 동의", "전부동의", "동의 안내"]) {
+    assert.equal(analyzeBehavior(inputFor({ ...site, consent: { banner: [accept] } })).consent.noRefusalOption, true, accept);
+  }
+});
+
+test("an opt-in site keeps the high no-reject finding instead of the note", () => {
+  const result = analyzeBehavior(
+    inputFor({
+      pageUrl: "https://news.example.co.uk/",
+      pageLanguage: "en",
+      requests: ["news.example.co.uk"],
+      consent: { banner: ["Accept all cookies", "Cookie settings"] }
+    })
+  );
+  assert.equal(result.jurisdiction, "optin");
+  assert.ok(ids(result).includes("no_reject_option_optin"));
+  assert.equal(result.consent.noRefusalOption, false);
+  assert.equal(result.level, "high");
+
+  const other = analyzeBehavior(
+    inputFor({ pageUrl: "https://www.example.com/", requests: ["www.example.com"], consent: { banner: ["Accept", "Settings"] } })
+  );
+  assert.equal(other.jurisdiction, "other");
+  assert.equal(other.consent.noRefusalOption, true);
+  assert.equal(other.level, "low");
 });
 
 test("brief: an ad request timestamped after a rejection is tracking after reject", () => {
@@ -465,6 +531,7 @@ test("every finding id has plain ko and en title, detail and action text", async
     "behaviorFact_firstPartyOnly",
     "behaviorFact_cookies",
     "behaviorFact_noObservation",
+    "behaviorFact_noRefusalOption",
     "behaviorJurisdiction_optin",
     "behaviorJurisdiction_kr",
     "behaviorJurisdiction_other",
@@ -500,4 +567,164 @@ test("every finding id has plain ko and en title, detail and action text", async
   } finally {
     await setLocalePreference("auto");
   }
+});
+
+// --- Ad-cookie blocking (design 2026-12-06 §4) ------------------------------
+
+test("adCookieDomains names the ad companies' registrable domains in first-seen order, never a protected one or the site's own", () => {
+  const requests = [
+    request("connect.facebook.net"),
+    request({ host: "www.facebook.com", url: "https://www.facebook.com/tr" }),
+    request("static.criteo.net"),
+    request({ host: "www.google.com", url: "https://www.google.com/pagead/:segment" }),
+    // Google Analytics' Google-signals endpoint: an analytics companion for the
+    // verdict, but its cookies are DoubleClick's ad cookies.
+    request("stats.g.doubleclick.net"),
+    request({ host: "shop.example", url: "https://shop.example/static/app.js" }),
+    request("connect.facebook.net")
+  ];
+  assert.deepEqual(adCookieDomains({ pageUrl: "https://shop.example/", requests }), [
+    "facebook.net",
+    "facebook.com",
+    "criteo.net",
+    "doubleclick.net"
+  ]);
+
+  // Logins, payments, captchas and CDNs are never blocked as a whole domain,
+  // even when a rule of the user's own calls them advertising.
+  assert.deepEqual(PROTECTED_COOKIE_DOMAINS, [
+    "google.com", "gstatic.com", "recaptcha.net", "hcaptcha.com", "apple.com", "microsoft.com", "live.com",
+    "kakao.com", "daum.net", "daumcdn.net", "kakaocdn.net", "naver.com", "kakaopay.com", "payco.com", "paypal.com",
+    "stripe.com", "tosspayments.com",
+    "inicis.com", "nicepay.co.kr", "kcp.co.kr", "cloudflare.com"
+  ]);
+  const everyAd = [{ vendor: "Everything", patterns: PROTECTED_COOKIE_DOMAINS, category: "advertising" }];
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: PROTECTED_COOKIE_DOMAINS.flatMap((domain) => [request(domain), request(`www.${domain}`)]),
+      customVendorRules: everyAd
+    }),
+    []
+  );
+  // Ruling R-T5a: a dedicated ad host on a protected domain is blocked as
+  // that host only ("*://*.<host>/*"), leaving the domain's logins alone.
+  const hosts = adCookieDomains({
+    pageUrl: "https://shop.example/",
+    requests: PROTECTED_COOKIE_DOMAINS.map((domain) => request(`ads.${domain}`)),
+    customVendorRules: everyAd
+  });
+  assert.equal(hosts.length, 16);
+  assert.deepEqual(hosts.slice(0, 2), ["ads.google.com", "ads.gstatic.com"]);
+  assert.equal(hosts.some((entry) => PROTECTED_COOKIE_DOMAINS.includes(entry)), false);
+
+  // The page's own site family is the site talking to itself.
+  const ownAds = [{ vendor: "Coupang Ads", patterns: ["coupangcdn.com", "coupang.com"], category: "advertising" }];
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://www.coupang.com/vp/products/1",
+      requests: [request("ads.coupangcdn.com"), request("www.coupang.com"), request("ad.daum.net")],
+      customVendorRules: ownAds
+    }),
+    ["ad.daum.net"]
+  );
+  // The user's own rules add ad companies.
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [request("pixel.adnetwork.example.com")],
+      customVendorRules: [{ vendor: "Ad Network", patterns: ["adnetwork.example.com"], category: "advertising" }]
+    }),
+    ["example.com"]
+  );
+  // Analytics, replay and unknown hosts are not ad companies.
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [request("www.google-analytics.com"), request("static.hotjar.com"), request("cdn.unknown-host.example.org")]
+    }),
+    []
+  );
+});
+
+// Ruling R-T5a: Korean sites' usual ad tags live on protected domains
+// (kakao.com, naver.com); their own ad hosts are blocked, never the domain.
+test("adCookieDomains blocks Kakao's and Naver's ad hosts, not kakao.com or naver.com", () => {
+  const requests = [
+    request("bc.ds.kakao.com"),
+    request("siape.veta.naver.com"),
+    request("wcs.naver.net"),
+    request("serv.ds.kakao.com"),
+    request("bc.ds.kakao.com"),
+    request("accounts.kakao.com"),
+    request("nid.naver.com")
+  ];
+  const entries = adCookieDomains({ pageUrl: "https://www.myshop.co.kr/", requests });
+  assert.deepEqual(entries, ["bc.ds.kakao.com", "siape.veta.naver.com", "serv.ds.kakao.com"]);
+  for (const domain of ["kakao.com", "naver.com", "accounts.kakao.com", "nid.naver.com", "naver.net"]) {
+    assert.equal(entries.includes(domain), false, domain);
+  }
+  // Kakao Pixel and Kakao AdFit, then Naver Ads: three companies.
+  assert.equal(adCookieCompanyCount(entries), 3);
+  // A page of Kakao's own family is Kakao talking to itself.
+  assert.deepEqual(adCookieDomains({ pageUrl: "https://www.daum.net/", requests }), ["siape.veta.naver.com"]);
+});
+
+// Ruling R-FR1: Kakao's ad host on daum.net is blocked as that host, never
+// all of daum.net, whose address search (postcode.map.daum.net) most Korean
+// checkouts use; Daum's and Kakao's CDNs are protected the same way.
+test("adCookieDomains blocks Daum's ad host, never daum.net, daumcdn.net or kakaocdn.net", () => {
+  const custom = [{ vendor: "Kakao CDN ads", patterns: ["daumcdn.net", "kakaocdn.net"], category: "advertising" }];
+  const entries = adCookieDomains({
+    pageUrl: "https://www.myshop.co.kr/checkout",
+    requests: [
+      request("display.ad.daum.net"),
+      request("postcode.map.daum.net"),
+      request("t1.daumcdn.net"),
+      request("k.kakaocdn.net"),
+      request("daumcdn.net")
+    ],
+    customVendorRules: custom
+  });
+  assert.deepEqual(entries, ["display.ad.daum.net", "t1.daumcdn.net", "k.kakaocdn.net"]);
+  for (const domain of ["daum.net", "daumcdn.net", "kakaocdn.net", "postcode.map.daum.net"]) {
+    assert.equal(entries.includes(domain), false, domain);
+  }
+});
+
+test("adCookieDomains keeps at most 16 domains and ignores hosts that cannot be a cookie rule", () => {
+  // Cookie-sync endpoints (cm.<exchange>) no vendor rule knows count as ad companies.
+  const requests = Array.from({ length: 24 }, (_, index) => request(`cm.exchange${index}.com`));
+  const domains = adCookieDomains({ pageUrl: "https://shop.example/", requests });
+  assert.equal(domains.length, 16);
+  assert.deepEqual(domains.slice(0, 2), ["exchange0.com", "exchange1.com"]);
+
+  const custom = [{ vendor: "Odd", patterns: ["203.0.113.9"], category: "advertising" }];
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [request("203.0.113.9"), request({ host: "", url: "not a url" }), null, "connect.facebook.net", { host: 42 }],
+      customVendorRules: custom
+    }),
+    []
+  );
+  for (const pageUrl of ["", "not a url", undefined]) {
+    assert.deepEqual(adCookieDomains({ pageUrl, requests: [request("connect.facebook.net")] }), [], String(pageUrl));
+  }
+  assert.deepEqual(adCookieDomains({ pageUrl: "https://shop.example/", requests: "connect.facebook.net" }), []);
+  assert.deepEqual(adCookieDomains(), []);
+});
+
+test("adCookieCompanyCount counts one company for each vendor, whatever its domains", () => {
+  assert.equal(adCookieCompanyCount(["facebook.net", "facebook.com", "criteo.net", "doubleclick.net", "googlesyndication.com"]), 3);
+  // Domains no rule knows count one each.
+  assert.equal(adCookieCompanyCount(["exchange0.com", "exchange1.com", "criteo.com"]), 3);
+  assert.equal(
+    adCookieCompanyCount(["adnetwork.example.com", "adnetwork-cdn.example.net"], [
+      { vendor: "Ad Network", patterns: ["adnetwork.example.com", "adnetwork-cdn.example.net"], category: "advertising" }
+    ]),
+    1
+  );
+  assert.equal(adCookieCompanyCount([]), 0);
+  assert.equal(adCookieCompanyCount("facebook.net"), 0);
 });

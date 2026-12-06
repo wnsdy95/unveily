@@ -1,5 +1,6 @@
 import { analyzeObservationDelta, analyzePolicy, analyzerText } from "./analyzer.js";
-import { analyzeBehavior } from "./behavior.js";
+import { adCookieCompanyCount, adCookieDomains, analyzeBehavior } from "./behavior.js";
+import { cookieBlockSite } from "./cookieBlocks.js";
 import { buildVerdict, levelScore } from "./verdict.js";
 import {
   renderActions,
@@ -8,7 +9,8 @@ import {
   renderMessage,
   renderMoreMenu,
   renderVerdict,
-  safeDocumentUrl
+  safeDocumentUrl,
+  verdictMascotState
 } from "./popupView.js";
 import { loadCustomVendorRules } from "./customRulesStorage.js";
 import {
@@ -34,6 +36,8 @@ import { isSameSiteFamily } from "./siteFamilies.js";
 import { documentUrlFingerprint, sanitizeNetworkUrl } from "./backgroundSecurity.js";
 import { rankDocumentLinks } from "./documentLinks.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
+import { recordReducedMotion, reducedMotionQuery } from "./motionPreference.js";
+import { applyConsentPlatformChoice, probeConsentPlatforms } from "./consentPlatforms.js";
 
 // The popup answers first (design §7): on open it reads the page and its
 // observed activity, fetches the site's own privacy policy and terms, and
@@ -53,7 +57,17 @@ let pasteAnalysisOk = false;
 let pastedAnalysisTimer = null;
 let trustedLocalStorageAvailable = false;
 let localePreference = "auto";
+// The mascot on the verdict card plays once when it changes (popup.css);
+// drawn again unchanged, it holds its last frame.
+let lastMascotState = "";
 const expandedAreas = new Set();
+// Areas the user opened or closed: the cookie choices no longer open theirs.
+const userToggledAreas = new Set();
+// The one pending cookie-choice follow-up (re-check after applying, or a
+// fresh read after opening the site's settings).
+let consentTimer = null;
+// Only the latest read of the site's choices is kept.
+let consentReadSeq = 0;
 
 const MAX_PASTED_POLICY_LENGTH = 120_000;
 const PASTED_ANALYSIS_DELAY_MS = 150;
@@ -62,6 +76,28 @@ const DOCUMENT_KINDS = Object.freeze(["privacy", "terms"]);
 const AREA_FOR_KIND = Object.freeze({ privacy: "policy", terms: "terms" });
 const KIND_FOR_AREA = Object.freeze({ policy: "privacy", terms: "terms" });
 const LOCALE_PREFERENCES = new Set(["auto", "ko", "en"]);
+const CONSENT_OPTION_KINDS = Object.freeze(["reject_all", "necessary_only", "accept_all"]);
+const CONSENT_SOURCES = new Set(["banner", "settings_link", "none"]);
+const CONSENT_CURRENT = new Set(["none", "rejected", "necessary_only", "accepted", "unknown"]);
+const CONSENT_PLATFORMS = new Set(["onetrust", "cookiebot", "didomi"]);
+const CONSENT_PLATFORM_STATES = new Set(["none", "rejected", "accepted", "stored", "unknown"]);
+const MAX_CONSENT_OPTION_ID_LENGTH = 16;
+const MAX_CONSENT_LABEL_LENGTH = 60;
+// Spec §2: the page is checked again 4 s after a choice is applied, and the
+// options are read again 800 ms after the site's cookie settings open.
+const CONSENT_RECHECK_DELAY_MS = 4_000;
+const COOKIE_SETTINGS_REREAD_DELAY_MS = 800;
+// A page-world call the page never lets finish counts as a failure.
+const PAGE_WORLD_TIMEOUT_MS = 2_000;
+// Spec §4: Chrome's content settings, an optional permission asked for at
+// the click; the worker keeps at most 16 domains a site.
+const CONTENT_SETTINGS_PERMISSION = "contentSettings";
+const MAX_COOKIE_BLOCK_DOMAINS = 16;
+const MAX_COOKIE_BLOCK_DOMAIN_LENGTH = 253;
+const COOKIE_BLOCK_NOTICE_FOR_CODE = Object.freeze({
+  NO_PERMISSION: "needs_permission",
+  NO_AD_COMPANIES: "nothing"
+});
 
 const siteHostEl = document.querySelector("#siteHost");
 const verdictEl = document.querySelector("#verdict");
@@ -88,6 +124,8 @@ function isCurrentAnalysis(generation) {
 }
 
 function clearLatestAnalysisState() {
+  window.clearTimeout(consentTimer);
+  consentTimer = null;
   lastInputs = null;
   siteMessage = null;
   latestPolicySaveContext = null;
@@ -116,15 +154,30 @@ function setSiteHost(url) {
 
 // --- Rendering -------------------------------------------------------------
 
+function mascotSettled(state) {
+  const settled = state === lastMascotState;
+  lastMascotState = state;
+  return settled;
+}
+
 function analyzeDocument(entry, areaKind) {
   if (!entry) return { state: "not_found" };
-  if (entry.state !== "ready") return { state: entry.state, url: entry.url, code: entry.code };
+  if (entry.state !== "ready") {
+    return {
+      state: entry.state,
+      url: entry.url,
+      code: entry.code,
+      ...(entry.discovering ? { discovering: true } : {}),
+      ...(entry.searched ? { searched: true } : {})
+    };
+  }
   // Ruling R14: the document's own title helps tell terms from a privacy policy;
   // a document that names neither kind is read as the area it was placed in.
   // The address goes along so the area can offer to open the document.
   return {
     ...analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true, kindHint: areaKind }),
-    url: entry.url
+    url: entry.url,
+    ...(entry.via ? { via: entry.via } : {})
   };
 }
 
@@ -145,16 +198,29 @@ function computeSiteAnalysis(inputs) {
         consent: inputs.page.consent,
         customVendorRules: inputs.customVendorRules
       });
+  // Ruling R-T5a: the ad-cookie block is offered only when this page shows
+  // something it can block. The worker works its list out again on its own.
+  const adCookiesBlockable =
+    watched &&
+    Boolean(cookieBlockSite(inputs.pageUrl)) &&
+    adCookieDomains({
+      pageUrl: inputs.pageUrl,
+      requests: inputs.network.requests,
+      customVendorRules: inputs.customVendorRules
+    }).length > 0;
   const policy = analyzeDocument(inputs.documents.privacy, "privacy");
   const terms = analyzeDocument(inputs.documents.terms, "terms");
   const verdict = buildVerdict({
     behavior,
     policy,
     terms,
-    policyText: inputs.documents.privacy?.state === "ready" ? inputs.documents.privacy.text : ""
+    policyText: inputs.documents.privacy?.state === "ready" ? inputs.documents.privacy.text : "",
+    adCookiesBlockable
   });
   const behaviorArea = verdict.areas.find((area) => area.id === "behavior");
   if (observationOff && behaviorArea) behaviorArea.observationOff = true;
+  const consentChoices = consentChoicesView(inputs.consentChoices, behavior, adCookiesBlockable, inputs.cookieBlock);
+  if (consentChoices && behaviorArea) behaviorArea.consentChoices = consentChoices;
   if (watched && behaviorArea?.state === "ready" && inputs.network.snapshot) {
     const delta = analyzeObservationDelta(inputs.network.snapshot, inputs.network.requests, inputs.network.cookies);
     if (delta.hasSnapshot) {
@@ -188,11 +254,11 @@ function renderSite() {
   const { verdict } = computeSiteAnalysis(lastInputs);
   if (viewMode === "site") {
     const view = viewOptions();
-    verdictEl.innerHTML = renderVerdict(verdict, view);
+    verdictEl.innerHTML = renderVerdict(verdict, { ...view, mascotSettled: mascotSettled(verdictMascotState(verdict)) });
     areasEl.innerHTML = verdict.areas
       .map((area) => renderArea(area, { ...view, expanded: expandedAreas.has(area.id) }))
       .join("");
-    actionsEl.innerHTML = renderActions(verdict, view);
+    actionsEl.innerHTML = renderActions(verdict, { ...view, cookieBlock: cookieBlockView(lastInputs) });
   }
   renderMenu();
   return verdict;
@@ -202,7 +268,8 @@ function renderSiteMessage() {
   if (!siteMessage || viewMode !== "site") return;
   verdictEl.innerHTML = renderMessage({
     title: t(siteMessage.titleKey),
-    detail: t(siteMessage.detailKey)
+    detail: t(siteMessage.detailKey),
+    mascotSettled: mascotSettled("unknown")
   });
   areasEl.innerHTML = "";
   actionsEl.innerHTML = "";
@@ -216,7 +283,7 @@ function showSiteMessage(titleKey, detailKey) {
 
 function renderLoadingState() {
   const view = viewOptions();
-  verdictEl.innerHTML = renderLoading(view);
+  verdictEl.innerHTML = renderLoading({ ...view, mascotSettled: mascotSettled("analyzing") });
   areasEl.innerHTML = ["behavior", "policy", "terms"]
     .map((id) => renderArea({ id, level: "unknown", state: "loading", facts: [], findings: [], positives: [] }, view))
     .join("");
@@ -280,7 +347,7 @@ async function loadSiteDocument(kind, generation) {
     response = { ok: false, code: "FETCH_FAILED" };
   }
   if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
-  storeSiteDocument(
+  const leftEmpty = storeSiteDocument(
     inputs.documents,
     kind,
     response?.ok === true && typeof response.text === "string"
@@ -291,7 +358,8 @@ async function loadSiteDocument(kind, generation) {
           url: safeDocumentUrl(response.finalUrl) || safeDocumentUrl(response.url) || entry.url,
           title: String(response.title || "").slice(0, MAX_DOCUMENT_TITLE_LENGTH),
           text: response.text,
-          truncated: response.truncated === true
+          truncated: response.truncated === true,
+          ...(entry.via ? { via: entry.via } : {})
         }
       : {
           state: "unreadable",
@@ -300,29 +368,85 @@ async function loadSiteDocument(kind, generation) {
         }
   );
   if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  // The page's own link led to the other kind's document (ruling R28): this
+  // area is looked for on the site, as for a page with no link. A document
+  // found by that search is never searched for again.
+  const searchAgain = leftEmpty && !entry.via && response?.code !== "STALE_PAGE";
+  if (searchAgain) inputs.documents[kind] = { state: "loading", discovering: true };
   renderAndPublish(generation);
+  if (searchAgain) void discoverSiteDocuments([kind], generation);
+}
+
+const DISCOVERY_VIA = new Set(["home", "main_site", "known_address"]);
+
+// No link on the page led to these documents: the service worker looks on
+// the site (home page, main site, well-known addresses). Whatever it finds is
+// loaded like a link from the page, with the place it was found kept on the
+// entry; a kind it does not find stays "not found", marked as searched.
+async function discoverSiteDocuments(kinds, generation) {
+  const inputs = lastInputs;
+  if (!inputs || !isCurrentAnalysis(generation) || kinds.length === 0) return;
+  const language = typeof inputs.page.lang === "string" ? inputs.page.lang.slice(0, 35) : "";
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "DISCOVER_SITE_DOCUMENTS",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId,
+      kinds,
+      ...(language ? { language } : {})
+    });
+  } catch {
+    response = { ok: false };
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  // "Also checked" is said only of a search that ran to its end: not of a
+  // failed one, a changed page or one cut off by its deadline.
+  const searched = response?.ok === true && response.complete === true;
+  const loading = [];
+  for (const kind of kinds) {
+    if (inputs.documents[kind]?.discovering !== true) continue;
+    const found = response?.ok === true ? response.found?.[kind] : null;
+    const url = safeDocumentUrl(found?.url);
+    if (url && isSameSiteFamily(inputs.documentUrl, url)) {
+      inputs.documents[kind] = {
+        state: "loading",
+        url,
+        ...(DISCOVERY_VIA.has(found.via) ? { via: found.via } : {})
+      };
+      loading.push(kind);
+    } else {
+      inputs.documents[kind] = searched ? { state: "not_found", searched: true } : { state: "not_found" };
+    }
+  }
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  renderAndPublish(generation);
+  for (const kind of loading) void loadSiteDocument(kind, generation);
 }
 
 // Ruling R28: a link leads to whatever document it leads to. A document goes
 // to the area its detected kind names (a "terms" link that opens a privacy
 // policy fills the privacy area), the area whose link led elsewhere is left
 // without one, and a document already placed is never replaced by a failure
-// or by a copy of the other area's document.
+// or by a copy of the other area's document. True when the requested area
+// was left without a document that way.
 function storeSiteDocument(documents, requestedKind, document) {
   const otherKind = requestedKind === "privacy" ? "terms" : "privacy";
   if (document.state !== "ready") {
     if (documents[requestedKind]?.state !== "ready") documents[requestedKind] = document;
-    return;
+    return false;
   }
   const sameAsOther =
     documents[otherKind]?.state === "ready" && documents[otherKind].url === document.url;
   const kind = document.kind || (sameAsOther ? otherKind : requestedKind);
   if (kind === requestedKind) {
     documents[requestedKind] = document;
-    return;
+    return false;
   }
   if (documents[kind]?.state !== "ready") documents[kind] = document;
-  if (documents[requestedKind]?.state !== "ready") documents[requestedKind] = { state: "not_found" };
+  if (documents[requestedKind]?.state === "ready") return false;
+  documents[requestedKind] = { state: "not_found" };
+  return true;
 }
 
 function retrySiteDocument(areaId) {
@@ -344,6 +468,404 @@ async function openDocumentInTab(url) {
     await chrome.tabs.create({ url: safe });
   } catch {
     setStatus(t("statusOpenFailed"), true);
+  }
+}
+
+// --- The site's cookie choices (design 2026-12-06 §2) -----------------------
+
+// The content script's GET_CONSENT_OPTIONS answer, kept only in its known
+// shape; labels come from the page and stay cut.
+function readConsentOptions(response) {
+  if (response?.ok !== true || !CONSENT_SOURCES.has(response.source)) return null;
+  const validId = (value) => typeof value === "string" && value.length > 0 && value.length <= MAX_CONSENT_OPTION_ID_LENGTH;
+  const options = [];
+  for (const option of Array.isArray(response.options) ? response.options.slice(0, CONSENT_OPTION_KINDS.length) : []) {
+    if (!validId(option?.id) || !CONSENT_OPTION_KINDS.includes(option.kind)) continue;
+    if (options.some((item) => item.kind === option.kind)) continue;
+    options.push({ id: option.id, kind: option.kind, label: String(option.label ?? "").slice(0, MAX_CONSENT_LABEL_LENGTH) });
+  }
+  const link = response.settingsLink;
+  return {
+    source: response.source,
+    options,
+    settingsLink: validId(link?.id) ? { id: link.id } : null,
+    current: CONSENT_CURRENT.has(response.current) ? response.current : "unknown",
+    // Only the one value the view knows how to word.
+    via: response.via === "auto" ? "auto" : null
+  };
+}
+
+// The page-world probe's answer. The page controls it, so only known values
+// pass; a platform with no usable call is no platform here.
+function readPlatformProbe(result) {
+  if (!result || !CONSENT_PLATFORMS.has(result.platform)) return null;
+  const platform = {
+    platform: result.platform,
+    canReject: result.canReject === true,
+    canAccept: result.canAccept === true,
+    state: CONSENT_PLATFORM_STATES.has(result.state) ? result.state : "unknown"
+  };
+  return platform.canReject || platform.canAccept ? platform : null;
+}
+
+// What the block shows. The site's own visible button wins: pressing it
+// closes the banner the way the site expects (a platform call may store the
+// choice and leave its banner open). A platform call fills only a kind the
+// visible banner does not offer, as when its banner is hidden.
+function consentChoicesView(state, behavior, adCookiesBlockable = false, cookieBlock = null) {
+  if (!state) return null;
+  const { platform } = state;
+  const byKind = new Map(state.options.map((option) => [option.kind, { kind: option.kind, optionId: option.id, label: option.label }]));
+  if (platform?.canReject && !byKind.has("reject_all")) byKind.set("reject_all", { kind: "reject_all", platform: platform.platform });
+  if (platform?.canAccept && !byKind.has("accept_all")) byKind.set("accept_all", { kind: "accept_all", platform: platform.platform });
+  const options = CONSENT_OPTION_KINDS.filter((kind) => byKind.has(kind)).map((kind) => byKind.get(kind));
+  // Neither the page nor a platform answered: nothing to show.
+  if (!state.readable && options.length === 0) return null;
+  // "Nothing chosen yet" only while the page's banner asks and nothing says
+  // otherwise: a consent tool's stored choice, or one behavior saw made on an
+  // earlier visit, wins; with no banner the content script already says
+  // "unknown".
+  let current = state.readable ? state.current : "unknown";
+  if (current === "none" || current === "unknown") {
+    if (["rejected", "accepted"].includes(platform?.state)) current = platform.state;
+    else if (platform?.state === "stored") current = "unknown";
+    else if (behavior?.consent?.choice === "earlier") current = "earlier";
+  }
+  const source = platform ? "platform" : state.source;
+  return {
+    source,
+    current,
+    // Behavior saw a consent tool (by its requests or its frame): its choice
+    // screen exists even when it cannot be read here.
+    consentTool: Boolean(behavior?.consent?.cmp),
+    via: state.via === "auto" && (current === "rejected" || current === "necessary_only") ? "auto" : null,
+    options,
+    settingsLink: state.settingsLink,
+    platform: platform?.platform || null,
+    busy: state.busy === true || state.reading === true,
+    notice: state.notice || null,
+    // Ruling R-P1: no choice screen, ad-company cookies this site can block
+    // (R-T5a) and none blocked yet: the block points to the ad-cookie action.
+    adCookieHint: source === "none" && adCookiesBlockable === true && !(cookieBlock?.domains?.length > 0)
+  };
+}
+
+function offersConsentChoice(state) {
+  const view = consentChoicesView(state, null);
+  return Boolean(view && (view.options.length > 0 || view.settingsLink));
+}
+
+async function sendConsentMessage(inputs, message) {
+  try {
+    return await chrome.tabs.sendMessage(inputs.tabId, message, { documentId: inputs.documentId });
+  } catch {
+    // No content script (the page was read by the injected fallback), or the
+    // page went away: the rest of the verdict stays as it is.
+    return null;
+  }
+}
+
+// No remote code (spec non-goals): the page world only ever runs functions
+// packaged in the extension, passed as `func`, never a string.
+async function runInPageWorld(inputs, func, args = []) {
+  let timer = null;
+  try {
+    const timeout = new Promise((resolve) => {
+      timer = window.setTimeout(() => resolve(null), PAGE_WORLD_TIMEOUT_MS);
+    });
+    const results = await Promise.race([
+      chrome.scripting.executeScript({
+        target: { tabId: inputs.tabId, documentIds: [inputs.documentId] },
+        world: "MAIN",
+        func,
+        args
+      }),
+      timeout
+    ]);
+    return results?.[0]?.result ?? null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function scheduleConsentFollowUp(callback, delay) {
+  window.clearTimeout(consentTimer);
+  consentTimer = window.setTimeout(() => {
+    consentTimer = null;
+    callback();
+  }, delay);
+}
+
+// Reads the site's choices and probes for a consent platform, side by side.
+async function loadConsentChoices(generation) {
+  const inputs = lastInputs;
+  if (!inputs || !isCurrentAnalysis(generation)) return;
+  const read = ++consentReadSeq;
+  // The content script numbers its options anew on every read, so once this
+  // read starts the ids on screen may name other buttons: nothing can be
+  // pressed until it lands.
+  if (inputs.consentChoices) {
+    inputs.consentChoices.reading = true;
+    renderAndPublish(generation);
+  }
+  const [response, probe] = await Promise.all([
+    sendConsentMessage(inputs, { type: "GET_CONSENT_OPTIONS" }),
+    runInPageWorld(inputs, probeConsentPlatforms)
+  ]);
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs || read !== consentReadSeq) return;
+  const page = readConsentOptions(response);
+  inputs.consentChoices = {
+    readable: Boolean(page),
+    ...(page || { source: "none", options: [], settingsLink: null, current: "none" }),
+    platform: readPlatformProbe(probe),
+    // A press still in flight keeps the buttons disabled.
+    busy: inputs.consentChoices?.busy === true,
+    reading: false,
+    notice: inputs.consentChoices?.notice || null
+  };
+  // The block opens with its area when there is something to press.
+  if (offersConsentChoice(inputs.consentChoices) && !userToggledAreas.has("behavior")) expandedAreas.add("behavior");
+  renderAndPublish(generation);
+}
+
+// Pressing an option is the user's request: no further confirmation.
+async function applyConsentChoice(control) {
+  const inputs = lastInputs;
+  const state = inputs?.consentChoices;
+  if (!state || state.busy || state.reading || viewMode !== "site") return;
+  const generation = analysisGeneration;
+  const platformKind = control.dataset.consentPlatform;
+  const pressed = platformKind ? null : state.options.find((item) => item.id === control.dataset.consentOption);
+  // The site's own visible button of the chosen kind first, as the block
+  // shows it; the platform call only when the banner offers none.
+  const option = pressed || (platformKind ? state.options.find((item) => item.kind === platformKind) : null);
+  const platform = state.platform;
+  const viaPlatform =
+    !option &&
+    Boolean(platform) &&
+    ((platformKind === "reject_all" && platform.canReject) || (platformKind === "accept_all" && platform.canAccept));
+  if (!viaPlatform && !option) return;
+  const kind = viaPlatform ? platformKind : option.kind;
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+
+  let result;
+  if (viaPlatform) {
+    result = await runInPageWorld(inputs, applyConsentPlatformChoice, [platform.platform, kind]);
+    // The platform's choice counts as made on this page, like a banner press.
+    if (result?.ok === true) await sendConsentMessage(inputs, { type: "RECORD_CONSENT_CHOICE", kind, via: "unveily" });
+  } else {
+    // The kind shown goes along: the content script presses nothing else.
+    result = await sendConsentMessage(inputs, { type: "APPLY_CONSENT_CHOICE", optionId: option.id, kind: option.kind });
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  // A fresh read may have replaced the state while the press was in flight.
+  const settled = inputs.consentChoices;
+  settled.busy = false;
+  // A banner press must report the kind that was asked for.
+  const applied = result?.ok === true && (viaPlatform || result.kind === kind);
+  if (applied) {
+    settled.notice = { id: "applied", kind };
+    renderAndPublish(generation);
+    // The verdict then reflects what the site did after the choice.
+    scheduleConsentFollowUp(() => {
+      if (isCurrentAnalysis(generation)) void analyzeCurrentPage();
+    }, CONSENT_RECHECK_DELAY_MS);
+    return;
+  }
+  settled.notice = { id: "apply_failed" };
+  // The banner changed under the popup (or answered for another button):
+  // read what the page offers now, the buttons disabled until it lands.
+  if (result?.ok === true || result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
+  else renderAndPublish(generation);
+}
+
+async function openSiteCookieSettings(linkId) {
+  const inputs = lastInputs;
+  const state = inputs?.consentChoices;
+  if (!state || state.busy || state.reading || viewMode !== "site" || !state.settingsLink || state.settingsLink.id !== linkId) return;
+  const generation = analysisGeneration;
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+  const result = await sendConsentMessage(inputs, { type: "OPEN_COOKIE_SETTINGS", linkId });
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  const settled = inputs.consentChoices;
+  settled.busy = false;
+  if (result?.ok === true) {
+    settled.notice = { id: "settings_opened" };
+    renderAndPublish(generation);
+    // If the site's banner or preference center appears, its choices follow.
+    scheduleConsentFollowUp(() => void loadConsentChoices(generation), COOKIE_SETTINGS_REREAD_DELAY_MS);
+    return;
+  }
+  settled.notice = { id: result?.code === "NAVIGATES" ? "settings_navigates" : "settings_failed" };
+  if (result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
+  else renderAndPublish(generation);
+}
+
+// --- Blocking the ad companies' cookies on this site (design 2026-12-06 §4) --
+
+// The worker's GET_COOKIE_BLOCK_STATE answer, kept only in its known shape.
+function readCookieBlockState(response) {
+  if (response?.ok !== true) return null;
+  const validDomain = (value) =>
+    typeof value === "string" && value.length > 0 && value.length <= MAX_COOKIE_BLOCK_DOMAIN_LENGTH;
+  const domains = Array.isArray(response.domains)
+    ? response.domains.slice(0, MAX_COOKIE_BLOCK_DOMAINS).filter(validDomain)
+    : [];
+  return {
+    site: validDomain(response.site) ? response.site : "",
+    domains,
+    permission: response.permission === true
+  };
+}
+
+// What the action shows: blocked (with how many companies), busy, or a note.
+function cookieBlockView(inputs) {
+  const state = inputs?.cookieBlock;
+  if (!state) return null;
+  const blocked = Boolean(state.site) && state.domains.length > 0;
+  return {
+    blocked,
+    companies: blocked ? adCookieCompanyCount(state.domains, inputs.customVendorRules) : 0,
+    busy: state.busy === true,
+    notice: state.notice || null
+  };
+}
+
+function cookieBlockState(inputs) {
+  if (!inputs.cookieBlock) inputs.cookieBlock = { site: "", domains: [], permission: false, busy: false, notice: null };
+  return inputs.cookieBlock;
+}
+
+// Asks the worker what is blocked on this page's site. A failed read keeps
+// what is shown; the next press reads again.
+async function loadCookieBlockState(generation, inputs = lastInputs) {
+  if (!inputs || !isCurrentAnalysis(generation) || !trustedLocalStorageAvailable) return false;
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "GET_COOKIE_BLOCK_STATE",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId
+    });
+  } catch {
+    response = null;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return false;
+  const read = readCookieBlockState(response);
+  if (read) Object.assign(cookieBlockState(inputs), read);
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  renderAndPublish(generation);
+  return Boolean(read);
+}
+
+// Called straight from the click: Chrome shows its permission prompt only
+// inside the user's gesture, so the request is made with no await before it.
+function blockAdCookies() {
+  const inputs = lastInputs;
+  if (!inputs || viewMode !== "site" || inputs.cookieBlock?.busy === true) return;
+  if (!trustedLocalStorageAvailable) {
+    // The blocked-site list needs trusted local storage: no prompt for a
+    // permission that could not be used.
+    cookieBlockState(inputs).notice = "failed";
+    renderAndPublish(analysisGeneration);
+    return;
+  }
+  if (inputs.cookieBlock?.permission === true) {
+    // Already granted: no prompt, nothing to queue.
+    void finishBlockingAdCookies(inputs, analysisGeneration, Promise.resolve(true));
+    return;
+  }
+  // Chrome's prompt often closes this popup before its answer arrives. The
+  // worker is told first (not awaited, so the gesture is kept) and blocks by
+  // itself once the permission is added.
+  try {
+    void chrome.runtime
+      .sendMessage({ type: "QUEUE_AD_COOKIE_BLOCK", tabId: inputs.tabId, documentId: inputs.documentId })
+      ?.catch?.(() => {});
+  } catch {
+    // The popup's own BLOCK_AD_COOKIES below still runs if it stays open.
+  }
+  let granted;
+  try {
+    granted = chrome.permissions.request({ permissions: [CONTENT_SETTINGS_PERMISSION] });
+  } catch {
+    granted = Promise.resolve(false);
+  }
+  void finishBlockingAdCookies(inputs, analysisGeneration, granted);
+}
+
+async function finishBlockingAdCookies(inputs, generation, granted) {
+  const state = cookieBlockState(inputs);
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+  let allowed = false;
+  try {
+    allowed = (await granted) === true;
+  } catch {
+    allowed = false;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  if (!allowed) {
+    state.busy = false;
+    state.notice = "needs_permission";
+    renderAndPublish(generation);
+    return;
+  }
+  // The worker blocks what it observed on this page itself: no domain is sent.
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "BLOCK_AD_COOKIES",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId
+    });
+  } catch {
+    response = null;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  state.busy = false;
+  if (response?.ok === true) {
+    // Read the state again rather than analysing the page again.
+    if (!(await loadCookieBlockState(generation, inputs))) {
+      Object.assign(state, readCookieBlockState({ ...response, permission: true }) || {});
+      renderAndPublish(generation);
+    }
+    return;
+  }
+  // Removed since the popup opened: the next press asks for it again.
+  if (response?.code === "NO_PERMISSION") state.permission = false;
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  else state.notice = COOKIE_BLOCK_NOTICE_FOR_CODE[response?.code] || "failed";
+  renderAndPublish(generation);
+}
+
+async function unblockAdCookies() {
+  const inputs = lastInputs;
+  const state = inputs?.cookieBlock;
+  if (!state || state.busy || !state.site || state.domains.length === 0 || viewMode !== "site") return;
+  const generation = analysisGeneration;
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({ type: "UNBLOCK_AD_COOKIES", site: state.site });
+  } catch {
+    response = null;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  state.busy = false;
+  if (response?.ok !== true) state.notice = "undo_failed";
+  if (!(await loadCookieBlockState(generation, inputs)) && response?.ok === true) {
+    state.domains = [];
+    renderAndPublish(generation);
   }
 }
 
@@ -1400,6 +1922,7 @@ async function analyzeCurrentPage() {
     const links = response.documentLinks || {};
     const documents = {};
     const pending = [];
+    const discovering = [];
     for (const kind of DOCUMENT_KINDS) {
       if (kind === ownKind) {
         documents[kind] = pageDocument;
@@ -1411,8 +1934,9 @@ async function analyzeCurrentPage() {
         documents[kind] = { state: "unreadable", url, code: "OTHER_SITE" };
         continue;
       }
-      documents[kind] = url ? { state: "loading", url } : { state: "not_found" };
+      documents[kind] = url ? { state: "loading", url } : { state: "loading", discovering: true };
       if (url) pending.push(kind);
+      else discovering.push(kind);
     }
 
     const normalizedPolicyUrl = ownKind ? normalizePolicyUrl(documentUrl) : "";
@@ -1447,6 +1971,9 @@ async function analyzeCurrentPage() {
     };
     renderAndPublish(generation);
     for (const kind of pending) void loadSiteDocument(kind, generation);
+    void discoverSiteDocuments(discovering, generation);
+    void loadConsentChoices(generation);
+    void loadCookieBlockState(generation);
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     if (!tab) {
@@ -1711,6 +2238,7 @@ function renderPaste() {
   pasteAnalysisOk = analysis?.ok === true;
   if (!analysis) {
     verdictEl.innerHTML = "";
+    lastMascotState = "";
     areasEl.innerHTML = "";
     actionsEl.innerHTML = "";
     renderMenu();
@@ -1719,7 +2247,10 @@ function renderPaste() {
   const documentVerdict = pasteDocumentVerdict(analysis);
   const [area] = documentVerdict.areas;
   const view = viewOptions();
-  verdictEl.innerHTML = renderVerdict(documentVerdict, view);
+  verdictEl.innerHTML = renderVerdict(documentVerdict, {
+    ...view,
+    mascotSettled: mascotSettled(verdictMascotState(documentVerdict))
+  });
   areasEl.innerHTML = renderArea(area, { ...view, expanded: true });
   actionsEl.innerHTML = renderActions(documentVerdict, view);
   renderMenu();
@@ -1843,6 +2374,7 @@ function toggleArea(control) {
   const areaId = control.dataset.area;
   if (!["behavior", "policy", "terms"].includes(areaId)) return;
   const open = !expandedAreas.has(areaId);
+  userToggledAreas.add(areaId);
   if (open) expandedAreas.add(areaId);
   else expandedAreas.delete(areaId);
   control.setAttribute("aria-expanded", String(open));
@@ -1868,6 +2400,16 @@ function bindPopupEvents() {
     if (control.dataset.action === "toggle-area") toggleArea(control);
     else if (control.dataset.action === "open-document") void openDocumentInTab(control.dataset.url);
     else if (control.dataset.action === "retry-document") retrySiteDocument(control.dataset.area);
+    else if (control.dataset.action === "consent-choice") void applyConsentChoice(control);
+    else if (control.dataset.action === "open-cookie-settings") void openSiteCookieSettings(control.dataset.cookieSettings);
+  });
+  // The ad-cookie action. blockAdCookies runs inside the click, so Chrome
+  // can show its permission prompt.
+  actionsEl.addEventListener("click", (event) => {
+    const control = actionTarget(event);
+    if (!control) return;
+    if (control.dataset.action === "block-ad-cookies") blockAdCookies();
+    else if (control.dataset.action === "unblock-ad-cookies") void unblockAdCookies();
   });
   pastePanel.addEventListener("click", (event) => {
     if (actionTarget(event)?.dataset.action === "close-paste") closePastePanel();
@@ -1891,6 +2433,9 @@ function bindPopupEvents() {
 async function startPopup() {
   trustedLocalStorageAvailable = await ensureTrustedLocalStorage();
   if (trustedLocalStorageAvailable) {
+    // The worker can't read media queries; it animates the toolbar icon only
+    // when this setting allows motion.
+    recordReducedMotion(chrome.storage.local, reducedMotionQuery(globalThis));
     await applyI18n();
     const savedLocale = await getLocalePreference();
     localePreference = LOCALE_PREFERENCES.has(savedLocale) ? savedLocale : "auto";

@@ -126,7 +126,10 @@ export function vendorsNamedInPolicy(adVendors, policyText = "") {
   return { named, unnamed };
 }
 
-function behaviorArea(behavior) {
+// `adCookiesBlockable`: the popup found ad-cookie entries the site-level
+// block can take (behavior.js adCookieDomains). Without them the ad findings
+// keep the browser-setting advice (ruling R-T5a).
+function behaviorArea(behavior, adCookiesBlockable = false) {
   if (!behavior || typeof behavior !== "object" || !behavior.level) {
     return { id: "behavior", level: "unknown", state: "loading", facts: [], findings: [], positives: [] };
   }
@@ -141,6 +144,7 @@ function behaviorArea(behavior) {
   const thirdParty = ["adVendors", "analyticsVendors", "replayVendors", "otherHosts"].some((key) => f[key]?.length);
   if (f.firstPartyHosts?.length && !thirdParty) facts.push({ key: "behaviorFact_firstPartyOnly" });
   if (behavior.consent?.choice === "earlier") facts.push({ key: "behaviorConsent_choice_earlier" });
+  if (behavior.consent?.noRefusalOption === true) facts.push({ key: "behaviorFact_noRefusalOption" });
   return {
     id: "behavior",
     level,
@@ -148,7 +152,8 @@ function behaviorArea(behavior) {
     jurisdiction: behavior.jurisdiction,
     facts,
     findings: (behavior.findings || []).map((item) => ({ ...item, params: item.params || {} })),
-    positives: []
+    positives: [],
+    adCookiesBlockable: adCookiesBlockable === true
   };
 }
 
@@ -160,6 +165,8 @@ function documentArea(id, input, extra) {
     const area = { ...base, state };
     if (input.url !== undefined) area.url = input.url;
     if (input.code !== undefined) area.code = input.code;
+    if (input.discovering === true) area.discovering = true;
+    if (input.searched === true) area.searched = true;
     return area;
   }
   const level = normalizeLevel(input.level);
@@ -182,6 +189,7 @@ function documentArea(id, input, extra) {
     facts: []
   };
   if (typeof input.url === "string" && input.url) area.url = input.url;
+  if (typeof input.via === "string" && input.via) area.via = input.via;
   const items = (input.dataCategories || []).filter((item) => item.matched !== false);
   if (items.length) {
     area.facts.push({
@@ -211,11 +219,15 @@ function firstFinding(area) {
   return area.findings.find((f) => f.severity === "high") || area.findings.find((f) => f.severity === "medium") || null;
 }
 
-function buildActions(areas, behavior, overallLevel) {
+function buildActions(areas, behavior, overallLevel, adCookiesBlockable = false) {
   const actions = [];
   const hasAds = (behavior?.facts?.adVendors || []).length > 0;
   if (hasAds && behavior.consent?.present && behavior.consent.choice === "none") actions.push({ id: "reject_in_banner", params: {} });
-  if (hasAds) actions.push({ id: "block_third_party_cookies", params: {} });
+  // Spec §4: the ad companies' cookies are blocked on this site itself rather
+  // than through a browser-wide setting that breaks logins everywhere. Ruling
+  // R-T5a: when nothing seen can be blocked on the site (or the caller does
+  // not say), the browser setting is the advice that still works.
+  if (hasAds) actions.push({ id: adCookiesBlockable === true ? "block_ad_cookies" : "block_third_party_cookies", params: {} });
   const policy = areas[1];
   if (policy.state === "ready" && policy.findings.some((f) => f.id === "behavioral_ads")) {
     actions.push({ id: "turn_off_personalized_ads", params: {} });
@@ -227,9 +239,9 @@ function buildActions(areas, behavior, overallLevel) {
   return actions;
 }
 
-export function buildVerdict({ behavior, policy, terms, policyText = "" } = {}) {
+export function buildVerdict({ behavior, policy, terms, policyText = "", adCookiesBlockable = false } = {}) {
   const areas = [
-    behaviorArea(behavior),
+    behaviorArea(behavior, adCookiesBlockable),
     documentArea("policy", policy, (area) => addVendorNaming(area, behavior, policyText)),
     documentArea("terms", terms)
   ];
@@ -243,7 +255,7 @@ export function buildVerdict({ behavior, policy, terms, policyText = "" } = {}) 
     ? { level: top.level, areaId: top.id, findingId: firstFinding(top)?.id ?? null }
     : { level: "unknown", areaId: null, findingId: null };
 
-  return { overall, areas, actions: buildActions(areas, behavior, overall.level) };
+  return { overall, areas, actions: buildActions(areas, behavior, overall.level, adCookiesBlockable) };
 }
 
 export { AREA_IDS };

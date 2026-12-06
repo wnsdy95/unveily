@@ -104,13 +104,14 @@ ul {
   display: flex;
   min-width: 0;
   flex-direction: column;
+  gap: 3px;
 }
 
-.brand-name {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+/* The shield and the wordmark (src/brand/logo-wordmark.svg, 4:1). */
+.brand-logo {
+  display: block;
+  width: 88px;
+  height: 22px;
 }
 
 .site-host {
@@ -260,11 +261,72 @@ ul {
 }
 
 .verdict-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   border: 1px solid var(--line);
   border-left: 6px solid var(--unknown);
   border-radius: 10px;
   background: #ffffff;
-  padding: 12px 14px 13px;
+  padding: 8px 14px 8px 8px;
+}
+
+.verdict-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+/* The mascot for the answer, beside the level word: a horizontal sprite of
+   ten 192 px frames (src/brand/popup/<state>.webp) shown at 96 px and played
+   once, ending on the last frame. "unknown" is a single frame. */
+.verdict-mascot {
+  display: block;
+  width: 96px;
+  height: 96px;
+  flex: 0 0 auto;
+  background-position: 0 0;
+  background-repeat: no-repeat;
+  background-size: auto 96px;
+  animation: mascot-play 1s steps(10, jump-none) forwards;
+}
+
+.mascot-analyzing {
+  background-image: url("./brand/popup/analyzing.webp");
+}
+
+.mascot-low {
+  background-image: url("./brand/popup/low.webp");
+}
+
+.mascot-medium {
+  background-image: url("./brand/popup/medium.webp");
+}
+
+.mascot-high {
+  background-image: url("./brand/popup/high.webp");
+}
+
+.mascot-unknown {
+  background-image: url("./brand/popup/unknown.webp");
+}
+
+.verdict-mascot.mascot-unknown {
+  animation: none;
+}
+
+/* Drawn again with the same mascot: hold the last frame. */
+.verdict-mascot.is-settled {
+  animation: none;
+  background-position: 100% 0;
+}
+
+@keyframes mascot-play {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: 100% 0;
+  }
 }
 
 .verdict-card.level-low {
@@ -431,6 +493,13 @@ ul {
   margin-top: 1px;
 }
 
+.area-source {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
 .level-pill {
   border-radius: 999px;
   background: var(--unknown-tint);
@@ -511,6 +580,73 @@ ul {
 .area-button:hover,
 .link-button:hover {
   background: var(--unknown-tint);
+}
+
+/* The site's own cookie choices, inside the behavior area. Every option looks
+   the same: unveily does not nudge toward one. */
+
+.consent-choices {
+  margin-bottom: 4px;
+}
+
+.consent-current,
+.consent-note,
+.consent-notice {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.consent-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.consent-option {
+  display: flex;
+  min-height: 34px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  border: 1px solid #c3ccda;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 6px 10px;
+  color: #253346;
+  text-align: left;
+}
+
+.consent-option:hover:not(:disabled) {
+  background: var(--unknown-tint);
+}
+
+.consent-option:disabled {
+  opacity: 0.6;
+}
+
+.consent-option-kind {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.consent-option-label {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.consent-notice {
+  color: #476072;
+}
+
+.consent-notice.is-error {
+  color: #b42318;
 }
 
 .finding {
@@ -636,6 +772,52 @@ blockquote {
   font-weight: 700;
 }
 
+/* The ad-cookie action: a button on this site, then what is blocked and an
+   undo. It never stops the requests themselves (spec §4). */
+
+.action-button {
+  min-height: 30px;
+  border: 1px solid #c3ccda;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 4px 10px;
+  color: #253346;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.action-button:hover:not(:disabled) {
+  background: var(--unknown-tint);
+}
+
+.action-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.action-button:disabled,
+.action-link:disabled {
+  opacity: 0.6;
+}
+
+.action-note {
+  margin-top: 4px;
+  color: #476072;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.action-note.is-error {
+  color: #b42318;
+}
+
 /* Pasted text. */
 
 .paste-panel {
@@ -698,6 +880,11 @@ textarea {
 @media (prefers-reduced-motion: reduce) {
   .spinner {
     animation: none;
+  }
+
+  .verdict-mascot {
+    animation: none;
+    background-position: 100% 0;
   }
 
   .chevron {

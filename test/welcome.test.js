@@ -65,6 +65,10 @@ function assertPlain(text, locale, where) {
   }
 }
 
+function tagWithIdIn(html, id) {
+  return new RegExp(`<[a-z][a-z0-9]*\\b[^>]*\\bid="${id}"[^>]*>`).exec(html)?.[0] || "";
+}
+
 function idPosition(id) {
   const position = welcomeHtml.indexOf(`id="${id}"`);
   assert.ok(position > 0, `${id} is on the page`);
@@ -85,10 +89,10 @@ test("the welcome page says what unveily does, then how to use it, the badge, th
   assert.match(welcomeHtml, /<link rel="stylesheet" href="\.\/welcome\.css">/);
 });
 
-test("three steps: pin the icon from the puzzle-piece menu, click it on any site, read the verdict", async () => {
+test("four steps: pin the icon from the puzzle-piece menu, click it on any site, read the verdict, then the cookie choice", async () => {
   const steps = /<ol id="steps"[^>]*>([\s\S]*?)<\/ol>/.exec(welcomeHtml)?.[1] || "";
   const items = steps.split(/<li class="step"/).slice(1);
-  assert.equal(items.length, 3, "three steps");
+  assert.equal(items.length, 4, "four steps");
   // Each step has a small picture.
   for (const item of items) assert.match(item, /<svg\b[^>]*aria-hidden="true"|<img\b[^>]*alt=""/);
   assert.match(items[0], /data-i18n="welcomeStep1Title"/);
@@ -96,6 +100,11 @@ test("three steps: pin the icon from the puzzle-piece menu, click it on any site
   assert.match(items[0], /class="[^"]*pin[^"]*"/, "the pin is drawn");
   assert.match(items[1], /data-i18n="welcomeStep2Title"/);
   assert.match(items[2], /data-i18n="welcomeStep3Title"/);
+  assert.match(items[3], /data-i18n="welcomeStep4Title"/);
+  assert.match(tagWithIdIn(items[3], "consentAutoReject"), /type="checkbox"/);
+  assert.doesNotMatch(tagWithIdIn(items[3], "consentAutoReject"), /\bchecked\b/, "off by default");
+  assert.match(tagWithIdIn(items[3], "cookieBlockAuto"), /type="checkbox"/);
+  assert.doesNotMatch(tagWithIdIn(items[3], "cookieBlockAuto"), /\bchecked\b/, "off by default");
   // The four verdict words in their colours.
   for (const level of ["low", "medium", "high", "unknown"]) {
     assert.match(items[2], new RegExp(`class="level-pill level-${level}"[^>]*data-i18n="verdictLevel_${level}"`), level);
@@ -116,15 +125,59 @@ test("three steps: pin the icon from the puzzle-piece menu, click it on any site
   await setLocalePreference("auto");
 });
 
-test("the toolbar badge legend shows OK, !, !! and ? in the toolbar's colours", () => {
+test("the toolbar legend shows the mascot with its corner marks, then the logo with OK, !, !! and ? for when the page badge is on", async () => {
   const legend = /<ul id="badgeLegend"[^>]*>([\s\S]*?)<\/ul>/.exec(welcomeHtml)?.[1] || "";
-  const badges = [...legend.matchAll(/<span class="toolbar-badge badge-([a-z]+)"[^>]*>([^<]+)<\/span>/g)].map((match) => [match[1], match[2]]);
+  const rows = legend.split("<li").slice(1);
+  assert.equal(rows.length, 5);
+  // The four answers, then the mascot without a mark while a page is read.
+  assert.match(rows[4], /<img class="toolbar-mascot" src="\.\/brand\/legend\/analyzing\.png" alt="" width="32" height="32">/);
+  assert.match(rows[4], /data-i18n="welcomeMark_analyzing"[\s\S]*data-i18n="welcomeLevel_analyzing"/);
+  ["low", "medium", "high", "unknown"].forEach((level, index) => {
+    // The toolbar's picture for the level (its face and mark), from the
+    // 64 px legend set so it stays sharp at 32 CSS px on 2x screens.
+    assert.match(rows[index], new RegExp(`<img class="toolbar-mascot" src="\\./brand/legend/${level}\\.png" alt="" width="32" height="32">`), level);
+    assert.match(rows[index], new RegExp(`data-i18n="welcomeMark_${level}"`), level);
+    assert.match(rows[index], new RegExp(`data-i18n="verdictLevel_${level}"`), level);
+  });
+
+  const logoLegend = /<ul id="logoLegend"[^>]*>([\s\S]*?)<\/ul>/.exec(welcomeHtml)?.[1] || "";
+  assert.ok(welcomeHtml.indexOf('id="logoLegend"') > welcomeHtml.indexOf('id="badgeLegend"'));
+  assert.ok(welcomeHtml.indexOf('data-i18n="welcomeBadgeLogoNote"') > welcomeHtml.indexOf('id="badgeLegend"'));
+  const badges = [...logoLegend.matchAll(/<span class="toolbar-badge badge-([a-z]+)"[^>]*>([^<]+)<\/span>/g)].map((match) => [match[1], match[2]]);
   assert.deepEqual(badges, [["low", "OK"], ["medium", "!"], ["high", "!!"], ["unknown", "?"]]);
+  assert.equal([...logoLegend.matchAll(/<img src="\.\/brand\/toolbar\/logo-32\.png" alt="" width="24" height="24">/g)].length, 4);
   for (const level of ["low", "medium", "high", "unknown"]) {
-    assert.match(legend, new RegExp(`data-i18n="verdictLevel_${level}"`), `the ${level} badge is named in words`);
+    assert.match(logoLegend, new RegExp(`data-i18n="verdictLevel_${level}"`), `the ${level} badge is named in words`);
   }
   for (const [level, color] of [["low", "#039855"], ["medium", "#dc6803"], ["high", "#d92d20"], ["unknown", "#667085"]]) {
     assert.match(welcomeCss, new RegExp(`\\.badge-${level}\\s*\\{[^}]*background:\\s*${color}`, "i"), level);
+  }
+
+  const expected = {
+    ko: { low: "웃는 얼굴 + 초록 ✓", medium: "놀란 얼굴 + 노란 !", high: "당황한 얼굴 + 빨간 !", unknown: "회색 ?" },
+    en: { low: "Smile + green ✓", medium: "Surprised + yellow !", high: "Flustered + red !", unknown: "Grey ?" }
+  };
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const level of ["low", "medium", "high", "unknown"]) assert.equal(realT(`welcomeMark_${level}`), expected[locale][level]);
+    assert.equal(realT("welcomeMark_analyzing"), locale === "ko" ? "표시 없음" : "No mark");
+    assert.equal(realT("welcomeLevel_analyzing"), locale === "ko" ? "살펴보는 중" : "Checking the page");
+    assert.match(realT("welcomeBadgeIntro"), locale === "ko" ? /캐릭터가 표정과/ : /character.*face/);
+    const note = realT("welcomeBadgeLogoNote");
+    assert.match(note, locale === "ko" ? /페이지 배지/ : /page badge/);
+    assert.match(note, locale === "ko" ? /로고/ : /logo/);
+    assert.match(note, /OK, !, !!/);
+    assert.match(note, locale === "ko" ? /설정/ : /[Ss]ettings/);
+  }
+  await setLocalePreference("auto");
+});
+
+test("the welcome and settings headers show the unveily logo with its name", async () => {
+  const optionsHtml = await readFile(new URL("../src/options.html", import.meta.url), "utf8");
+  for (const [name, html] of [["welcome", welcomeHtml], ["settings", optionsHtml]]) {
+    const header = /<header class="page-header">([\s\S]*?)<\/header>/.exec(html)?.[1] || "";
+    assert.match(header, /<img class="brand-logo" src="\.\/brand\/logo-wordmark\.svg" alt="unveily" width="\d+" height="(?:2[2-8])">/, name);
+    assert.doesNotMatch(header, /brand-icon|<span>unveily<\/span>/, name);
   }
 });
 
@@ -202,6 +255,7 @@ class FakeElement {
   constructor(id = "") {
     this.id = id;
     this.disabled = false;
+    this.checked = false;
     this.hidden = false;
     this.value = "";
     this.textContent = "";
@@ -226,7 +280,7 @@ class FakeElement {
   }
 }
 
-async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage } = {}) {
+async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage, matchMedia, saved = {}, permission = false, grant = true } = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement(id));
@@ -236,8 +290,8 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage 
   title.dataset.i18n = "welcomeTitle";
   const translated = new FakeElement("purpose");
   translated.dataset.i18n = "welcomePurpose";
-  const storageData = {};
-  const state = { operations: [], openedOptions: 0 };
+  const storageData = { ...saved };
+  const state = { operations: [], openedOptions: 0, permissionRequests: [] };
   const fakeDocument = {
     documentElement: new FakeElement("html"),
     title: "",
@@ -269,6 +323,15 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage 
         }
       }
     },
+    permissions: {
+      async contains() {
+        return permission;
+      },
+      request(request) {
+        state.permissionRequests.push(request);
+        return Promise.resolve(grant);
+      }
+    },
     runtime: {
       async openOptionsPage() {
         state.openedOptions += 1;
@@ -281,7 +344,7 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage 
   await setLocalePreference("auto");
   // Only what welcome.js itself does with storage counts.
   state.operations.length = 0;
-  vm.runInNewContext(welcomeBody, { ...welcomeImports, chrome: fakeChrome, document: fakeDocument, console }, { filename: WELCOME_URL.href });
+  vm.runInNewContext(welcomeBody, { ...welcomeImports, chrome: fakeChrome, document: fakeDocument, console, ...(matchMedia ? { matchMedia } : {}) }, { filename: WELCOME_URL.href });
   for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
   return { element, fakeDocument, state, storageData, translated };
 }
@@ -303,6 +366,92 @@ test("the welcome page opens settings and switches its language", async () => {
     assert.equal(page.fakeDocument.documentElement.getAttribute("lang"), "en");
     assert.doesNotMatch(page.translated.textContent, /[가-힣]/);
     assert.equal(page.fakeDocument.title, realT("welcomeTitle"));
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+test("the welcome page's cookie step reads and writes consentAutoReject, off until read", async () => {
+  try {
+    const page = await openWelcome();
+    const toggle = page.element("consentAutoReject");
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(page.storageData.consentAutoReject, true);
+    toggle.checked = false;
+    await toggle.dispatch("change");
+    assert.equal(page.storageData.consentAutoReject, false);
+    assert.equal(realT("welcomeStep4Title"), "쿠키 선택");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+  try {
+    const page = await openWelcome({ saved: { consentAutoReject: true } });
+    assert.equal(page.element("consentAutoReject").checked, true);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+test("the welcome page's automatic block switch asks Chrome for the permission first and goes back off when refused", async () => {
+  try {
+    const page = await openWelcome({ grant: true });
+    const toggle = page.element("cookieBlockAuto");
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(JSON.stringify(page.state.permissionRequests), JSON.stringify([{ permissions: ["contentSettings"] }]));
+    assert.equal(page.storageData.cookieBlockAuto, true);
+    toggle.checked = false;
+    await toggle.dispatch("change");
+    assert.equal(page.state.permissionRequests.length, 1, "turning it off asks nothing");
+    assert.equal(page.storageData.cookieBlockAuto, false);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+  try {
+    const page = await openWelcome({ grant: false });
+    const toggle = page.element("cookieBlockAuto");
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(toggle.checked, false);
+    assert.equal(page.storageData.cookieBlockAuto, undefined);
+    assert.equal(page.element("status").textContent, realT("cookieBlockNeedsPermission"));
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+  try {
+    assert.equal((await openWelcome({ saved: { cookieBlockAuto: true }, permission: true })).element("cookieBlockAuto").checked, true);
+    assert.equal((await openWelcome({ saved: { cookieBlockAuto: true }, permission: false })).element("cookieBlockAuto").checked, false);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+test("without trusted storage the welcome page's cookie switch stays off and unusable", async () => {
+  try {
+    const page = await openWelcome({ trusted: false });
+    assert.equal(page.element("consentAutoReject").checked, false);
+    assert.equal(page.element("consentAutoReject").disabled, true);
+    assert.equal(page.element("consentAutoReject").listeners.size, 0);
+    assert.equal(page.element("cookieBlockAuto").checked, false);
+    assert.equal(page.element("cookieBlockAuto").disabled, true);
+    assert.equal(page.element("cookieBlockAuto").listeners.size, 0);
   } finally {
     delete globalThis.document;
     delete globalThis.chrome;
@@ -332,6 +481,42 @@ test("without trusted storage the welcome page reads nothing and keeps the langu
     // Opening settings needs no stored data.
     await page.element("openSettingsButton").dispatch("click");
     assert.equal(page.state.openedOptions, 1);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+// The worker can't read media queries: the page records the system's
+// reduce-motion setting for the toolbar icon, after the storage check.
+function reducedMotionQuery(matches) {
+  const listeners = new Set();
+  return {
+    media: "(prefers-reduced-motion: reduce)",
+    matches,
+    addEventListener: (type, listener) => listeners.add(listener),
+    removeEventListener: (type, listener) => listeners.delete(listener),
+    flip(next) {
+      this.matches = next;
+      for (const listener of listeners) listener({ matches: next });
+    }
+  };
+}
+
+test("the welcome page records the reduce-motion setting for the toolbar icon, only with trusted storage", async () => {
+  try {
+    const query = reducedMotionQuery(true);
+    const asked = [];
+    const page = await openWelcome({ matchMedia: (media) => (asked.push(media), query) });
+    assert.deepEqual(asked, ["(prefers-reduced-motion: reduce)"]);
+    assert.equal(page.storageData.prefersReducedMotion, true);
+    query.flip(false);
+    assert.equal(page.storageData.prefersReducedMotion, false);
+
+    const untrusted = await openWelcome({ trusted: false, matchMedia: () => reducedMotionQuery(true) });
+    assert.deepEqual(untrusted.state.operations, ["setAccessLevel"]);
+    assert.equal(Object.hasOwn(untrusted.storageData, "prefersReducedMotion"), false);
   } finally {
     delete globalThis.document;
     delete globalThis.chrome;

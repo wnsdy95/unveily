@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { rankDocumentLinks } from "../src/documentLinks.js";
 import { buildVerdict, levelScore } from "../src/verdict.js";
+import { applyConsentPlatformChoice, probeConsentPlatforms } from "../src/consentPlatforms.js";
 import {
   renderActions,
   renderArea,
@@ -11,7 +12,8 @@ import {
   renderMessage,
   renderMoreMenu,
   renderVerdict,
-  safeDocumentUrl
+  safeDocumentUrl,
+  verdictMascotState
 } from "../src/popupView.js";
 
 const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
@@ -165,7 +167,8 @@ test("popup fails closed before local reads while keeping value-free analysis av
     customRuleLoads: 0,
     customRulesPassed: null,
     runtimeMessages: [],
-    pageMessageOptions: []
+    pageMessageOptions: [],
+    pageMessageTypes: []
   };
   let finishAnalysis;
   const analysisFinished = new Promise((resolve) => {
@@ -239,6 +242,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
         },
         sendMessage(_tabId, message, options, callback) {
           state.pageMessageOptions.push(structuredClone(options));
+          state.pageMessageTypes.push(message.type);
           if (message.type === "GET_PAGE_TEXT") callback(pageResponse);
           else callback?.({ ok: true });
         }
@@ -290,6 +294,9 @@ test("popup fails closed before local reads while keeping value-free analysis av
     rankDocumentLinks,
     analyzePolicy: () => ({ ok: false, status: "not_policy", message: "not policy", level: "unknown", score: null }),
     analyzeObservationDelta: () => ({ hasSnapshot: false, findings: [] }),
+    adCookieCompanyCount: () => 0,
+    adCookieDomains: () => [],
+    cookieBlockSite: () => "",
     analyzeBehavior(input) {
       state.customRulesPassed = structuredClone(input.customVendorRules);
       finishAnalysis();
@@ -304,6 +311,9 @@ test("popup fails closed before local reads while keeping value-free analysis av
     renderMoreMenu,
     renderVerdict,
     safeDocumentUrl,
+    verdictMascotState,
+    applyConsentPlatformChoice,
+    probeConsentPlatforms,
     buildReportPayload: () => ({}),
     buildJsonReport: () => "",
     buildMarkdownReport: () => "",
@@ -324,7 +334,9 @@ test("popup fails closed before local reads while keeping value-free analysis av
   assert.equal(state.noStorageI18nCalls, 1);
   assert.equal(state.customRuleLoads, 0);
   assert.deepEqual(state.customRulesPassed, []);
-  assert.deepEqual(state.pageMessageOptions, [{ documentId: "document-7" }]);
+  // The page read and the cookie-choices read, both bound to the captured document.
+  assert.deepEqual(state.pageMessageTypes, ["GET_PAGE_TEXT", "GET_CONSENT_OPTIONS"]);
+  assert.deepEqual(state.pageMessageOptions, [{ documentId: "document-7" }, { documentId: "document-7" }]);
   assert.equal(elements.get("storageIsolationWarning").hidden, false);
   assert.match(elements.get("verdict").innerHTML, /data-level="low"/, "the value-free verdict still renders");
 
@@ -356,7 +368,11 @@ test("popup fails closed before local reads while keeping value-free analysis av
     state.runtimeMessages.some((message) =>
       [
         "GET_COMPANION_OVERLAY_PREFERENCE",
-        "SET_COMPANION_OVERLAY_PREFERENCE"
+        "SET_COMPANION_OVERLAY_PREFERENCE",
+        // The blocked-site list lives in local storage too.
+        "GET_COOKIE_BLOCK_STATE",
+        "BLOCK_AD_COOKIES",
+        "UNBLOCK_AD_COOKIES"
       ].includes(message.type)
     ),
     false
@@ -380,6 +396,11 @@ test("options fails closed before local reads and leaves every form control iner
     "excludedOrigins",
     "saveObservationSettingsButton",
     "companionOverlayEnabled",
+    "consentAutoReject",
+    "cookieBlockAuto",
+    "cookieBlockList",
+    "cookieBlockClearAll",
+    "cookieBlockReleasePermission",
     "checkPoliciesButton",
     "siteAuditLink"
   ];
@@ -404,6 +425,10 @@ test("options fails closed before local reads and leaves every form control iner
     elements.get("excludedOrigins"),
     elements.get("saveObservationSettingsButton"),
     elements.get("companionOverlayEnabled"),
+    elements.get("consentAutoReject"),
+    elements.get("cookieBlockAuto"),
+    elements.get("cookieBlockClearAll"),
+    elements.get("cookieBlockReleasePermission"),
     elements.get("checkPoliciesButton")
   ];
   const originalQuerySelectorAll = document.querySelectorAll;
@@ -515,6 +540,16 @@ test("options fails closed before local reads and leaves every form control iner
   assert.equal(elements.get("observationEnabled").listenerCount("change"), 0);
   assert.equal(elements.get("companionOverlayEnabled").listenerCount("change"), 0);
   assert.equal(elements.get("companionOverlayEnabled").checked, false);
+  assert.equal(elements.get("consentAutoReject").listenerCount("change"), 0);
+  assert.equal(elements.get("consentAutoReject").checked, false);
+  // The blocked-site list and its switch live in local storage too.
+  assert.equal(elements.get("cookieBlockAuto").listenerCount("change"), 0);
+  assert.equal(elements.get("cookieBlockAuto").checked, false);
+  assert.equal(elements.get("cookieBlockList").listenerCount("click"), 0);
+  assert.equal(elements.get("cookieBlockClearAll").listenerCount("click"), 0);
+  assert.equal(elements.get("cookieBlockClearAll").hidden, true);
+  assert.equal(elements.get("cookieBlockReleasePermission").listenerCount("click"), 0);
+  assert.equal(elements.get("cookieBlockReleasePermission").hidden, true);
   assert.equal(elements.get("checkPoliciesButton").listenerCount("click"), 0);
   // The site-operator link needs no stored data and still follows the language.
   assert.equal(elements.get("siteAuditLink").getAttribute("href"), "https://unveily-audit-trial.onrender.com/?hl=en");
