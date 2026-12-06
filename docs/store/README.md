@@ -39,7 +39,7 @@ unveily는 지금 보고 있는 웹사이트가 내 정보를 어떻게 다루�
 개인정보를 어떻게 다루나요
 • 분석은 모두 내 브라우저 안에서 이뤄져요. 분석한 내용이나 방문 기록을 unveily 서버나 다른 분석 서비스로 보내지 않아요. 밖으로 나가는 요청은 지금 보는 사이트의 개인정보처리방침·이용약관을 읽어 오는 것과, 내가 저장한 처리방침을 다시 확인하는 것뿐이에요.
 • 요청 주소의 값, 쿠키 값, 폼 입력값, localStorage·sessionStorage 값은 저장하지 않아요. 호스트, 요청 종류, 시각, 쿠키 이름처럼 값이 없는 메타데이터만 제한된 양으로 기록해요. 동의 선택을 알아보려고 널리 쓰이는 동의 쿠키의 이름만 따로 기억해요(값은 보지 않아요).
-• 쿠키 선택 기록과 차단한 사이트 목록은 이 브라우저에만 저장하고, 어디로도 보내지 않아요.
+• 쿠키 관련 설정과 차단한 사이트 목록은 이 브라우저에만 저장하고, 어디로도 보내지 않아요.
 • 시크릿 모드에서는 동작하지 않아요. 설정에서 관찰을 끄거나 특정 사이트를 제외할 수 있어요.
 
 알아 두실 점
@@ -70,7 +70,7 @@ How it works
 How it handles your data
 • All analysis happens inside your browser. Analyzed content and browsing observations are never sent to an unveily server or any other analysis service. The only requests it makes are reading the current site's own privacy policy and terms, and re-checking policies you saved.
 • It does not keep request URL values, cookie values, form values, or localStorage and sessionStorage values. It records only bounded, value-free metadata such as hosts, request types, times and cookie names. It remembers the names (never the values) of widely used consent cookies so it can tell that you already made a choice.
-• The record of your cookie choices and the list of sites where you blocked cookies stay in this browser and are never sent anywhere.
+• Your cookie settings and the list of sites where you blocked cookies stay in this browser and are never sent anywhere.
 • It does not run in Incognito. You can turn observation off or exclude specific sites in the settings.
 
 Please note
@@ -112,11 +112,11 @@ The last paragraph points site operators to the paid self-serve audit. It is the
 | `alarms` | Schedules the periodic check (at most every 6 hours per URL) of policies the user saved, and expires stale observation state. |
 | `notifications` | Tells the user when a saved policy has changed. |
 | `contentSettings` (optional) | Optional. Requested only when the user presses "Block ad companies' cookies on this site" in the popup or turns on automatic blocking, never at install. It sets cookie-blocking rules for the ad-company domains observed on that site, scoped to that site only (for example cookies of `criteo.net` while on `shop.example`), and clears them when the user undoes the block. It does not change any other site setting or the user's global cookie choice, and requests themselves are not blocked. |
-| Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits. When the popup opens, the site's own privacy policy and terms pages (found on the page the user is viewing) are fetched only from the page's own domain or a listed sister domain (for example pstatic.net for naver.com), and policies the user chose to watch are fetched from the address they saved; all over https and without cookies or credentials. No other host is contacted automatically: a policy link to another site is only opened by the user. |
+| Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits. When the popup opens, the site's own privacy policy and terms pages (found on the page the user is viewing or, when the page has no such links, at the site's home page, the company's main site in the same site family, or a few well-known paths such as `/privacy` and `/terms`) are fetched only from the page's own domain or a listed sister domain (for example pstatic.net for naver.com), and policies the user chose to watch are fetched from the address they saved; all over https and without cookies or credentials. No other host is contacted automatically: a policy link to another site is only opened by the user. |
 
 **Remote code:** No, I am not using remote code. All JavaScript ships in the package.
 
-**Data usage.** The extension sends nothing to the publisher or third parties; all processing is on the device. The only network requests are the user-triggered reads of a site's own privacy policy and terms pages, which go only to the page's own domain or a listed sister domain, and the checks of policies the user chose to watch, which go to the address they saved; none carry cookies or credentials. The dashboard's wording on whether purely on-device handling must be declared has changed over time, so the conservative choice that matches the permissions a reviewer will see is:
+**Data usage.** The extension sends nothing to the publisher or third parties; all processing is on the device. The only network requests are the user-triggered reads of a site's own privacy policy and terms pages, which go only to the page's own domain or a listed sister domain (including, when the page has no policy or terms links, a few requests for the site's home page, main site and well-known paths such as `/privacy` and `/terms`, under the same limits: https only, no cookies, no redirects followed), and the checks of policies the user chose to watch, which go to the address they saved; none carry cookies or credentials. The dashboard's wording on whether purely on-device handling must be declared has changed over time, so the conservative choice that matches the permissions a reviewer will see is:
 
 - Declare **Web history** and **Website content** (and nothing else).
 - Certify all three statements: not sold or transferred to third parties, not used for purposes unrelated to the single purpose, not used for creditworthiness or lending.
@@ -146,6 +146,6 @@ The text above is final for 0.2.0, including the mascot and logo branding (the s
 | Category, languages, remote code, data usage, privacy policy URL, visibility, regions | unchanged |
 
 - Done: the 1280×800 screenshots (ko/en: popup verdict with the mascot and the cookie-choice block, expanded behavior area, expanded policy area, welcome page), the 440×280 promo tiles and the 1400×560 marquee tiles, made with `scripts/store/capture-store.mjs`. Run it again if the popup or welcome page changes before release.
-- Done: `npm run package:extension` and `npm run test:package` (`dist/unveily-0.2.0.zip`, 150 files). Rebuild if any packaged file changes.
+- Done: `npm run package:extension` and `npm run test:package` (`dist/unveily-0.2.0.zip`, 154 files). Rebuild if any packaged file changes.
 - ☐ Publish `privacy.html` on `gh-pages` from the 0.2.0 `PRIVACY.md` (dated 2026-12-06) before submitting; the live page still shows the 0.1.0 text.
 - ☐ Upload the zip to the existing item, fill sections 2 and 3 from this file, and submit for review (section 4).

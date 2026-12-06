@@ -815,7 +815,7 @@ const FALLBACK_MESSAGES = {
     consentAppliedAuto: "unveily refused for you automatically.",
     consentSettingsNavigates: "The cookie settings are on another page, so unveily didn't open them.",
     consentNoChoiceAdCookies: "Instead, you can block the ad companies' cookies on this site under “What you can do” below.",
-    cookieBlockActive: "Blocking cookies from $1 ad companies on this site (the requests themselves still go out).",
+    cookieBlockActive: "Ad-company cookies blocked on this site: $1 (the requests themselves still go out).",
     cookieBlockUndo: "Undo",
     cookieBlockNeedsPermission: "unveily needs Chrome's permission to block them. Press again and allow it.",
     cookieBlockNothing: "There are no ad company cookies to block on this site (login and payment services are left alone).",

@@ -1596,7 +1596,7 @@ test("a site blocked earlier opens with its block and undo, and a stale page is 
       fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
     });
     await waitUntil(() => /data-action="unblock-ad-cookies"/.test(popup.element("actions").innerHTML), "the blocked state");
-    assert.match(actionsText(popup), /Blocking cookies from 1 ad companies on this site \(the requests themselves still go out\)\./);
+    assert.match(actionsText(popup), /Ad-company cookies blocked on this site: 1 \(the requests themselves still go out\)\./);
     assert.doesNotMatch(actionsText(popup), /[가-힣]/);
 
     worker.handle = (message) => (message.type === "UNBLOCK_AD_COOKIES" ? { ok: false, code: "UNBLOCK_FAILED" } : { ok: true, site: "example.com", domains: ["criteo.net"], via: "button", permission: true });
