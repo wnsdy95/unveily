@@ -570,8 +570,8 @@ test("adCookieDomains names the ad companies' registrable domains in first-seen 
     "doubleclick.net"
   ]);
 
-  // Logins, payments, captchas and CDNs are never blocked, even when a rule of
-  // the user's own calls them advertising.
+  // Logins, payments, captchas and CDNs are never blocked as a whole domain,
+  // even when a rule of the user's own calls them advertising.
   assert.deepEqual(PROTECTED_COOKIE_DOMAINS, [
     "google.com", "gstatic.com", "recaptcha.net", "hcaptcha.com", "apple.com", "microsoft.com", "live.com",
     "kakao.com", "naver.com", "kakaopay.com", "payco.com", "paypal.com", "stripe.com", "tosspayments.com",
@@ -581,11 +581,21 @@ test("adCookieDomains names the ad companies' registrable domains in first-seen 
   assert.deepEqual(
     adCookieDomains({
       pageUrl: "https://shop.example/",
-      requests: [...PROTECTED_COOKIE_DOMAINS.map((domain) => request(`ads.${domain}`)), request("bc.ds.kakao.com"), request("veta.naver.com")],
+      requests: PROTECTED_COOKIE_DOMAINS.flatMap((domain) => [request(domain), request(`www.${domain}`)]),
       customVendorRules: everyAd
     }),
     []
   );
+  // Ruling R-T5a: a dedicated ad host on a protected domain is blocked as
+  // that host only ("*://*.<host>/*"), leaving the domain's logins alone.
+  const hosts = adCookieDomains({
+    pageUrl: "https://shop.example/",
+    requests: PROTECTED_COOKIE_DOMAINS.map((domain) => request(`ads.${domain}`)),
+    customVendorRules: everyAd
+  });
+  assert.equal(hosts.length, 16);
+  assert.deepEqual(hosts.slice(0, 2), ["ads.google.com", "ads.gstatic.com"]);
+  assert.equal(hosts.some((entry) => PROTECTED_COOKIE_DOMAINS.includes(entry)), false);
 
   // The page's own site family is the site talking to itself.
   const ownAds = [{ vendor: "Coupang Ads", patterns: ["coupangcdn.com", "coupang.com"], category: "advertising" }];
@@ -614,6 +624,29 @@ test("adCookieDomains names the ad companies' registrable domains in first-seen 
     }),
     []
   );
+});
+
+// Ruling R-T5a: Korean sites' usual ad tags live on protected domains
+// (kakao.com, naver.com); their own ad hosts are blocked, never the domain.
+test("adCookieDomains blocks Kakao's and Naver's ad hosts, not kakao.com or naver.com", () => {
+  const requests = [
+    request("bc.ds.kakao.com"),
+    request("siape.veta.naver.com"),
+    request("wcs.naver.net"),
+    request("serv.ds.kakao.com"),
+    request("bc.ds.kakao.com"),
+    request("accounts.kakao.com"),
+    request("nid.naver.com")
+  ];
+  const entries = adCookieDomains({ pageUrl: "https://www.myshop.co.kr/", requests });
+  assert.deepEqual(entries, ["bc.ds.kakao.com", "siape.veta.naver.com", "serv.ds.kakao.com"]);
+  for (const domain of ["kakao.com", "naver.com", "accounts.kakao.com", "nid.naver.com", "naver.net"]) {
+    assert.equal(entries.includes(domain), false, domain);
+  }
+  // Kakao Pixel and Kakao AdFit, then Naver Ads: three companies.
+  assert.equal(adCookieCompanyCount(entries), 3);
+  // A page of Kakao's own family is Kakao talking to itself.
+  assert.deepEqual(adCookieDomains({ pageUrl: "https://www.daum.net/", requests }), ["siape.veta.naver.com"]);
 });
 
 test("adCookieDomains keeps at most 16 domains and ignores hosts that cannot be a cookie rule", () => {

@@ -78,8 +78,9 @@ const ANALYTICS_COMPANION_HOSTS = new Map([
   ["nam.veta.naver.com", "Naver Analytics"]
 ]);
 
-// Spec §4: domains whose cookies are never blocked, ad company or not. They
-// carry logins, payments, captchas and CDNs that sites need to work.
+// Spec §4: domains whose cookies are never blocked as a whole, ad company or
+// not. They carry logins, payments, captchas and CDNs that sites need to
+// work; only a dedicated ad host of theirs is blocked (ruling R-T5a).
 export const PROTECTED_COOKIE_DOMAINS = Object.freeze([
   "google.com",
   "gstatic.com",
@@ -504,6 +505,10 @@ function isEarlierConsentRecord(cookie, bucket) {
 // companions: a cookie belongs to its domain, and Google Analytics' Google
 // signals endpoint (stats.g.doubleclick.net) is on DoubleClick's ad domain.
 // Never the page's own site family nor a protected domain; at most 16.
+// Ruling R-T5a: an ad host on a protected domain (Kakao's bc.ds.kakao.com,
+// Naver's siape.veta.naver.com) is listed as that host, so its rule
+// "*://*.<host>/*" leaves the domain's logins alone. The domain itself and
+// its www host are never listed (www.google.com/pagead stays out).
 export function adCookieDomains({ pageUrl, requests = [], customVendorRules = [] } = {}) {
   const pageFamily = familyOfHost(pageParts(pageUrl).host);
   if (!pageFamily) return [];
@@ -516,15 +521,19 @@ export function adCookieDomains({ pageUrl, requests = [], customVendorRules = []
     const host = normalizeHost(request.host) || hostFromUrl(request.url);
     if (!host || classify(host, text(request.url, MAX_URL_CHARS)).kind !== "ad") continue;
     const domain = siteOfHost(host);
-    if (isBlockableDomain(domain) && !PROTECTED_COOKIE_DOMAIN_SET.has(domain) && !domains.includes(domain)) {
-      domains.push(domain);
-    }
+    const entry = !PROTECTED_COOKIE_DOMAIN_SET.has(domain)
+      ? domain
+      : host !== domain && host !== `www.${domain}`
+        ? host
+        : "";
+    if (isBlockableDomain(entry) && !domains.includes(entry)) domains.push(entry);
   }
   return domains;
 }
 
-// How many ad companies blocked domains belong to: one vendor's domains
-// (facebook.com and facebook.net) count once, a domain no rule knows alone.
+// How many ad companies blocked entries belong to: one vendor's domains or
+// hosts (facebook.com and facebook.net) count once, an entry no rule knows
+// alone.
 export function adCookieCompanyCount(domains, customVendorRules = []) {
   const customRules = Array.isArray(customVendorRules) ? customVendorRules.slice(0, MAX_CUSTOM_RULES) : [];
   const companies = new Set();

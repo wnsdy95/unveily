@@ -25,6 +25,7 @@ const VENDOR_HEADLINE_IDS = new Set(["ads_before_choice_optin", "many_ad_vendors
 const ACTION_IDS = new Set([
   "reject_in_banner",
   "block_ad_cookies",
+  "block_third_party_cookies",
   "turn_off_personalized_ads",
   "read_terms_clause",
   "nothing_needed"
@@ -36,6 +37,13 @@ const COOKIE_BLOCK_NOTICES = Object.freeze({
   nothing: { key: "cookieBlockNothing", error: false },
   failed: { key: "cookieBlockFailed", error: true },
   undo_failed: { key: "cookieBlockUndoFailed", error: true }
+});
+// Ruling R-T5a: the ad findings' advice when nothing seen on the site can be
+// blocked there. Keys are written out so the language tests find every one.
+const BROWSER_COOKIE_ADVICE_KEYS = Object.freeze({
+  ads_before_choice_optin: "behaviorFinding_ads_before_choice_optin_action_browser",
+  many_ad_vendors: "behaviorFinding_many_ad_vendors_action_browser",
+  ad_vendors: "behaviorFinding_ad_vendors_action_browser"
 });
 const JURISDICTIONS = new Set(["optin", "kr", "other"]);
 const UNREADABLE_REASONS = new Set(["REDIRECTED", "OTHER_SITE", "TOO_LITTLE_TEXT", "NOT_POLICY"]);
@@ -141,7 +149,8 @@ function vendorCount(params) {
 // What a finding says, in the current language. Behavior findings carry ids
 // and params only; document findings carry the analyzer's own localized text
 // (the popup re-runs the analyzer when the language changes).
-function findingText(areaId, finding, t) {
+// `siteCookieBlock`: the behavior area can block ad cookies on this site.
+function findingText(areaId, finding, t, siteCookieBlock = false) {
   const params = finding.params || {};
   if (areaId === "behavior") {
     if (!BEHAVIOR_FINDING_IDS.has(finding.id)) return null;
@@ -152,7 +161,11 @@ function findingText(areaId, finding, t) {
       detail: cookiesOnly
         ? t("behaviorFinding_tracking_after_reject_detail_cookies", [params.cookieCount])
         : t(`behaviorFinding_${finding.id}_detail`, [vendorCount(params), names]),
-      advice: t(`behaviorFinding_${finding.id}_action`),
+      advice: t(
+        !siteCookieBlock && Object.hasOwn(BROWSER_COOKIE_ADVICE_KEYS, finding.id)
+          ? BROWSER_COOKIE_ADVICE_KEYS[finding.id]
+          : `behaviorFinding_${finding.id}_action`
+      ),
       hosts: textList(finding.evidence).slice(0, EVIDENCE_HOSTS),
       sentence: ""
     };
@@ -307,8 +320,8 @@ function factText(fact, { t, tA }) {
   }
 }
 
-function renderFinding(areaId, finding, t) {
-  const text = findingText(areaId, finding, t);
+function renderFinding(areaId, finding, t, siteCookieBlock = false) {
+  const text = findingText(areaId, finding, t, siteCookieBlock);
   if (!text) return "";
   const severity = SEVERITY_RANK[finding.severity] ? finding.severity : "low";
   const evidence = text.sentence
@@ -326,7 +339,7 @@ function renderFinding(areaId, finding, t) {
 
 function areaDetails(area, { t, tA }) {
   const findings = bySeverity(area.findings)
-    .map((finding) => renderFinding(area.id, finding, t))
+    .map((finding) => renderFinding(area.id, finding, t, area.adCookiesBlockable === true))
     .join("");
   const facts = [];
   if (area.id === "behavior" && JURISDICTIONS.has(area.jurisdiction)) {
@@ -559,7 +572,7 @@ function describeArea(area, { t, tA }) {
     findings: ready
       ? bySeverity(area.findings)
           .map((finding) => {
-            const text = findingText(area.id, finding, t);
+            const text = findingText(area.id, finding, t, area.adCookiesBlockable === true);
             if (!text) return null;
             const severity = SEVERITY_RANK[finding.severity] ? finding.severity : "low";
             return {

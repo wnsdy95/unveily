@@ -10,7 +10,9 @@
 // The primary URL is the cookie's origin and the secondary URL the top-level
 // frame (https://developer.chrome.com/docs/extensions/reference/api/contentSettings,
 // "Content setting patterns" and ContentSetting.set). `*.` covers the domain
-// and all its subdomains. Requests themselves are never blocked.
+// and all its subdomains. Requests themselves are never blocked. An entry is
+// usually a registrable domain; on a protected domain it is the ad host
+// itself (bc.ds.kakao.com, ruling R-T5a), so the rule covers that host only.
 //
 // `contentSettings` is an optional permission asked for at the click, and
 // Chrome defines chrome.contentSettings only once it is granted: the API is

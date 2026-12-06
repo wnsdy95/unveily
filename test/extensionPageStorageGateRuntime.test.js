@@ -295,6 +295,8 @@ test("popup fails closed before local reads while keeping value-free analysis av
     analyzePolicy: () => ({ ok: false, status: "not_policy", message: "not policy", level: "unknown", score: null }),
     analyzeObservationDelta: () => ({ hasSnapshot: false, findings: [] }),
     adCookieCompanyCount: () => 0,
+    adCookieDomains: () => [],
+    cookieBlockSite: () => "",
     analyzeBehavior(input) {
       state.customRulesPassed = structuredClone(input.customVendorRules);
       finishAnalysis();

@@ -129,7 +129,8 @@ test("each area renders its level and state", () => {
   // The one-line summary counts the vendor kinds.
   assert.match(collapsed, /summaryAds\|2/);
 
-  const expanded = renderArea(behaviorArea(), { t, tA, expanded: true });
+  // A site whose ad cookies can be blocked there (ruling R-T5a).
+  const expanded = renderArea(behaviorArea({ adCookiesBlockable: true }), { t, tA, expanded: true });
   assert.match(expanded, /aria-expanded="true"/);
   assert.doesNotMatch(expanded, /id="area-behavior-details" hidden/);
   assert.match(expanded, /behaviorFinding_ad_vendors_title\|/);
@@ -406,8 +407,32 @@ test("actions list what the user can do, or nothing for an unknown verdict", () 
   assert.match(html, /verdictAction_turn_off_personalized_ads\|/);
   assert.match(html, /verdictAction_read_terms_clause\|/);
   assert.equal(renderActions({ overall: { level: "unknown" }, areas: [], actions: [] }, { t }), "");
-  // The old browser-wide advice is gone (spec §4).
-  assert.doesNotMatch(renderActions({ overall: { level: "medium" }, areas: [], actions: [{ id: "block_third_party_cookies", params: {} }] }, { t }), /block_third_party_cookies/);
+  // Ruling R-T5a: where nothing on the site can be blocked, the browser
+  // setting is the advice, as plain text.
+  const browser = renderActions({ overall: { level: "medium" }, areas: [], actions: [{ id: "block_third_party_cookies", params: {} }] }, { t });
+  assert.match(browser, /<li>verdictAction_block_third_party_cookies\|<\/li>/);
+  assert.doesNotMatch(browser, /data-action=/);
+});
+
+// Ruling R-T5a: the ad findings advise the site-level block only when there
+// is something on the site to block, and the browser setting otherwise.
+test("the ad findings' advice follows whether the site has ad cookies to block", () => {
+  const findings = ["ads_before_choice_optin", "many_ad_vendors", "ad_vendors"].map((id) => ({
+    id,
+    severity: id === "ad_vendors" ? "medium" : "high",
+    params: { count: 1, vendors: ["Kakao Pixel"] },
+    evidence: ["bc.ds.kakao.com"]
+  }));
+  const site = renderArea(behaviorArea({ findings, adCookiesBlockable: true }), { t, tA, expanded: true });
+  const browser = renderArea(behaviorArea({ findings, adCookiesBlockable: false }), { t, tA, expanded: true });
+  for (const finding of findings) {
+    assert.match(site, new RegExp(`behaviorFinding_${finding.id}_action\\|`), finding.id);
+    assert.doesNotMatch(site, new RegExp(`behaviorFinding_${finding.id}_action_browser`), finding.id);
+    assert.match(browser, new RegExp(`behaviorFinding_${finding.id}_action_browser\\|`), finding.id);
+  }
+  // Other findings keep their one advice.
+  const replay = renderArea(behaviorArea({ findings: [{ id: "session_replay", severity: "medium", params: { count: 1, vendors: ["Hotjar"] }, evidence: [] }] }), { t, tA, expanded: true });
+  assert.match(replay, /behaviorFinding_session_replay_action\|/);
 });
 
 // --- Blocking ad cookies on the site (spec §4) ------------------------------
@@ -677,6 +702,7 @@ function everyMainScreen() {
   ].map((area) => ({ level: "unknown", facts: [], findings: [], positives: [], ...area }));
   const areas = [
     ...["optin", "kr", "other"].map(behavior),
+    { ...behavior("kr"), adCookiesBlockable: true },
     documentArea("policy"),
     documentArea("terms"),
     ...notReady
@@ -689,7 +715,7 @@ function everyMainScreen() {
     { overall: { level: "unknown", areaId: null, findingId: null }, areas: [] }
   ].map((verdict) => ({
     ...verdict,
-    actions: ["reject_in_banner", "block_ad_cookies", "turn_off_personalized_ads", "read_terms_clause", "nothing_needed"].map((id) => ({ id, params: {} }))
+    actions: ["reject_in_banner", "block_ad_cookies", "block_third_party_cookies", "turn_off_personalized_ads", "read_terms_clause", "nothing_needed"].map((id) => ({ id, params: {} }))
   }));
   return [
     ...verdicts.map((verdict) => renderVerdict(verdict, view)),

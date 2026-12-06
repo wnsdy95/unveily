@@ -1,5 +1,6 @@
 import { analyzeObservationDelta, analyzePolicy, analyzerText } from "./analyzer.js";
-import { adCookieCompanyCount, analyzeBehavior } from "./behavior.js";
+import { adCookieCompanyCount, adCookieDomains, analyzeBehavior } from "./behavior.js";
+import { cookieBlockSite } from "./cookieBlocks.js";
 import { buildVerdict, levelScore } from "./verdict.js";
 import {
   renderActions,
@@ -197,17 +198,28 @@ function computeSiteAnalysis(inputs) {
         consent: inputs.page.consent,
         customVendorRules: inputs.customVendorRules
       });
+  // Ruling R-T5a: the ad-cookie block is offered only when this page shows
+  // something it can block. The worker works its list out again on its own.
+  const adCookiesBlockable =
+    watched &&
+    Boolean(cookieBlockSite(inputs.pageUrl)) &&
+    adCookieDomains({
+      pageUrl: inputs.pageUrl,
+      requests: inputs.network.requests,
+      customVendorRules: inputs.customVendorRules
+    }).length > 0;
   const policy = analyzeDocument(inputs.documents.privacy, "privacy");
   const terms = analyzeDocument(inputs.documents.terms, "terms");
   const verdict = buildVerdict({
     behavior,
     policy,
     terms,
-    policyText: inputs.documents.privacy?.state === "ready" ? inputs.documents.privacy.text : ""
+    policyText: inputs.documents.privacy?.state === "ready" ? inputs.documents.privacy.text : "",
+    adCookiesBlockable
   });
   const behaviorArea = verdict.areas.find((area) => area.id === "behavior");
   if (observationOff && behaviorArea) behaviorArea.observationOff = true;
-  const consentChoices = consentChoicesView(inputs.consentChoices, behavior, inputs.cookieBlock);
+  const consentChoices = consentChoicesView(inputs.consentChoices, behavior, adCookiesBlockable, inputs.cookieBlock);
   if (consentChoices && behaviorArea) behaviorArea.consentChoices = consentChoices;
   if (watched && behaviorArea?.state === "ready" && inputs.network.snapshot) {
     const delta = analyzeObservationDelta(inputs.network.snapshot, inputs.network.requests, inputs.network.cookies);
@@ -486,7 +498,7 @@ function readPlatformProbe(result) {
 
 // What the block shows. A platform wins over banner buttons for the kinds it
 // covers; the banner keeps the ones it alone offers (necessary only).
-function consentChoicesView(state, behavior, cookieBlock = null) {
+function consentChoicesView(state, behavior, adCookiesBlockable = false, cookieBlock = null) {
   if (!state) return null;
   const { platform } = state;
   const byKind = new Map(state.options.map((option) => [option.kind, { kind: option.kind, optionId: option.id, label: option.label }]));
@@ -510,12 +522,9 @@ function consentChoicesView(state, behavior, cookieBlock = null) {
     platform: platform?.platform || null,
     busy: state.busy === true || state.reading === true,
     notice: state.notice || null,
-    // Ruling R-P1: no choice screen, ad companies seen and not yet blocked:
-    // the block points to the ad-cookie action.
-    adCookieHint:
-      source === "none" &&
-      (behavior?.facts?.adVendors || []).length > 0 &&
-      !(cookieBlock?.domains?.length > 0)
+    // Ruling R-P1: no choice screen, ad-company cookies this site can block
+    // (R-T5a) and none blocked yet: the block points to the ad-cookie action.
+    adCookieHint: source === "none" && adCookiesBlockable === true && !(cookieBlock?.domains?.length > 0)
   };
 }
 

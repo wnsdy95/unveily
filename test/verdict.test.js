@@ -125,20 +125,32 @@ test("policy high beats behavior medium; findingId is first high", () => {
 // Spec §4: unveily blocks the ad companies' cookies on the site itself
 // instead of sending the user to a browser-wide setting.
 test("actions: ad vendors with no banner -> block_ad_cookies only, never the browser-wide setting", () => {
-  const v = buildVerdict({ behavior: adBehavior(["Kakao AdFit"]), policy: policyResult("low"), terms: { state: "not_found" } });
+  const v = buildVerdict({ behavior: adBehavior(["Criteo"]), policy: policyResult("low"), terms: { state: "not_found" }, adCookiesBlockable: true });
   const ids = v.actions.map((a) => a.id);
   assert.deepEqual(ids, ["block_ad_cookies"]);
   assert.equal(ids.includes("block_third_party_cookies"), false);
+  assert.equal(v.areas[0].adCookiesBlockable, true);
   // Without ad companies there is nothing to block.
-  const none = buildVerdict({ behavior: behavior(), policy: policyResult("low"), terms: { state: "not_found" } });
-  assert.equal(none.actions.some((a) => a.id === "block_ad_cookies"), false);
+  const none = buildVerdict({ behavior: behavior(), policy: policyResult("low"), terms: { state: "not_found" }, adCookiesBlockable: false });
+  assert.equal(none.actions.some((a) => a.id === "block_ad_cookies" || a.id === "block_third_party_cookies"), false);
+});
+
+// Ruling R-T5a (b): ad companies seen but none the site-level block can take
+// (or nobody said): no dead-end button, the browser setting still works.
+test("actions: ad vendors with nothing blockable on the site -> the browser setting", () => {
+  for (const extra of [{ adCookiesBlockable: false }, {}]) {
+    const v = buildVerdict({ behavior: adBehavior(["Kakao Pixel"]), policy: policyResult("low"), terms: { state: "not_found" }, ...extra });
+    assert.deepEqual(v.actions.map((a) => a.id), ["block_third_party_cookies"], JSON.stringify(extra));
+    assert.equal(v.areas[0].adCookiesBlockable, false);
+  }
 });
 
 test("actions: banner with no choice adds reject_in_banner first; behavioral_ads and terms high", () => {
   const v = buildVerdict({
     behavior: adBehavior(["Meta Pixel"], { consent: { present: true, cmp: null, rejectAvailable: true, choice: "none" } }),
     policy: policyResult("medium", [risk("behavioral_ads", "medium")]),
-    terms: policyResult("high", [risk("arbitration", "high")], { kind: "terms" })
+    terms: policyResult("high", [risk("arbitration", "high")], { kind: "terms" }),
+    adCookiesBlockable: true
   });
   assert.deepEqual(v.actions.map((a) => a.id), [
     "reject_in_banner",
@@ -213,7 +225,7 @@ test("new strings exist in both locales", () => {
   const keys = [
     "verdictArea_behavior", "verdictArea_policy", "verdictArea_terms",
     "verdictState_not_found", "verdictState_unreadable", "verdictState_loading", "verdictState_not_policy",
-    "verdictAction_reject_in_banner", "verdictAction_block_ad_cookies",
+    "verdictAction_reject_in_banner", "verdictAction_block_ad_cookies", "verdictAction_block_third_party_cookies",
     "verdictAction_turn_off_personalized_ads", "verdictAction_read_terms_clause", "verdictAction_nothing_needed",
     "verdictFinding_contacted_ad_vendor_unnamed_title", "verdictFinding_contacted_ad_vendor_unnamed_detail", "verdictFinding_contacted_ad_vendor_unnamed_action",
     "verdictFact_policyNamesVendors"

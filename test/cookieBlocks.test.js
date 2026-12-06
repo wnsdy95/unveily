@@ -128,6 +128,22 @@ test("blocking a site sets one block rule per ad domain, the cookie's domain fir
   assert.deepEqual(await blocks.stateFor("other.example"), { site: "other.example", domains: [], via: null, permission: true });
 });
 
+// Ruling R-T5a: an ad host on a protected domain is an entry of its own.
+test("an ad host entry is blocked as that host and its subdomains only, and is read back as stored", async () => {
+  const { blocks, settings, stored } = setup();
+  assert.deepEqual(await blocks.block("myshop.co.kr", ["bc.ds.kakao.com", "siape.veta.naver.com"], "button"), {
+    ok: true,
+    site: "myshop.co.kr",
+    domains: ["bc.ds.kakao.com", "siape.veta.naver.com"]
+  });
+  assert.deepEqual(settings.sets(), [
+    { primaryPattern: "*://*.bc.ds.kakao.com/*", secondaryPattern: "*://*.myshop.co.kr/*", setting: "block" },
+    { primaryPattern: "*://*.siape.veta.naver.com/*", secondaryPattern: "*://*.myshop.co.kr/*", setting: "block" }
+  ]);
+  assert.deepEqual(normalizeCookieBlockRules(stored()).sites["myshop.co.kr"].domains, ["bc.ds.kakao.com", "siape.veta.naver.com"]);
+  assert.deepEqual((await blocks.stateFor("myshop.co.kr")).domains, ["bc.ds.kakao.com", "siape.veta.naver.com"]);
+});
+
 test("blocking again merges the site's domains; an automatic block keeps a button block's via", async () => {
   const { blocks, stored } = setup();
   await blocks.block("shop.example", ["criteo.net", "facebook.net"], "button");

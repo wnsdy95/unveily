@@ -166,6 +166,8 @@ async function startPopup({
   manualTimers = false,
   // chrome.permissions.request's answer, and the worker's ad-cookie messages.
   permissionRequest = () => false,
+  // chrome.storage.local entries to start with (custom vendor rules).
+  storage = {},
   cookieBlockMessage = (message) =>
     message.type === "GET_COOKIE_BLOCK_STATE"
       ? { ok: true, site: "example.com", domains: [], via: null, permission: false }
@@ -208,7 +210,7 @@ async function startPopup({
     snapshots: [],
     ...network
   };
-  const storageData = { uiLocaleOverride: locale };
+  const storageData = { uiLocaleOverride: locale, ...structuredClone(storage) };
 
   const fakeDocument = {
     documentElement: new FakeElement("html"),
@@ -1440,6 +1442,65 @@ test("with the permission already granted, a press blocks at once: no prompt and
     await again.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
     assert.equal(again.state.permissionRequests.length, 1, "the second press asks for the permission");
     assert.equal(messagesOf(again, "QUEUE_AD_COOKIE_BLOCK").length, 1);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// Ruling R-T5a (b): Kakao's and Naver's ad tags are on protected domains.
+// Without a dedicated ad host to block, the popup offers no dead-end button.
+test("a site whose ad companies have nothing blockable keeps the browser-setting advice and offers no block", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      permissionRequest: () => assert.fail("no prompt for a site with nothing to block"),
+      network: {
+        requests: [
+          { url: "https://www.example.com/app.js", host: "www.example.com", type: "script", timeStamp: Date.now() },
+          { url: "https://kakao.com/:segment", host: "kakao.com", type: "script", timeStamp: Date.now() },
+          { url: "https://www.kakao.com/:segment", host: "www.kakao.com", type: "script", timeStamp: Date.now() }
+        ]
+      },
+      // The user's own rule calls kakao.com itself advertising: a protected
+      // domain, and no dedicated ad host to block instead.
+      storage: {
+        customVendorRules: [
+          { id: "rule-1", vendor: "Kakao Ads", patterns: ["kakao.com"], category: "advertising", risk: "tracking", expectedPolicySections: ["third_party"] }
+        ]
+      },
+      contentMessage: (message) => (message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [] }) : { ok: true }),
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /이 사이트에는 쿠키 선택 화면이 없어요/.test(behaviorText(popup)), "the no-choice text");
+    assert.match(behaviorText(popup), /광고 회사/, "ad companies were seen");
+    assert.match(actionsText(popup), /브라우저 설정에서 서드파티 쿠키를 차단하세요/);
+    assert.doesNotMatch(popup.element("actions").innerHTML, /data-action="block-ad-cookies"/);
+    const behavior = visibleText(areaHtml(popup, "behavior"));
+    assert.doesNotMatch(behavior, /광고 회사 쿠키를 막을 수 있어요/, "no pointer to a block that cannot work");
+    assert.match(behavior, /브라우저 설정에서 서드파티 쿠키를 차단하면 줄일 수 있어요/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("Kakao's and Naver's ad hosts can be blocked on the site", async () => {
+  try {
+    const worker = cookieBlockWorker();
+    const popup = await startPopup({
+      locale: "ko",
+      network: {
+        requests: [
+          { url: "https://www.example.com/app.js", host: "www.example.com", type: "script", timeStamp: Date.now() },
+          { url: "https://bc.ds.kakao.com/:segment", host: "bc.ds.kakao.com", type: "script", timeStamp: Date.now() },
+          { url: "https://siape.veta.naver.com/:segment", host: "siape.veta.naver.com", type: "script", timeStamp: Date.now() }
+        ]
+      },
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the ad-cookie action");
+    assert.doesNotMatch(actionsText(popup), /서드파티|브라우저 설정/);
+    assert.match(visibleText(areaHtml(popup, "behavior")), /이 사이트의 광고 회사 쿠키를 막으면 줄일 수 있어요/);
   } finally {
     await setLocalePreference("auto");
   }
