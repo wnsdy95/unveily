@@ -169,27 +169,29 @@
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
+      /* A lavender tile inset 2px in the 56px host, so its shadow is not
+         cut by the host's paint containment. */
       .indicator {
         background: #e9e2fc;
-        border: 1px solid rgb(102 75 213 / 22%);
-        border-radius: 14px;
-        bottom: 0;
-        box-shadow: 0 2px 9px rgb(16 24 40 / 30%);
+        border: 1px solid rgb(102 75 213 / 24%);
+        border-radius: 13px;
+        bottom: 2px;
+        box-shadow: 0 1px 3px rgb(16 24 40 / 30%);
         box-sizing: border-box;
-        height: 52px;
-        left: 0;
+        height: 50px;
+        left: 2px;
         overflow: visible;
         pointer-events: none;
         position: absolute;
-        width: 52px;
+        width: 50px;
       }
       .mascot {
         display: block;
         width: 48px;
         height: 48px;
-        left: 1px;
+        left: 0;
         position: absolute;
-        top: 1px;
+        top: 0;
         transform-origin: 50% 85%;
         user-select: none;
       }
