@@ -122,7 +122,7 @@ test("the page's own home page names its links with via home; another site's lin
 });
 
 test("a well-known address is found as known_address, and stops the search", async () => {
-  const s = stubs({ documents: { "https://studio.tripo3d.ai/member/privacy.html": { ok: true, kind: "" } } });
+  const s = stubs({ documents: { "https://studio.tripo3d.ai/member/privacy.html": { ok: true, kind: "privacy" } } });
   const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "ko" });
   assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/member/privacy.html", via: "known_address" } });
   assert.deepEqual(s.calls.docs, ["https://studio.tripo3d.ai/member/privacy.html"]);
@@ -177,4 +177,29 @@ test("a changed page ends the search and is not remembered", async () => {
   assert.equal(s.calls.docs.length, 1);
   await discovery.discover(PAGE, ["privacy"], {});
   assert.equal(s.calls.docs.length, 2);
+});
+
+test("a kind-less probe is rejected, but a kind-less home link is accepted", async () => {
+  const probe = stubs({ documents: { "https://studio.tripo3d.ai/privacy": { ok: true, kind: "" } } });
+  assert.deepEqual(await createDocumentDiscovery(probe).discover(PAGE, ["privacy"], { language: "en" }), {});
+  const link = stubs({
+    pages: { "https://studio.tripo3d.ai/": '<a href="/p">Privacy Policy</a>' },
+    documents: { "https://studio.tripo3d.ai/p": { ok: true, kind: "" } }
+  });
+  assert.deepEqual(await createDocumentDiscovery(link).discover(PAGE, ["privacy"], {}), {
+    privacy: { url: "https://studio.tripo3d.ai/p", via: "home" }
+  });
+});
+
+test("failed home-page links do not use up the address probes", async () => {
+  const links = [1, 2, 3, 4, 5].map((n) => `<a href="/privacy-${n}">Privacy Policy ${n}</a>`).join("");
+  const s = stubs({
+    pages: { "https://studio.tripo3d.ai/": links, "https://tripo3d.ai/": links, "https://www.tripo3d.ai/": links },
+    documents: { "https://studio.tripo3d.ai/legal/privacy": { ok: true, kind: "privacy" } }
+  });
+  const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "en" });
+  assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/legal/privacy", via: "known_address" } });
+  const confirmations = s.calls.docs.filter((url) => /privacy-\d$/.test(url));
+  assert.ok(confirmations.length <= 2, String(confirmations.length));
+  assert.ok(s.calls.docs.length - confirmations.length <= 4);
 });

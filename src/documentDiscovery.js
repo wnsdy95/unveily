@@ -6,7 +6,8 @@
 // Pure: the network and the clock are injected. Every request keeps the
 // document-fetch rules (R24, R37): https only, no cookies, no redirects, and
 // only the page's own registrable domain or a sister domain. At most 3
-// home-page fetches and 4 document fetches per missing kind per site; the
+// home-page fetches, 2 confirmations of ranked home-page links and 4 address
+// probes per missing kind per site (at most 3 + 2x2 + 4x2 requests); the
 // result, a miss included, is remembered per site family for 30 minutes.
 //
 // Home pages are page-controlled text. They are scanned by index, never with
@@ -20,7 +21,8 @@ export const MAX_DISCOVERY_HTML_CHARS = 1024 * 1024;
 export const MAX_DISCOVERY_LINK_CANDIDATES = 200;
 export const DISCOVERY_CACHE_TTL_MS = 30 * 60 * 1000;
 export const MAX_DISCOVERY_HOME_FETCHES = 3;
-export const MAX_DISCOVERY_DOCUMENT_FETCHES_PER_KIND = 4;
+export const MAX_DISCOVERY_LINK_CONFIRMATIONS_PER_KIND = 2;
+export const MAX_DISCOVERY_PROBES_PER_KIND = 4;
 const MAX_DISCOVERY_CACHE_ENTRIES = 100;
 const MAX_FOOTER_DEPTH = 64;
 
@@ -320,15 +322,19 @@ export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => 
   async function search(pageUrl, kinds, language, context) {
     const found = {};
     const spent = { privacy: 0, terms: 0 };
+    const probed = { privacy: 0, terms: 0 };
     const tried = { privacy: new Set(), terms: new Set() };
     let stale = false;
     const missing = () => kinds.filter((kind) => !found[kind]);
 
     // Fetches one candidate for `kind`; true when it is that kind's document.
     async function confirm(kind, url, via) {
-      if (tried[kind].has(url) || spent[kind] >= MAX_DISCOVERY_DOCUMENT_FETCHES_PER_KIND) return false;
+      const probe = via === "known_address";
+      if (tried[kind].has(url)) return false;
+      if (probe ? probed[kind] >= MAX_DISCOVERY_PROBES_PER_KIND : spent[kind] >= MAX_DISCOVERY_LINK_CONFIRMATIONS_PER_KIND) return false;
       tried[kind].add(url);
-      spent[kind] += 1;
+      if (probe) probed[kind] += 1;
+      else spent[kind] += 1;
       let answer;
       try {
         answer = await fetchDocument(url, context);
@@ -337,7 +343,7 @@ export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => 
       }
       if (answer?.code === "STALE_PAGE") stale = true;
       // A privacy policy found while looking for terms is not terms.
-      if (answer?.ok === true && (!answer.kind || answer.kind === kind)) {
+      if (answer?.ok === true && (answer.kind === kind || (!probe && !answer.kind))) {
         found[kind] = { url, via };
         return true;
       }
