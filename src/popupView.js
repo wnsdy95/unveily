@@ -485,6 +485,7 @@ export function renderConsentChoices(state, { t } = {}) {
   return `<section class="consent-choices">
     <h3 class="details-title">${escapeHtml(t("consentChoicesTitle"))}</h3>
     <p class="consent-current">${escapeHtml(t(CONSENT_CURRENT_KEYS[current]))}</p>
+    ${state.via === "auto" ? `<p class="consent-note">${escapeHtml(t("consentAppliedAuto"))}</p>` : ""}
     ${body}
     ${consentNotice(state.notice, t)}
   </section>`;

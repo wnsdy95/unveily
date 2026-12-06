@@ -251,7 +251,12 @@ function pageLocation(pageUrl) {
 
 function loadContentRuntime(
   document,
-  { automaticAllowed = false, deferObservationSettings = false, pageUrl = DEFAULT_PAGE_URL } = {}
+  {
+    automaticAllowed = false,
+    deferObservationSettings = false,
+    pageUrl = DEFAULT_PAGE_URL,
+    settingsExtra = null
+  } = {}
 ) {
   mockBaseUrl = pageUrl;
   let messageListener = null;
@@ -290,7 +295,8 @@ function loadContentRuntime(
                 ok: true,
                 settings: {
                   enabled: currentAutomaticAllowed,
-                  allowed: currentAutomaticAllowed
+                  allowed: currentAutomaticAllowed,
+                  ...(settingsExtra || {})
                 }
               });
             }
@@ -1400,4 +1406,247 @@ test("consent options find a footer cookie settings button after more than 400 a
   assert.equal(response.settingsLink.label, "쿠키 설정");
   runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id });
   assert.equal(button.clicks, 1);
+});
+
+// Automatic refusal: with the setting on, the page's own refusal is pressed
+// once, 600 ms after the banner is first seen, and only when it is clear.
+const AUTO = { consentAutoReject: true };
+
+function autoRuntime(document, options = {}) {
+  return loadContentRuntime(document, { settingsExtra: AUTO, ...options });
+}
+
+function autoPressTimers(runtime) {
+  return Array.from(runtime.timers.values()).filter((timer) => timer.delay === 600);
+}
+
+function pressAuto(runtime) {
+  runtime.runTimerWithDelay(600);
+}
+
+test("automatic refusal presses the site's own reject-all once, 600 ms after the banner is seen", () => {
+  const { document, elements } = consentBanner(["모두 동의", "모두 거절"]);
+  const runtime = autoRuntime(document);
+  assert.equal(elements[1].clicks, undefined, "nothing is pressed before the delay");
+  assert.equal(autoPressTimers(runtime).length, 1);
+
+  pressAuto(runtime);
+
+  assert.equal(elements[1].clicks, 1);
+  assert.equal(elements[0].clicks, undefined, "accept is never pressed");
+  const choice = runtime.readPage().consent.choice;
+  assert.equal(choice.kind, "reject_all");
+  assert.equal(choice.via, "auto");
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.via, "auto");
+  assert.equal(autoPressTimers(runtime).length, 0, "no second press is queued");
+});
+
+test("automatic refusal presses necessary-only when there is no reject-all", () => {
+  const { document, elements } = consentBanner(["동의", "필수만 허용"]);
+  const runtime = autoRuntime(document);
+  pressAuto(runtime);
+  assert.equal(elements[1].clicks, 1);
+  assert.equal(elements[0].clicks, undefined);
+  assert.equal(runtime.readPage().consent.choice.kind, "necessary_only");
+});
+
+test("automatic refusal prefers reject-all over necessary-only", () => {
+  const { document, elements } = consentBanner(["Accept all", "Necessary only", "Reject all"]);
+  const runtime = autoRuntime(document);
+  pressAuto(runtime);
+  assert.equal(elements[2].clicks, 1);
+  assert.equal(elements[1].clicks, undefined);
+});
+
+test("automatic refusal presses a OneTrust banner by its known ids", () => {
+  const { document, elements } = consentBanner([
+    { text: "Allow everything", attributes: { id: "onetrust-accept-btn-handler" } },
+    { text: "Reject All", attributes: { id: "onetrust-reject-all-handler" } }
+  ]);
+  const runtime = autoRuntime(document);
+  pressAuto(runtime);
+  assert.equal(elements[1].clicks, 1);
+  assert.equal(elements[0].clicks, undefined);
+});
+
+test("automatic refusal does nothing when the refusal has no accept button next to it", () => {
+  const { document } = consentBanner(["모두 거절"]);
+  const runtime = autoRuntime(document);
+  assert.equal(autoPressTimers(runtime).length, 0);
+});
+
+test("automatic refusal never presses descriptive text that only reads like a refusal", () => {
+  const plainText = consentBanner(["Accept all"]);
+  plainText.dialog.appendChild(new MockElement("p")).appendChild(new MockText("Only cookies that are strictly necessary are set"));
+  const first = autoRuntime(plainText.document);
+  assert.equal(autoPressTimers(first).length, 0);
+
+  // Even inside something shaped like a button, a sentence is not a button label.
+  const sentence = consentBanner([
+    "Accept all",
+    { text: "Only necessary cookies are set for this site.", attributes: { role: "button", tag: "div" } }
+  ]);
+  const second = autoRuntime(sentence.document);
+  assert.equal(autoPressTimers(second).length, 0);
+  assert.equal(sentence.elements[1].clicks, undefined);
+});
+
+test("automatic refusal never follows a refusal link to another page", () => {
+  const { document, elements } = consentBanner([
+    "Accept all",
+    { text: "Reject all", attributes: { tag: "a", href: "https://other.example/reject" } }
+  ]);
+  const runtime = autoRuntime(document);
+  assert.equal(autoPressTimers(runtime).length, 0);
+  assert.equal(elements[1].clicks, undefined);
+});
+
+test("automatic refusal presses a refusal link that stays on the page", () => {
+  for (const href of ["#reject", "javascript:void(0)", ""]) {
+    const { document, elements } = consentBanner(["Accept all", { text: "Reject all", attributes: { tag: "a", href } }]);
+    const runtime = autoRuntime(document);
+    pressAuto(runtime);
+    assert.equal(elements[1].clicks, 1, JSON.stringify(href));
+  }
+});
+
+test("automatic refusal leaves a cookie wall alone", () => {
+  const walls = [
+    "구독하면 광고 없이 볼 수 있어요",
+    "쿠키에 동의하거나 유료 구독을 선택하세요",
+    "결제하고 쿠키 없이 보기",
+    "Accept cookies or subscribe",
+    "Accept or take a subscription",
+    "Zustimmen oder Abo abschließen",
+    "Accept or pay to continue",
+    "Pay or accept",
+    "Enjoy an ad-free experience for $4.99 a month",
+    "광고 없이 보려면 월 3,900원"
+  ];
+  for (const wall of walls) {
+    const { document, dialog } = consentBanner(["Accept all", "Reject all"]);
+    dialog.appendChild(new MockText(wall));
+    const runtime = autoRuntime(document);
+    assert.equal(autoPressTimers(runtime).length, 0, wall);
+  }
+});
+
+test("automatic refusal matches cookie-wall words as words, not inside other words", () => {
+  const banners = [
+    "We never store your payment info or any account details.",
+    "Read about our cookies, the company's policy, and how to opt out.",
+    "Abort at any time; about, above and abolish are ordinary words, and so is a payload.",
+    "We use cookies to keep ads free of spam and to show an ad-free page to bots."
+  ];
+  for (const text of banners) {
+    const { document, dialog, elements } = consentBanner(["Accept all", "Reject all"]);
+    dialog.appendChild(new MockText(text));
+    const runtime = autoRuntime(document);
+    pressAuto(runtime);
+    assert.equal(elements[1].clicks, 1, text);
+  }
+});
+
+test("automatic refusal does nothing on an excluded site, even with the setting on", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = loadContentRuntime(document, {
+    automaticAllowed: true,
+    settingsExtra: { ...AUTO, allowed: false }
+  });
+  assert.equal(autoPressTimers(runtime).length, 0);
+  assert.equal(elements[1].clicks, undefined);
+});
+
+test("automatic refusal still works when watching is off everywhere", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = autoRuntime(document, { automaticAllowed: false });
+  pressAuto(runtime);
+  assert.equal(elements[1].clicks, 1);
+});
+
+test("automatic refusal does nothing while the setting is off", () => {
+  const { document } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = loadContentRuntime(document, { settingsExtra: { consentAutoReject: false } });
+  assert.equal(autoPressTimers(runtime).length, 0);
+  const missing = loadContentRuntime(consentBanner(["Accept all", "Reject all"]).document);
+  assert.equal(autoPressTimers(missing).length, 0);
+  assert.equal(missing.mutationObservers.length, 0);
+});
+
+test("automatic refusal stops when the setting is turned off before the delay", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = autoRuntime(document);
+  runtime.dispatchMessage({ type: "OBSERVATION_SETTINGS_UPDATE", settings: { enabled: true, allowed: true, consentAutoReject: false } });
+  assert.equal(autoPressTimers(runtime).length, 0);
+  assert.equal(elements[1].clicks, undefined);
+});
+
+test("automatic refusal starts when the setting is turned on later", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = loadContentRuntime(document);
+  assert.equal(autoPressTimers(runtime).length, 0);
+  runtime.dispatchMessage({ type: "OBSERVATION_SETTINGS_UPDATE", settings: { enabled: true, allowed: true, consentAutoReject: true } });
+  pressAuto(runtime);
+  assert.equal(elements[1].clicks, 1);
+});
+
+test("automatic refusal does not press after the user's own accept", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = autoRuntime(document, { automaticAllowed: true });
+  document.dispatch("click", { isTrusted: true, target: elements[0] });
+  assert.equal(runtime.readPage().consent.choice.via, "user");
+  for (const timer of Array.from(runtime.timers.values())) if (timer.delay === 600) timer.callback();
+  assert.equal(elements[1].clicks, undefined);
+});
+
+test("automatic refusal does not press after the user's own click while watching is off", () => {
+  const { document, elements } = consentBanner(["Accept all", "Reject all"]);
+  const runtime = autoRuntime(document, { automaticAllowed: false });
+  document.dispatch("click", { isTrusted: true, target: elements[0] });
+  for (const timer of Array.from(runtime.timers.values())) if (timer.delay === 600) timer.callback();
+  assert.equal(elements[1].clicks, undefined);
+});
+
+test("automatic refusal does not press again after it pressed once, even for a new banner", () => {
+  const first = consentBanner(["Accept all", "Reject all"]);
+  const runtime = autoRuntime(first.document);
+  pressAuto(runtime);
+  assert.equal(first.elements[1].clicks, 1);
+  runtime.dispatchMessage({ type: "OBSERVATION_SETTINGS_UPDATE", settings: { enabled: true, allowed: true, consentAutoReject: true } });
+  assert.equal(autoPressTimers(runtime).length, 0);
+  assert.equal(first.elements[1].clicks, 1);
+});
+
+test("automatic refusal waits for a banner that appears later", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const document = new MockDocument(html, body);
+  const runtime = autoRuntime(document);
+  assert.equal(autoPressTimers(runtime).length, 0);
+  const observer = runtime.mutationObservers.find((item) => item.active);
+  assert.ok(observer, "the page is watched for a banner");
+
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  dialog.appendChild(new MockText("쿠키 사용에 동의하시겠어요?"));
+  const accept = consentButton(dialog, "Accept all");
+  const reject = consentButton(dialog, "Reject all");
+  observer.callback([{ type: "childList", addedNodes: [dialog], target: body }]);
+  runtime.runTimerWithDelay(200);
+  pressAuto(runtime);
+
+  assert.equal(reject.clicks, 1);
+  assert.equal(accept.clicks, undefined);
+  assert.equal(observer.active, false, "watching ends after the press");
+});
+
+test("automatic refusal presses nothing that is hidden, disabled or detached", () => {
+  const hidden = consentBanner(["Accept all", "Reject all"]);
+  hidden.elements[1]._style = { display: "none" };
+  assert.equal(autoPressTimers(autoRuntime(hidden.document)).length, 0);
+
+  const gone = consentBanner(["Accept all", "Reject all"]);
+  const runtime = autoRuntime(gone.document);
+  gone.elements[1].remove();
+  pressAuto(runtime);
+  assert.equal(gone.elements[1].clicks, undefined);
 });

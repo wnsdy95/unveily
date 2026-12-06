@@ -6,6 +6,29 @@ export const DEFAULT_OBSERVATION_SETTINGS = Object.freeze({
   excludedOrigins: []
 });
 
+// Opt-in: press a cookie banner's own refusal for the user. Content scripts
+// cannot read storage, so the worker passes the value along with the rest of
+// the observation settings.
+export const CONSENT_AUTO_REJECT_KEY = "consentAutoReject";
+
+export function normalizeConsentAutoReject(value) {
+  return value === true;
+}
+
+export async function loadConsentAutoReject() {
+  const storage = await trustedObservationStorage();
+  if (!storage) return false;
+  const stored = await storage.get(CONSENT_AUTO_REJECT_KEY);
+  return normalizeConsentAutoReject(stored[CONSENT_AUTO_REJECT_KEY]);
+}
+
+export async function saveConsentAutoReject(enabled) {
+  const value = normalizeConsentAutoReject(enabled);
+  const storage = await trustedObservationStorage();
+  if (storage) await storage.set({ [CONSENT_AUTO_REJECT_KEY]: value });
+  return value;
+}
+
 export const MAX_EXCLUDED_ORIGINS = 100;
 export const OBSERVATION_SETTINGS_VALIDATION_ERRORS = Object.freeze({
   TOO_MANY_EXCLUDED_ORIGINS: "too_many_excluded_origins",

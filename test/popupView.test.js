@@ -738,3 +738,16 @@ test("the popup CSS plays each sprite once in ten steps and holds the last frame
   const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
   assert.match(reduced, /\.verdict-mascot\s*\{[^}]*animation:\s*none[^}]*background-position:\s*100% 0/);
 });
+
+test("the cookie choice block says unveily refused for the user only when the choice was automatic", async () => {
+  const state = { source: "banner", current: "rejected", options: [], settingsLink: null };
+  assert.doesNotMatch(renderConsentChoices(state, { t }), /consentAppliedAuto/);
+  assert.doesNotMatch(renderConsentChoices({ ...state, via: "unveily" }, { t }), /consentAppliedAuto/);
+  assert.match(renderConsentChoices({ ...state, via: "auto" }, { t }), /consentAppliedAuto\|/);
+  await setLocalePreference("ko");
+  assert.equal(realT("consentAppliedAuto"), "unveily가 자동으로 거절했어요");
+  assert.match(renderConsentChoices({ ...state, via: "auto" }, { t: realT }), /unveily가 자동으로 거절했어요/);
+  await setLocalePreference("en");
+  assert.doesNotMatch(realT("consentAppliedAuto"), /[가-힣]/);
+  await setLocalePreference("auto");
+});

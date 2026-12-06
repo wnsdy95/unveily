@@ -70,6 +70,18 @@
   const MAX_CONSENT_OPTION_MATCH_LENGTH = 120;
   const MAX_SETTINGS_LINK_SCAN = 400;
   const CONSENT_OPTION_KINDS = ["reject_all", "necessary_only", "accept_all"];
+  // Automatic refusal (opt-in): press once, a moment after the banner is seen.
+  const AUTO_REJECT_DELAY_MS = 600;
+  const AUTO_REJECT_CHECK_DELAY_MS = 200;
+  const AUTO_REJECT_WATCH_MS = 30000;
+  const MAX_AUTO_REJECT_LABEL_LENGTH = 40;
+  const MAX_AUTO_REJECT_LABEL_WORDS = 6;
+  const MAX_COOKIE_WALL_TEXT_LENGTH = 3000;
+  // Korean has no spaces between words, so these match inside a word; the
+  // Latin ones below only match a whole word ("payment" is not "pay").
+  const COOKIE_WALL_KOREAN_WORDS = ["구독", "결제", "유료"];
+  const COOKIE_WALL_LATIN_WORDS = new Set(["abo", "pay", "paywall"]);
+  const AD_FREE_PHRASES = ["ad-free", "ad free", "adfree", "광고 없이", "광고없이"];
   // Ids the big consent platforms give their banner buttons, tried first.
   const KNOWN_CONSENT_BUTTONS = [
     { id: "onetrust-reject-all-handler", kind: "reject_all" },
@@ -196,6 +208,12 @@
   let consentAttributeWatchTimer = null;
   const pendingConsentRoots = new Set();
   let automaticObservationActive = false;
+  let autoRejectEnabled = false;
+  let autoRejectDone = false;
+  let autoRejectTimer = null;
+  let autoRejectCheckTimer = null;
+  let autoRejectObserver = null;
+  let autoRejectWatchUntil = 0;
   let prerenderActivationListenerRegistered = false;
   let settingsSyncSequence = 0;
 
@@ -1289,8 +1307,7 @@
 
   // The choices on the page right now: known platform button ids first, then
   // classified buttons inside a visible consent container. One option per kind.
-  function getConsentOptions() {
-    const context = consentScanContext();
+  function collectConsentOptions(context) {
     const found = new Map();
     const knownPlatformIds = [];
     const taken = new Set();
@@ -1309,6 +1326,12 @@
       add(element, kind, true);
     }
     for (const { element, kind } of visibleConsentControls(context)) add(element, kind, false);
+    return { found, knownPlatformIds };
+  }
+
+  function getConsentOptions() {
+    const context = consentScanContext();
+    const { found, knownPlatformIds } = collectConsentOptions(context);
 
     consentOptionElements = new Map();
     const options = [];
@@ -1334,17 +1357,147 @@
       options,
       settingsLink,
       current: current || "none",
+      via: consentChoice?.via || null,
       knownPlatformIds
     };
   }
 
   // The popup's own press or a platform call counts as the choice made on this
   // page, in the same slot a real click fills.
-  function recordUnveilyConsentChoice(kind) {
+  function recordUnveilyConsentChoice(kind, via = "unveily") {
     const at = new Date().toISOString();
     if (!consentDetectedAt) consentDetectedAt = at;
     consentChoiceAt = at;
-    consentChoice = { kind, at, toggles: [], via: "unveily" };
+    consentChoice = { kind, at, toggles: [], via };
+  }
+
+  // --- Automatic refusal -------------------------------------------------------
+  // Opt-in. Never accepts, never follows a link away, never presses text that
+  // only describes a refusal, and leaves a cookie wall (pay or accept) alone.
+
+  function hasCookieWallWords(text) {
+    const lower = String(text || "").slice(0, MAX_COOKIE_WALL_TEXT_LENGTH).toLowerCase();
+    if (COOKIE_WALL_KOREAN_WORDS.some((word) => lower.includes(word))) return true;
+    for (const word of lower.split(/[^\p{L}\p{N}]+/u)) {
+      if (COOKIE_WALL_LATIN_WORDS.has(word) || word.startsWith("subscri")) return true;
+    }
+    return (
+      AD_FREE_PHRASES.some((phrase) => lower.includes(phrase)) &&
+      (/[$€£₩¥]\s{0,2}\d/.test(lower) || /\d\s{0,2}(?:원|€|\$|£|₩|usd|eur|krw|per month|\/\s{0,2}(?:mo|month|월))/.test(lower))
+    );
+  }
+
+  // A real button label is short; a sentence that merely describes a choice
+  // is not something to press.
+  function autoRejectLabelOk(label) {
+    const text = String(label || "").trim();
+    if (!text || text.length > MAX_AUTO_REJECT_LABEL_LENGTH || /[.。]$/.test(text)) return false;
+    return text.split(/\s+/).length <= MAX_AUTO_REJECT_LABEL_WORDS;
+  }
+
+  function autoRejectElementOk(element) {
+    const tag = element.tagName;
+    const role = String(element.getAttribute("role") || "").toLowerCase();
+    if (tag !== "BUTTON" && tag !== "A" && role !== "button") return false;
+    if (tag === "A" && anchorNavigates(element)) return false;
+    return element.disabled !== true && element.getAttribute("aria-disabled") !== "true";
+  }
+
+  // The refusal to press now, or null. The banner must also offer an accept
+  // button, so a lone "refuse" that is not a real choice is never pressed.
+  function planAutoReject() {
+    if (consentChoice) return null;
+    const context = consentScanContext();
+    const { found } = collectConsentOptions(context);
+    const accept = found.get("accept_all");
+    if (!accept) return null;
+    for (const kind of ["reject_all", "necessary_only"]) {
+      const option = found.get(kind);
+      if (!option || !autoRejectElementOk(option.element) || !autoRejectLabelOk(option.label)) continue;
+      if (!option.known && consentChoiceKind(option.element, context) !== kind) continue;
+      // Start above the button: a platform id can make the button itself look like a banner.
+      const container = findConsentContainer(shadowIncludingParentElement(option.element), context);
+      if (!container || !container.contains(accept.element)) continue;
+      const text = boundedText(container, MAX_COOKIE_WALL_TEXT_LENGTH + 1, MAX_CONTAINER_NODES_VISITED, context);
+      if (hasCookieWallWords(text)) return null;
+      return { element: option.element, kind };
+    }
+    return null;
+  }
+
+  function stopAutoReject() {
+    autoRejectEnabled = false;
+    window.clearTimeout(autoRejectTimer);
+    window.clearTimeout(autoRejectCheckTimer);
+    autoRejectTimer = null;
+    autoRejectCheckTimer = null;
+    autoRejectObserver?.disconnect();
+    autoRejectObserver = null;
+    document.removeEventListener("click", noteUserConsentClick, true);
+  }
+
+  // The user's own click on any consent choice ends automatic refusal, even
+  // while watching is off and nothing else records clicks.
+  function noteUserConsentClick(event) {
+    if (event?.isTrusted !== true || !(event.target instanceof Element)) return;
+    const context = consentScanContext();
+    const control = boundedClosest(event.target, "button, [role='button'], a", context, 16);
+    if (!control || !consentChoiceKind(control, context)) return;
+    autoRejectDone = true;
+    stopAutoReject();
+  }
+
+  function queueAutoRejectCheck() {
+    if (!autoRejectEnabled || autoRejectCheckTimer) return;
+    autoRejectCheckTimer = window.setTimeout(checkAutoReject, AUTO_REJECT_CHECK_DELAY_MS);
+  }
+
+  function checkAutoReject() {
+    autoRejectCheckTimer = null;
+    if (!autoRejectEnabled || autoRejectDone || autoRejectTimer) return;
+    if (Date.now() > autoRejectWatchUntil) {
+      stopAutoReject();
+      return;
+    }
+    if (document.visibilityState === "hidden" || !planAutoReject()) return;
+    autoRejectTimer = window.setTimeout(pressAutoReject, AUTO_REJECT_DELAY_MS);
+  }
+
+  function pressAutoReject() {
+    autoRejectTimer = null;
+    if (!autoRejectEnabled || autoRejectDone) return;
+    const plan = planAutoReject();
+    if (!plan) return;
+    autoRejectDone = true;
+    recordUnveilyConsentChoice(plan.kind, "auto");
+    stopConsentPresenceObservation();
+    stopAutoReject();
+    plan.element.click();
+  }
+
+  // The background decides the setting; a site the user left out gets none.
+  // Watching being off everywhere does not stop it, only the exclusion does.
+  function applyAutoRejectSetting(settings) {
+    const excluded = settings?.enabled === true && settings?.allowed === false;
+    if (settings?.consentAutoReject !== true || excluded || autoRejectDone || document.prerendering === true) {
+      stopAutoReject();
+      return;
+    }
+    if (!autoRejectEnabled) {
+      autoRejectEnabled = true;
+      autoRejectWatchUntil = Date.now() + AUTO_REJECT_WATCH_MS;
+      document.addEventListener("click", noteUserConsentClick, true);
+      if (typeof MutationObserver === "function" && document.documentElement) {
+        autoRejectObserver = new MutationObserver(queueAutoRejectCheck);
+        autoRejectObserver.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["class", "style", "hidden", "aria-hidden"]
+        });
+      }
+    }
+    checkAutoReject();
   }
 
   function liveConsentElement(entry) {
@@ -1641,6 +1794,7 @@
   function handleObservationPageHide(event) {
     if (event?.isTrusted !== true || event.persisted !== true) return;
     settingsSyncSequence += 1;
+    stopAutoReject();
     stopAutomaticObservation();
   }
 
@@ -1662,6 +1816,7 @@
     const requestSequence = ++settingsSyncSequence;
     sendRuntimeMessage({ type: "GET_OBSERVATION_SETTINGS" }, (settingsResponse) => {
       if (requestSequence !== settingsSyncSequence || document.prerendering === true) return;
+      applyAutoRejectSetting(settingsResponse?.ok ? settingsResponse.settings : null);
       if (settingsResponse?.ok && automaticObservationAllowed(settingsResponse.settings)) {
         startAutomaticObservation();
       } else {
@@ -1692,6 +1847,7 @@
 
     if (message?.type === "OBSERVATION_SETTINGS_UPDATE") {
       settingsSyncSequence += 1;
+      applyAutoRejectSetting(message.settings);
       if (automaticObservationAllowed(message.settings)) startAutomaticObservation();
       else stopAutomaticObservation();
       sendResponse({ ok: true, active: automaticObservationActive });

@@ -11,7 +11,9 @@ import {
   loadPolicySnapshots
 } from "./policySnapshots.js";
 import {
+  loadConsentAutoReject,
   loadObservationSettings,
+  saveConsentAutoReject,
   OBSERVATION_SETTINGS_VALIDATION_ERRORS,
   saveObservationSettings,
   validateObservationSettingsInput
@@ -44,6 +46,7 @@ const observationEnabled = document.querySelector("#observationEnabled");
 const excludedOrigins = document.querySelector("#excludedOrigins");
 const saveObservationSettingsButton = document.querySelector("#saveObservationSettingsButton");
 const overlayToggle = document.querySelector("#companionOverlayEnabled");
+const consentAutoRejectToggle = document.querySelector("#consentAutoReject");
 const checkPoliciesButton = document.querySelector("#checkPoliciesButton");
 const siteAuditLink = document.querySelector("#siteAuditLink");
 
@@ -54,6 +57,7 @@ let policyCheckHealth = {};
 // unfinished edit of the excluded-site list.
 let savedObservationSettings = { enabled: true, excludedOrigins: [] };
 let overlayBusy = false;
+let consentAutoRejectBusy = false;
 
 const RISK_LEVELS = new Set(["low", "medium", "high", "unknown"]);
 // Policy sections a custom rule can expect, named by this page's own labels.
@@ -392,6 +396,36 @@ async function handleOverlayChange() {
   overlayToggle.disabled = false;
 }
 
+// --- Cookie choices ---------------------------------------------------------------
+
+// Off and unavailable until the saved choice is read.
+async function loadConsentAutoRejectControl() {
+  consentAutoRejectToggle.checked = false;
+  consentAutoRejectToggle.disabled = true;
+  try {
+    consentAutoRejectToggle.checked = await loadConsentAutoReject();
+    consentAutoRejectToggle.disabled = false;
+  } catch {
+    // Left off when the saved choice can't be read safely.
+  }
+}
+
+async function handleConsentAutoRejectChange() {
+  if (consentAutoRejectBusy) return;
+  const enabled = consentAutoRejectToggle.checked === true;
+  consentAutoRejectBusy = true;
+  consentAutoRejectToggle.disabled = true;
+  try {
+    await saveConsentAutoReject(enabled);
+    setStatus(t(enabled ? "statusConsentAutoRejectOn" : "statusConsentAutoRejectOff"));
+  } catch {
+    consentAutoRejectToggle.checked = !enabled;
+    setStatus(t("statusConsentAutoRejectFailed"), true);
+  }
+  consentAutoRejectBusy = false;
+  consentAutoRejectToggle.disabled = false;
+}
+
 // --- Company rules ----------------------------------------------------------------
 
 async function persistRules(nextRules) {
@@ -477,6 +511,7 @@ function bindOptionsEvents() {
   observationEnabled.addEventListener("change", handleObservationToggle);
   saveObservationSettingsButton.addEventListener("click", persistObservationControls);
   overlayToggle.addEventListener("change", handleOverlayChange);
+  consentAutoRejectToggle.addEventListener("change", handleConsentAutoRejectChange);
   checkPoliciesButton.addEventListener("click", checkWatchedPoliciesNow);
 }
 
@@ -489,6 +524,7 @@ async function startOptions() {
     observationEnabled.checked = false;
     excludedOrigins.value = "";
     overlayToggle.checked = false;
+    consentAutoRejectToggle.checked = false;
     setStatus(t("statusStorageIsolationUnavailable"), true);
     return;
   }
@@ -506,6 +542,7 @@ async function startOptions() {
     setOptionsControlsEnabled(true);
     bindOptionsEvents();
     await loadOverlayPreference();
+    await loadConsentAutoRejectControl();
   } catch {
     setStatus(t("statusStorageFailed"), true);
   }

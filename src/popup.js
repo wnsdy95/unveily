@@ -456,7 +456,9 @@ function readConsentOptions(response) {
     source: response.source,
     options,
     settingsLink: validId(link?.id) ? { id: link.id } : null,
-    current: CONSENT_CURRENT.has(response.current) ? response.current : "none"
+    current: CONSENT_CURRENT.has(response.current) ? response.current : "none",
+    // Only the one value the view knows how to word.
+    via: response.via === "auto" ? "auto" : null
   };
 }
 
@@ -492,6 +494,7 @@ function consentChoicesView(state, behavior) {
   return {
     source: platform ? "platform" : state.source,
     current,
+    via: state.via === "auto" && (current === "rejected" || current === "necessary_only") ? "auto" : null,
     options,
     settingsLink: state.settingsLink,
     platform: platform?.platform || null,

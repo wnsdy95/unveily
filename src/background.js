@@ -51,8 +51,10 @@ import {
   reserveCompanionOverlayGeneration
 } from "./companionOverlayRuntime.js";
 import {
+  CONSENT_AUTO_REJECT_KEY,
   OBSERVATION_SETTINGS_KEY,
   createObservationMatcher,
+  normalizeConsentAutoReject,
   normalizeObservationSettings
 } from "./observationSettings.js";
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
@@ -165,6 +167,9 @@ let observationMatcher = createObservationMatcher(observationSettings);
 let observationRuntimeState = "initializing";
 let localStorageTrustedContextsOnly = false;
 let companionOverlayEnabled = false;
+// Opt-in automatic cookie refusal. Pages cannot read storage, so each page
+// gets this value from the worker with its observation settings.
+let consentAutoReject = false;
 // Recorded by the extension's pages (a worker has no media queries).
 let reducedMotionPreferred = false;
 const companionOverlayGenerationReady = reserveCompanionOverlayGeneration(
@@ -2198,10 +2203,12 @@ async function hydrateObservationState() {
 
 async function loadObservationSettingsCache() {
   try {
-    const stored = await chrome.storage.local.get(OBSERVATION_SETTINGS_KEY);
+    const stored = await chrome.storage.local.get([OBSERVATION_SETTINGS_KEY, CONSENT_AUTO_REJECT_KEY]);
     applyObservationSettings(stored?.[OBSERVATION_SETTINGS_KEY]);
+    consentAutoReject = normalizeConsentAutoReject(stored?.[CONSENT_AUTO_REJECT_KEY]);
   } catch {
     applyObservationSettings({ enabled: false });
+    consentAutoReject = false;
   }
 }
 
@@ -2306,7 +2313,9 @@ function contentObservationSettingsForUrl(url) {
   const enabled = observationSettings.enabled === true;
   return {
     enabled,
-    allowed: enabled && observationMatcher(url || "")
+    allowed: enabled && observationMatcher(url || ""),
+    // Watching being off everywhere does not stop it; leaving the site out does.
+    consentAutoReject: consentAutoReject && !companionExcludedUrl(url)
   };
 }
 
@@ -2341,6 +2350,7 @@ async function initializeObservationRuntime() {
     // Do not load persisted settings or observation state when local storage
     // cannot be hidden from content scripts. Explicit page analysis remains available.
     applyObservationSettings({ enabled: false });
+    consentAutoReject = false;
     companionOverlayEnabled = false;
     observationRuntimeState = "paused";
     pendingInitializationRequests.length = 0;
@@ -2452,6 +2462,13 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
       purgeDisallowedObservationState();
       void broadcastObservationSettings();
     }).catch(() => {});
+  }
+  if (changes[CONSENT_AUTO_REJECT_KEY]) {
+    const next = normalizeConsentAutoReject(changes[CONSENT_AUTO_REJECT_KEY].newValue);
+    if (next !== consentAutoReject) {
+      consentAutoReject = next;
+      void observationStateReady.then(() => broadcastObservationSettings()).catch(() => {});
+    }
   }
   if (changes[COMPANION_OVERLAY_ENABLED_KEY]) {
     const nextEnabled = normalizeCompanionOverlayEnabled(

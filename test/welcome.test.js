@@ -65,6 +65,10 @@ function assertPlain(text, locale, where) {
   }
 }
 
+function tagWithIdIn(html, id) {
+  return new RegExp(`<[a-z][a-z0-9]*\\b[^>]*\\bid="${id}"[^>]*>`).exec(html)?.[0] || "";
+}
+
 function idPosition(id) {
   const position = welcomeHtml.indexOf(`id="${id}"`);
   assert.ok(position > 0, `${id} is on the page`);
@@ -85,10 +89,10 @@ test("the welcome page says what unveily does, then how to use it, the badge, th
   assert.match(welcomeHtml, /<link rel="stylesheet" href="\.\/welcome\.css">/);
 });
 
-test("three steps: pin the icon from the puzzle-piece menu, click it on any site, read the verdict", async () => {
+test("four steps: pin the icon from the puzzle-piece menu, click it on any site, read the verdict, then the cookie choice", async () => {
   const steps = /<ol id="steps"[^>]*>([\s\S]*?)<\/ol>/.exec(welcomeHtml)?.[1] || "";
   const items = steps.split(/<li class="step"/).slice(1);
-  assert.equal(items.length, 3, "three steps");
+  assert.equal(items.length, 4, "four steps");
   // Each step has a small picture.
   for (const item of items) assert.match(item, /<svg\b[^>]*aria-hidden="true"|<img\b[^>]*alt=""/);
   assert.match(items[0], /data-i18n="welcomeStep1Title"/);
@@ -96,6 +100,9 @@ test("three steps: pin the icon from the puzzle-piece menu, click it on any site
   assert.match(items[0], /class="[^"]*pin[^"]*"/, "the pin is drawn");
   assert.match(items[1], /data-i18n="welcomeStep2Title"/);
   assert.match(items[2], /data-i18n="welcomeStep3Title"/);
+  assert.match(items[3], /data-i18n="welcomeStep4Title"/);
+  assert.match(tagWithIdIn(items[3], "consentAutoReject"), /type="checkbox"/);
+  assert.doesNotMatch(tagWithIdIn(items[3], "consentAutoReject"), /\bchecked\b/, "off by default");
   // The four verdict words in their colours.
   for (const level of ["low", "medium", "high", "unknown"]) {
     assert.match(items[2], new RegExp(`class="level-pill level-${level}"[^>]*data-i18n="verdictLevel_${level}"`), level);
@@ -246,6 +253,7 @@ class FakeElement {
   constructor(id = "") {
     this.id = id;
     this.disabled = false;
+    this.checked = false;
     this.hidden = false;
     this.value = "";
     this.textContent = "";
@@ -270,7 +278,7 @@ class FakeElement {
   }
 }
 
-async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage, matchMedia } = {}) {
+async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage, matchMedia, saved = {} } = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement(id));
@@ -280,7 +288,7 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage,
   title.dataset.i18n = "welcomeTitle";
   const translated = new FakeElement("purpose");
   translated.dataset.i18n = "welcomePurpose";
-  const storageData = {};
+  const storageData = { ...saved };
   const state = { operations: [], openedOptions: 0 };
   const fakeDocument = {
     documentElement: new FakeElement("html"),
@@ -347,6 +355,47 @@ test("the welcome page opens settings and switches its language", async () => {
     assert.equal(page.fakeDocument.documentElement.getAttribute("lang"), "en");
     assert.doesNotMatch(page.translated.textContent, /[가-힣]/);
     assert.equal(page.fakeDocument.title, realT("welcomeTitle"));
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+test("the welcome page's cookie step reads and writes consentAutoReject, off until read", async () => {
+  try {
+    const page = await openWelcome();
+    const toggle = page.element("consentAutoReject");
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(page.storageData.consentAutoReject, true);
+    toggle.checked = false;
+    await toggle.dispatch("change");
+    assert.equal(page.storageData.consentAutoReject, false);
+    assert.equal(realT("welcomeStep4Title"), "쿠키 선택");
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+  try {
+    const page = await openWelcome({ saved: { consentAutoReject: true } });
+    assert.equal(page.element("consentAutoReject").checked, true);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+test("without trusted storage the welcome page's cookie switch stays off and unusable", async () => {
+  try {
+    const page = await openWelcome({ trusted: false });
+    assert.equal(page.element("consentAutoReject").checked, false);
+    assert.equal(page.element("consentAutoReject").disabled, true);
+    assert.equal(page.element("consentAutoReject").listeners.size, 0);
   } finally {
     delete globalThis.document;
     delete globalThis.chrome;

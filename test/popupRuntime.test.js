@@ -969,6 +969,33 @@ test("the site's own cookie choices show in the behavior area, one button each, 
   }
 });
 
+test("a refusal unveily pressed on its own is said so in the popup, and a made-up via is ignored", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ current: "rejected", via: "auto" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    assert.match(behaviorText(popup), /unveily가 자동으로 거절했어요/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ current: "rejected", via: "<b>auto</b>" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    assert.doesNotMatch(behaviorText(popup), /자동으로 거절/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
 test("pressing an option presses the site's button, says so, and checks the page again after 4 seconds", async () => {
   try {
     let current = "none";

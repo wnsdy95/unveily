@@ -304,16 +304,17 @@ function savedPolicyStorage() {
 
 // --- Sections ---------------------------------------------------------------
 
-test("settings sections come in order: language, watching, page badge, watched policies, then Advanced collapsed", () => {
+test("settings sections come in order: language, watching, page badge, cookie choices, watched policies, then Advanced collapsed", () => {
   const headings = [...optionsHtml.matchAll(/<(?:h2\b[^>]*|summary>\s*<span\b[^>]*)data-i18n="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(headings, [
     "settingsLanguageTitle",
     "settingsWatchTitle",
     "settingsBadgeTitle",
+    "settingsCookieTitle",
     "settingsWatchedTitle",
     "settingsAdvancedTitle"
   ]);
-  const controls = ["uiLanguageSelect", "observationEnabled", "excludedOrigins", "companionOverlayEnabled", "snapshotList", "checkPoliciesButton", "advancedSettings", "ruleForm", "ruleList", "siteAuditLink"];
+  const controls = ["uiLanguageSelect", "observationEnabled", "excludedOrigins", "companionOverlayEnabled", "consentAutoReject", "snapshotList", "checkPoliciesButton", "advancedSettings", "ruleForm", "ruleList", "siteAuditLink"];
   const positions = controls.map((id) => optionsHtml.indexOf(`id="${id}"`));
   assert.ok(positions.every((position) => position > 0), JSON.stringify(Object.fromEntries(controls.map((id, index) => [id, positions[index]]))));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "sections are in the order of the design");
@@ -330,6 +331,7 @@ test("settings sections come in order: language, watching, page badge, watched p
     ["settingsLanguageTitle", "언어"],
     ["settingsWatchTitle", "사이트 활동 살펴보기"],
     ["settingsBadgeTitle", "페이지에 위험도 배지 표시"],
+    ["settingsCookieTitle", "쿠키 선택과 차단"],
     ["settingsWatchedTitle", "변경 알림을 받는 문서"],
     ["settingsAdvancedTitle", "고급"]
   ]) {
@@ -417,6 +419,67 @@ test("the site-operator link follows the language chosen on the page", async () 
   } finally {
     closeOptions();
     await setLocalePreference("auto");
+  }
+});
+
+test("the automatic-refusal switch is off by default, says it only presses the site's own refusal, and reads and writes consentAutoReject", async () => {
+  const toggle = tagWithId(optionsHtml, "consentAutoReject");
+  assert.match(toggle, /<input\b[^>]*type="checkbox"/);
+  assert.doesNotMatch(toggle, /\bchecked\b/, "off by default");
+  await setLocalePreference("ko");
+  assert.equal(realT("settingsCookieAutoRejectToggle"), "앞으로 쿠키 배너에서 자동으로 거절");
+  await setLocalePreference("auto");
+  try {
+    const off = await openOptions();
+    const switchEl = off.element("consentAutoReject");
+    assert.equal(switchEl.checked, false);
+    assert.equal(switchEl.disabled, false);
+
+    switchEl.checked = true;
+    await switchEl.dispatch("change");
+    assert.equal(off.storageData.consentAutoReject, true);
+    assert.equal(off.element("status").textContent, realT("statusConsentAutoRejectOn"));
+    switchEl.checked = false;
+    await switchEl.dispatch("change");
+    assert.equal(off.storageData.consentAutoReject, false);
+    assert.equal(off.element("status").textContent, realT("statusConsentAutoRejectOff"));
+    closeOptions();
+
+    const on = await openOptions({ storage: { consentAutoReject: true } });
+    assert.equal(on.element("consentAutoReject").checked, true);
+    closeOptions();
+
+    // Only an exact true counts.
+    const odd = await openOptions({ storage: { consentAutoReject: "yes" } });
+    assert.equal(odd.element("consentAutoReject").checked, false);
+  } finally {
+    closeOptions();
+  }
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    assert.match(realT("settingsCookieAutoRejectDescription"), locale === "ko" ? /직접 만든 ‘거절’ 버튼/ : /site's own ‘refuse’ button/);
+    assert.match(realT("settingsCookieAutoRejectDescription"), locale === "ko" ? /동의는 절대 누르지 않고/ : /never presses accept/);
+  }
+  await setLocalePreference("auto");
+});
+
+test("a failed save puts the automatic-refusal switch back and says so", async () => {
+  try {
+    const page = await openOptions({ storage: { consentAutoReject: true } });
+    const switchEl = page.element("consentAutoReject");
+    const original = globalThis.chrome.storage.local.set;
+    globalThis.chrome.storage.local.set = async () => {
+      throw new Error("quota");
+    };
+    switchEl.checked = false;
+    await switchEl.dispatch("change");
+    globalThis.chrome.storage.local.set = original;
+    assert.equal(switchEl.checked, true);
+    assert.equal(page.element("status").textContent, realT("statusConsentAutoRejectFailed"));
+    assert.equal(page.element("status").classList.contains("error"), true);
+    assert.equal(switchEl.disabled, false);
+  } finally {
+    closeOptions();
   }
 });
 

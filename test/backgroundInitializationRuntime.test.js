@@ -641,7 +641,7 @@ test("content settings expose only the current tab decision, never other exclude
   );
   assert.deepEqual(allowed, {
     ok: true,
-    settings: { enabled: true, allowed: true }
+    settings: { enabled: true, allowed: true, consentAutoReject: false }
   });
   assert.doesNotMatch(JSON.stringify(allowed), /private-origin-sentinel|excludedOrigins/);
 
@@ -656,7 +656,7 @@ test("content settings expose only the current tab decision, never other exclude
     tabId: fixture.tab.id,
     message: {
       type: "OBSERVATION_SETTINGS_UPDATE",
-      settings: { enabled: true, allowed: false }
+      settings: { enabled: true, allowed: false, consentAutoReject: false }
     }
   });
   assert.doesNotMatch(JSON.stringify(mock.tabMessages), /private-origin-sentinel|excludedOrigins/);
@@ -668,8 +668,69 @@ test("content settings expose only the current tab decision, never other exclude
   );
   assert.deepEqual(denied, {
     ok: true,
-    settings: { enabled: true, allowed: false }
+    settings: { enabled: true, allowed: false, consentAutoReject: false }
   });
+});
+
+test("automatic refusal reaches pages from the worker: saved, changed, and never for a site left out", async () => {
+  const fixture = tabFixture(95, "refusal-settings.example");
+  const mock = createChromeMock({
+    localData: {
+      [OBSERVATION_SETTINGS_KEY]: { enabled: true, excludedOrigins: [] },
+      consentAutoReject: true
+    },
+    tabs: [fixture.tab],
+    frames: [[fixture.tab.id, fixture.frames]]
+  });
+  await loadBackground(mock);
+  mock.initializationGate.release();
+  await flushBackgroundWork();
+  const sender = {
+    id: "initialization-runtime-test-extension",
+    frameId: 0,
+    documentId: fixture.frames[0].documentId,
+    documentLifecycle: "active",
+    url: fixture.tab.url,
+    tab: { ...fixture.tab }
+  };
+  const ask = () =>
+    sendRuntimeMessageFromSender(mock.channels.message.listeners[0], { type: "GET_OBSERVATION_SETTINGS" }, sender);
+  assert.deepEqual((await ask()).settings, { enabled: true, allowed: true, consentAutoReject: true });
+  assert.equal(await ask().then((answer) => answer.settings.consentAutoReject), true);
+
+  // Turning it off tells open pages.
+  mock.tabMessages.length = 0;
+  mock.localData.consentAutoReject = false;
+  mock.channels.storageChanged.listeners[0]({ consentAutoReject: { newValue: false } }, "local");
+  await flushBackgroundWork();
+  const update = mock.tabMessages.filter(({ message }) => message.type === "OBSERVATION_SETTINGS_UPDATE").at(-1);
+  assert.deepEqual(update.message.settings, { enabled: true, allowed: true, consentAutoReject: false });
+
+  // Turning it on again does too; a value that is not exactly true counts as off.
+  mock.tabMessages.length = 0;
+  mock.localData.consentAutoReject = true;
+  mock.channels.storageChanged.listeners[0]({ consentAutoReject: { newValue: true } }, "local");
+  await flushBackgroundWork();
+  assert.equal(
+    mock.tabMessages.filter(({ message }) => message.type === "OBSERVATION_SETTINGS_UPDATE").at(-1).message.settings.consentAutoReject,
+    true
+  );
+  mock.tabMessages.length = 0;
+  mock.channels.storageChanged.listeners[0]({ consentAutoReject: { newValue: "yes" } }, "local");
+  await flushBackgroundWork();
+  assert.equal(
+    mock.tabMessages.filter(({ message }) => message.type === "OBSERVATION_SETTINGS_UPDATE").at(-1).message.settings.consentAutoReject,
+    false
+  );
+
+  // A site left out never hears "on"; watching off everywhere does not stop it.
+  mock.localData.consentAutoReject = true;
+  mock.channels.storageChanged.listeners[0]({ consentAutoReject: { newValue: true } }, "local");
+  await flushBackgroundWork();
+  await applyObservationSettingsChange(mock, { enabled: true, excludedOrigins: [new URL(fixture.tab.url).origin] });
+  assert.equal((await ask()).settings.consentAutoReject, false);
+  await applyObservationSettingsChange(mock, { enabled: false, excludedOrigins: [] });
+  assert.deepEqual((await ask()).settings, { enabled: false, allowed: false, consentAutoReject: true });
 });
 
 test("delayed storage isolation failure discards startup queues and policy work", async () => {
