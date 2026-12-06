@@ -508,14 +508,16 @@ function readPlatformProbe(result) {
   return platform.canReject || platform.canAccept ? platform : null;
 }
 
-// What the block shows. A platform wins over banner buttons for the kinds it
-// covers; the banner keeps the ones it alone offers (necessary only).
+// What the block shows. The site's own visible button wins: pressing it
+// closes the banner the way the site expects (a platform call may store the
+// choice and leave its banner open). A platform call fills only a kind the
+// visible banner does not offer, as when its banner is hidden.
 function consentChoicesView(state, behavior, adCookiesBlockable = false, cookieBlock = null) {
   if (!state) return null;
   const { platform } = state;
   const byKind = new Map(state.options.map((option) => [option.kind, { kind: option.kind, optionId: option.id, label: option.label }]));
-  if (platform?.canReject) byKind.set("reject_all", { kind: "reject_all", platform: platform.platform });
-  if (platform?.canAccept) byKind.set("accept_all", { kind: "accept_all", platform: platform.platform });
+  if (platform?.canReject && !byKind.has("reject_all")) byKind.set("reject_all", { kind: "reject_all", platform: platform.platform });
+  if (platform?.canAccept && !byKind.has("accept_all")) byKind.set("accept_all", { kind: "accept_all", platform: platform.platform });
   const options = CONSENT_OPTION_KINDS.filter((kind) => byKind.has(kind)).map((kind) => byKind.get(kind));
   // Neither the page nor a platform answered: nothing to show.
   if (!state.readable && options.length === 0) return null;
@@ -635,9 +637,13 @@ async function applyConsentChoice(control) {
   if (!state || state.busy || state.reading || viewMode !== "site") return;
   const generation = analysisGeneration;
   const platformKind = control.dataset.consentPlatform;
-  const option = platformKind ? null : state.options.find((item) => item.id === control.dataset.consentOption);
+  const pressed = platformKind ? null : state.options.find((item) => item.id === control.dataset.consentOption);
+  // The site's own visible button of the chosen kind first, as the block
+  // shows it; the platform call only when the banner offers none.
+  const option = pressed || (platformKind ? state.options.find((item) => item.kind === platformKind) : null);
   const platform = state.platform;
   const viaPlatform =
+    !option &&
     Boolean(platform) &&
     ((platformKind === "reject_all" && platform.canReject) || (platformKind === "accept_all" && platform.canAccept));
   if (!viaPlatform && !option) return;

@@ -128,7 +128,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
 - The popup shows "사이트의 쿠키 설정 열기". Pressing it presses that control (never following an `<a>` to another page), then re-reads the options after 800 ms. If the site's banner or preference center appears, the three choices follow.
 
 **Applying.**
-- Platform → page-world call. Banner or settings link → content message.
+- Banner or settings link → content message. Amended (live QA, cookiebot.com): when the visible banner offers the chosen kind, its own button is pressed (`APPLY_CONSENT_CHOICE { optionId, kind }`), even with a platform present, because a platform call such as `Cookiebot.submitCustomConsent` can store the choice and leave the banner open; the press closes it and ruling R-FR4 confirms it. Platform → page-world call only for a kind no visible banner option offers, as when the banner is hidden.
 - Afterwards the content script records the choice as `{ kind, at, via: "unveily" }` in `consentChoice`, the same slot `recordConsentChoice` fills, so the existing before/after timeline and `tracking_after_reject` apply. Ruling R-FR4: a banner press is recorded only once confirmed (above), with the time of the press; a platform call stays trusted.
 - The popup shows "모두 거절을 적용했어요. 이후 요청을 확인하고 있어요". After 4 seconds it re-runs the analysis, and the verdict reflects the outcome.
 

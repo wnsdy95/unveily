@@ -1162,9 +1162,101 @@ test("a consent platform present while its banner is hidden still offers its cho
       message: { type: "RECORD_CONSENT_CHOICE", kind: "reject_all", via: "unveily" },
       options: { documentId: "document-7" }
     });
-    assert.equal(tabMessages(popup, "APPLY_CONSENT_CHOICE").length, 0, "the platform wins over banner buttons");
+    assert.equal(tabMessages(popup, "APPLY_CONSENT_CHOICE").length, 0, "no banner button to press");
     await waitUntil(() => /모두 거절을 적용했어요/.test(behaviorText(popup)), "the applied status");
     assert.equal(popup.state.timers.filter((timer) => timer.delay === 4_000).length, 1);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// Live QA (cookiebot.com): Cookiebot.submitCustomConsent stores the choice
+// but leaves the visible banner open, so the user saw nothing happen. The
+// site's own button closes it (and ruling R-FR4 confirms the press).
+test("with the banner showing, the site's own button is pressed even when a consent platform is present", async () => {
+  try {
+    const calls = [];
+    const Cookiebot = {
+      submitCustomConsent: (...args) => calls.push(args),
+      hasResponse: false,
+      consent: { preferences: false, statistics: false, marketing: false }
+    };
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      pageWorld: { Cookiebot },
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") {
+          return consentOptions({
+            options: [
+              { id: "opt-1", kind: "reject_all", label: "Deny" },
+              { id: "opt-2", kind: "accept_all", label: "Allow all" }
+            ],
+            knownPlatformIds: ["CybotCookiebotDialogBodyButtonDecline", "CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll"]
+          });
+        }
+        if (message.type === "APPLY_CONSENT_CHOICE") return { ok: true, kind: "reject_all" };
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(
+      () => popup.state.pageWorldCalls.some((call) => call.name === "probeConsentPlatforms") && consentButtons(popup).length === 2,
+      "the banner's choices"
+    );
+    const [reject, accept] = consentButtons(popup);
+    assert.match(reject, /data-consent-option="opt-1"/);
+    assert.match(reject, /Deny/);
+    assert.match(accept, /data-consent-option="opt-2"/);
+    assert.doesNotMatch(areaHtml(popup, "behavior"), /data-consent-platform/);
+
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-1" }) });
+    await waitUntil(() => /모두 거절을 적용했어요/.test(behaviorText(popup)), "the applied status");
+    assert.deepEqual(tabMessages(popup, "APPLY_CONSENT_CHOICE"), [
+      { message: { type: "APPLY_CONSENT_CHOICE", optionId: "opt-1", kind: "reject_all" }, options: { documentId: "document-7" } }
+    ]);
+    assert.equal(popup.state.pageWorldCalls.filter((call) => call.name === "applyConsentPlatformChoice").length, 0);
+    assert.deepEqual(calls, [], "no page-world apply");
+    // The content script records a confirmed press itself.
+    assert.equal(tabMessages(popup, "RECORD_CONSENT_CHOICE").length, 0);
+
+    // A platform button left on screen from an earlier read still presses
+    // the banner's own button of that kind.
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentPlatform: "reject_all" }) });
+    await waitUntil(() => tabMessages(popup, "APPLY_CONSENT_CHOICE").length === 2, "the second press");
+    assert.equal(tabMessages(popup, "APPLY_CONSENT_CHOICE")[1].message.optionId, "opt-1");
+    assert.deepEqual(calls, []);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("with the banner hidden, a consent platform's choice is applied through the platform", async () => {
+  try {
+    const calls = [];
+    const Cookiebot = {
+      submitCustomConsent: (...args) => calls.push(args),
+      hasResponse: true,
+      consent: { preferences: true, statistics: true, marketing: true }
+    };
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      pageWorld: { Cookiebot },
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [], current: "unknown" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 2, "the platform's choices");
+    const [reject] = consentButtons(popup);
+    assert.match(reject, /data-consent-platform="reject_all"/);
+
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentPlatform: "reject_all" }) });
+    await waitUntil(() => tabMessages(popup, "RECORD_CONSENT_CHOICE").length === 1, "the choice to be recorded");
+    const applyCall = popup.state.pageWorldCalls.find((call) => call.name === "applyConsentPlatformChoice");
+    assert.deepEqual(applyCall.args, ["cookiebot", "reject_all"]);
+    assert.deepEqual(calls, [[false, false, false]]);
+    assert.equal(tabMessages(popup, "APPLY_CONSENT_CHOICE").length, 0);
   } finally {
     await setLocalePreference("auto");
   }
