@@ -26,10 +26,10 @@ const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
   const tile = (x, S, pad) => { const W = S - pad * 2; const g = x.createLinearGradient(0, pad, 0, pad + W); g.addColorStop(0, "#ECE6FD"); g.addColorStop(1, "#D3C8F6"); roundRect(x, pad, pad, W, W, W * 0.24); x.fillStyle = g; x.fill(); if (S >= 32) { x.lineWidth = Math.max(1, S / 64); x.strokeStyle = "rgba(110,90,200,0.28)"; x.stroke(); } };
   const mark = (x, S, kind) => {
     if (!kind) return;
-    const m = Math.round(S * (S <= 16 ? 0.5 : 0.4)); const cx = S - m / 2 - S * 0.01, cy = S - m / 2 - S * 0.01;
+    const m = Math.round(S * (S <= 16 ? 0.47 : 0.36)); const cx = S - m / 2 - S * 0.01, cy = S - m / 2 - S * 0.01;
     const ring = Math.max(1, S / 24);
     x.save(); x.translate(cx, cy);
-    const colors = { low: "#2FA84F", medium: "#F2A516", high: "#E5484D" };
+    const colors = { low: "#2FA84F", medium: "#F2A516", high: "#E5484D", unknown: "#7A7F8C" };
     x.fillStyle = colors[kind];
     if (kind === "low") {
       const r = m / 2; x.beginPath(); x.moveTo(0, -r); x.quadraticCurveTo(r * 0.95, -r * 0.75, r * 0.9, -r * 0.45); x.lineTo(r * 0.9, r * 0.05); x.quadraticCurveTo(r * 0.85, r * 0.7, 0, r); x.quadraticCurveTo(-r * 0.85, r * 0.7, -r * 0.9, r * 0.05); x.lineTo(-r * 0.9, -r * 0.45); x.quadraticCurveTo(-r * 0.95, -r * 0.75, 0, -r); x.closePath();
@@ -38,12 +38,13 @@ const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
     } else {
       x.beginPath(); x.arc(0, 0, m / 2, 0, Math.PI * 2); x.lineWidth = ring * 2; x.strokeStyle = "#fff"; x.stroke(); x.fill();
       x.lineCap = "round"; x.strokeStyle = "#fff"; x.lineWidth = Math.max(1.4, m * 0.17);
-      x.beginPath(); x.moveTo(0, -m * 0.24); x.lineTo(0, m * 0.06); x.stroke();
+      if (kind === "unknown") { x.beginPath(); x.arc(0, -m * 0.1, m * 0.17, Math.PI * 1.05, Math.PI * 2.35); x.lineTo(0, m * 0.08); x.stroke(); }
+      else { x.beginPath(); x.moveTo(0, -m * 0.24); x.lineTo(0, m * 0.06); x.stroke(); }
       x.beginPath(); x.arc(0, m * 0.25, Math.max(0.7, m * 0.09), 0, Math.PI * 2); x.fillStyle = "#fff"; x.fill();
     }
     x.restore();
   };
-  const marks = { analyzing: null, low: "low", medium: "medium", high: "high", unknown: null };
+  const marks = { analyzing: null, low: "low", medium: "medium", high: "high", unknown: "unknown" };
   const imgs = {}; const boxes = {};
   for (const [s, list] of Object.entries(frames)) { imgs[s] = await Promise.all(list.map(load)); boxes[s] = union(imgs[s].map(alphaBox)); }
   const all = union(Object.values(boxes));
@@ -56,18 +57,22 @@ const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
     for (let y = 0; y < h; y++) for (let k = 0; k < w; k++) { const i = (y * w + k) * 4; for (let ch = 0; ch < 4; ch++) { const at = (yy, kk) => d[((Math.min(h - 1, Math.max(0, yy))) * w + Math.min(w - 1, Math.max(0, kk))) * 4 + ch];
       const v = 5 * at(y, k) - at(y - 1, k) - at(y + 1, k) - at(y, k - 1) - at(y, k + 1); e[i + ch] = ch === 3 ? d[i + 3] : Math.max(0, Math.min(255, d[i + ch] + (v - d[i + ch]) * amount)); } }
     x.putImageData(o, 0, 0); return c; };
+  const faceBox = (s) => { const b = boxes[s]; const w = b.r - b.l, h = b.b - b.t; const side = h * 0.66; const cx = b.l + w * 0.585, cy = b.t + h * 0.44; return { l: cx - side / 2, r: cx + side / 2, t: cy - side / 2, b: cy + side / 2 }; };
+  const fadeBottom = (c) => { const x = c.getContext("2d"); x.globalCompositeOperation = "destination-in"; const g = x.createLinearGradient(0, c.height * 0.72, 0, c.height); g.addColorStop(0, "rgba(0,0,0,1)"); g.addColorStop(1, "rgba(0,0,0,0)"); x.fillStyle = g; x.fillRect(0, 0, c.width, c.height); x.globalCompositeOperation = "source-over"; return c; };
   const iconFrame = (img, S, kind, withTile = true, state = null) => {
     const c = canvas(S, S); const x = c.getContext("2d"); const pad = S <= 16 ? 0 : S <= 48 ? Math.round(S / 32) : Math.round(S * 0.125);
     if (withTile) tile(x, S, pad);
     const inner = S - pad * 2; const art = Math.round(inner * (S <= 16 ? 0.98 : 0.86)); const off = pad + (inner - art) / 2;
     const boosted = (c) => { const o = canvas(c.width, c.height); const ox = o.getContext("2d"); ox.filter = "contrast(1.15) saturate(1.2)"; ox.drawImage(c, 0, 0); return o; };
-    const art2 = state ? sharpen(boosted(resize(crop(img, tbox), art, art)), S <= 16 ? 0.35 : 0.25) : resize(crop(img, all), art, art);
+    const faceState = state === "low" || state === "medium" || state === "high";
+    const art2 = state ? sharpen(boosted(faceState ? fadeBottom(resize(crop(img, faceBox(state)), art, art)) : resize(crop(img, tbox), art, art)), S <= 16 ? 0.35 : 0.25) : resize(crop(img, all), art, art);
     x.drawImage(art2, off, off + (S <= 16 ? 0.5 : inner * 0.02));
     mark(x, S, kind); return c.toDataURL("image/png");
   };
   const result = { toolbar: {}, statics: {}, popup: {}, page: {}, logo: {} };
   for (const s of Object.keys(frames)) {
-    result.toolbar[s] = timgs[s].map((img) => ({ 16: iconFrame(img, 16, marks[s], true, s), 32: iconFrame(img, 32, marks[s], true, s) }));
+    const src = (s === "low" || s === "medium" || s === "high") ? imgs[s] : timgs[s];
+    result.toolbar[s] = src.map((img) => ({ 16: iconFrame(img, 16, marks[s], true, s), 32: iconFrame(img, 32, marks[s], true, s), 64: iconFrame(img, 64, marks[s], true, s) }));
     const P = 192; const strip = canvas(P * imgs[s].length, P); const sx = strip.getContext("2d");
     imgs[s].forEach((img, i) => sx.drawImage(resize(crop(img, all), P, P), i * P, 0));
     result.popup[s] = strip.toDataURL("image/webp", 0.9);
@@ -81,6 +86,7 @@ const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
 }, { frames, tframes, logoSvg });
 await browser.close();
 const write = (p, dataUrl) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, Buffer.from(dataUrl.split(",")[1], "base64")); };
+for (const [s, list] of Object.entries(out.toolbar)) write(join(repo, `src/brand/legend/${s}.png`), list[list.length - 1][64]);
 for (const [s, list] of Object.entries(out.toolbar)) list.forEach((f, i) => { write(join(repo, `src/brand/toolbar/${s}/${String(i).padStart(2, "0")}-16.png`), f[16]); write(join(repo, `src/brand/toolbar/${s}/${String(i).padStart(2, "0")}-32.png`), f[32]); });
 for (const [s, d] of Object.entries(out.popup)) write(join(repo, `src/brand/popup/${s}.webp`), d);
 for (const [s, d] of Object.entries(out.page)) write(join(repo, `src/brand/page/${s}.webp`), d);
