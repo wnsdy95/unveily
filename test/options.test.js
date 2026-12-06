@@ -170,7 +170,7 @@ async function settle() {
   for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: true, enabled: false }, setOverlay, checkResult } = {}) {
+async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: true, enabled: false }, setOverlay, checkResult, matchMedia } = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement(id));
@@ -244,7 +244,7 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
       ...optionsImports,
       chrome: fakeChrome,
       document: fakeDocument,
-      globalThis: { confirm: () => true },
+      globalThis: { confirm: () => true, ...(matchMedia ? { matchMedia } : {}) },
       URL,
       console,
       setTimeout,
@@ -731,4 +731,24 @@ test("the language list is wide enough for its longest choice", async () => {
   // "Englis" was cut off when the select shrank inside the header.
   assert.match(css, /#uiLanguageSelect\s*\{[^}]*min-width:\s*(?:1[6-9]\d|[2-9]\d\d)px/);
   assert.doesNotMatch(optionsHtml, /href="\.\/popup\.css"/, "the settings page does not inherit the popup's fixed size");
+});
+
+// The worker can't read media queries: settings records the system's
+// reduce-motion setting for the toolbar icon once storage is trusted.
+test("settings records the reduce-motion setting for the toolbar icon", async () => {
+  try {
+    const listeners = new Set();
+    const query = {
+      matches: false,
+      addEventListener: (type, listener) => listeners.add(listener),
+      removeEventListener: (type, listener) => listeners.delete(listener)
+    };
+    const page = await openOptions({ matchMedia: () => query });
+    assert.equal(page.storageData.prefersReducedMotion, false);
+    query.matches = true;
+    for (const listener of listeners) listener({ matches: true });
+    assert.equal(page.storageData.prefersReducedMotion, true);
+  } finally {
+    closeOptions();
+  }
 });

@@ -6,10 +6,11 @@ import {
   t
 } from "./i18n.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
+import { recordReducedMotion, reducedMotionQuery } from "./motionPreference.js";
 
 // The page opened on first install: how to use unveily and what it looks at.
-// It reads only the language choice, after the same storage gate as the
-// popup and the settings page.
+// It reads only the language choice and writes only the reduce-motion
+// setting, after the same storage gate as the popup and the settings page.
 const languageSelect = document.querySelector("#uiLanguageSelect");
 const settingsButton = document.querySelector("#openSettingsButton");
 const statusEl = document.querySelector("#status");
@@ -39,6 +40,9 @@ async function startWelcome() {
     applyI18nWithoutStorage();
     return;
   }
+  // The worker can't read media queries; it animates the toolbar icon only
+  // when this setting allows motion.
+  recordReducedMotion(chrome.storage.local, reducedMotionQuery(globalThis));
   await applyI18n();
   const saved = await getLocalePreference();
   languageSelect.value = LOCALE_PREFERENCES.has(saved) ? saved : "auto";

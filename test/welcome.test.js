@@ -226,7 +226,7 @@ class FakeElement {
   }
 }
 
-async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage } = {}) {
+async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage, matchMedia } = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement(id));
@@ -281,7 +281,7 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage 
   await setLocalePreference("auto");
   // Only what welcome.js itself does with storage counts.
   state.operations.length = 0;
-  vm.runInNewContext(welcomeBody, { ...welcomeImports, chrome: fakeChrome, document: fakeDocument, console }, { filename: WELCOME_URL.href });
+  vm.runInNewContext(welcomeBody, { ...welcomeImports, chrome: fakeChrome, document: fakeDocument, console, ...(matchMedia ? { matchMedia } : {}) }, { filename: WELCOME_URL.href });
   for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
   return { element, fakeDocument, state, storageData, translated };
 }
@@ -332,6 +332,42 @@ test("without trusted storage the welcome page reads nothing and keeps the langu
     // Opening settings needs no stored data.
     await page.element("openSettingsButton").dispatch("click");
     assert.equal(page.state.openedOptions, 1);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
+// The worker can't read media queries: the page records the system's
+// reduce-motion setting for the toolbar icon, after the storage check.
+function reducedMotionQuery(matches) {
+  const listeners = new Set();
+  return {
+    media: "(prefers-reduced-motion: reduce)",
+    matches,
+    addEventListener: (type, listener) => listeners.add(listener),
+    removeEventListener: (type, listener) => listeners.delete(listener),
+    flip(next) {
+      this.matches = next;
+      for (const listener of listeners) listener({ matches: next });
+    }
+  };
+}
+
+test("the welcome page records the reduce-motion setting for the toolbar icon, only with trusted storage", async () => {
+  try {
+    const query = reducedMotionQuery(true);
+    const asked = [];
+    const page = await openWelcome({ matchMedia: (media) => (asked.push(media), query) });
+    assert.deepEqual(asked, ["(prefers-reduced-motion: reduce)"]);
+    assert.equal(page.storageData.prefersReducedMotion, true);
+    query.flip(false);
+    assert.equal(page.storageData.prefersReducedMotion, false);
+
+    const untrusted = await openWelcome({ trusted: false, matchMedia: () => reducedMotionQuery(true) });
+    assert.deepEqual(untrusted.state.operations, ["setAccessLevel"]);
+    assert.equal(Object.hasOwn(untrusted.storageData, "prefersReducedMotion"), false);
   } finally {
     delete globalThis.document;
     delete globalThis.chrome;

@@ -34,6 +34,7 @@ import { isSameSiteFamily } from "./siteFamilies.js";
 import { documentUrlFingerprint, sanitizeNetworkUrl } from "./backgroundSecurity.js";
 import { rankDocumentLinks } from "./documentLinks.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
+import { recordReducedMotion, reducedMotionQuery } from "./motionPreference.js";
 
 // The popup answers first (design §7): on open it reads the page and its
 // observed activity, fetches the site's own privacy policy and terms, and
@@ -1891,6 +1892,9 @@ function bindPopupEvents() {
 async function startPopup() {
   trustedLocalStorageAvailable = await ensureTrustedLocalStorage();
   if (trustedLocalStorageAvailable) {
+    // The worker can't read media queries; it animates the toolbar icon only
+    // when this setting allows motion.
+    recordReducedMotion(chrome.storage.local, reducedMotionQuery(globalThis));
     await applyI18n();
     const savedLocale = await getLocalePreference();
     localePreference = LOCALE_PREFERENCES.has(savedLocale) ? savedLocale : "auto";

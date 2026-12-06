@@ -27,6 +27,7 @@ import {
 } from "./i18n.js";
 import { vendorCategoryLabelKey, vendorRoleLabelKey } from "./vendorRules.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
+import { recordReducedMotion, reducedMotionQuery } from "./motionPreference.js";
 
 const ruleForm = document.querySelector("#ruleForm");
 const ruleId = document.querySelector("#ruleId");
@@ -492,6 +493,9 @@ async function startOptions() {
     return;
   }
 
+  // The worker can't read media queries; it animates the toolbar icon only
+  // when this setting allows motion.
+  recordReducedMotion(chrome.storage.local, reducedMotionQuery(globalThis));
   try {
     await applyI18n();
     updateSiteAuditLink();

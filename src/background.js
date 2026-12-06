@@ -56,6 +56,8 @@ import {
   normalizeObservationSettings
 } from "./observationSettings.js";
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
+import { REDUCED_MOTION_KEY, loadReducedMotion, normalizeReducedMotion } from "./motionPreference.js";
+import { createToolbarIconController, toolbarIconTitle } from "./toolbarIcon.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
 
@@ -147,6 +149,8 @@ let observationMatcher = createObservationMatcher(observationSettings);
 let observationRuntimeState = "initializing";
 let localStorageTrustedContextsOnly = false;
 let companionOverlayEnabled = false;
+// Recorded by the extension's pages (a worker has no media queries).
+let reducedMotionPreferred = false;
 const companionOverlayGenerationReady = reserveCompanionOverlayGeneration(
   chrome.storage.session
 ).catch(() => null);
@@ -175,6 +179,17 @@ function applyObservationSettings(value) {
 function companionExcludedUrl(url) {
   try {
     return observationSettings.excludedOrigins.includes(new URL(url).origin);
+  } catch {
+    return false;
+  }
+}
+
+// Where the page badge would show if it is on: any web page except a site
+// the user left out. The toolbar then shows the logo instead of the mascot.
+function companionOverlayAppliesTo(url) {
+  try {
+    const { protocol } = new URL(url);
+    return (protocol === "http:" || protocol === "https:") && !companionExcludedUrl(url);
   } catch {
     return false;
   }
@@ -901,6 +916,7 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   subresourceRequestLimiter.delete(tabId);
   tabRateLimitMainRequestIds.delete(tabId);
   companionOverlayRuntime.forget(tabId);
+  toolbarIcons.forget(tabId);
   void observationStateReady.then(() => {
     dropTabObservation(tabId);
     tabGenerations.delete(tabId);
@@ -1043,9 +1059,16 @@ function handleCommittedNavigation(details, authoritativeDocumentCommit = false)
   }).catch(() => {});
 }
 
-chrome.webNavigation.onCommitted.addListener((details) =>
-  handleCommittedNavigation(details, true)
-);
+chrome.webNavigation.onCommitted.addListener((details) => {
+  // A new document: Chrome has reset the tab's icon, title and badge.
+  if (
+    details?.frameId === 0 &&
+    (!details.documentLifecycle || details.documentLifecycle === "active")
+  ) {
+    toolbarIcons.navigated(details.tabId, details.url);
+  }
+  handleCommittedNavigation(details, true);
+});
 chrome.webNavigation.onHistoryStateUpdated.addListener((details) =>
   handleCommittedNavigation(details, false)
 );
@@ -2141,7 +2164,8 @@ async function hydrateObservationState() {
       const indicator = createRiskIndicator(storedTab.riskIndicator);
       if (indicator.url === session.navigationKey) {
         tabRiskIndicators.set(tabId, indicator);
-        updateActionBadge(tabId, indicator);
+        // Restored after a worker restart: the held frame, no replay.
+        updateActionBadge(tabId, indicator, { animate: false });
       }
     }
     if (persistence?.needsRewrite) scheduleObservationStatePersist(tabId);
@@ -2277,6 +2301,9 @@ async function broadcastObservationSettings() {
   } catch {
     return;
   }
+  // A site left out (or let back in) loses (or gets) the page badge, so its
+  // toolbar switches between the mascot and the logo.
+  toolbarIcons.refreshTabs(tabs);
   tabs.forEach((tab) => {
     if (!Number.isInteger(tab.id)) return;
     reconcileTabObservationWithSettings(tab.id, tab.url || "");
@@ -2320,6 +2347,9 @@ async function initializeObservationRuntime() {
       loadObservationSettingsCache(),
       loadCompanionOverlayEnabled(chrome.storage.local).then((enabled) => {
         companionOverlayEnabled = enabled;
+      }),
+      loadReducedMotion(chrome.storage.local).then((reduced) => {
+        reducedMotionPreferred = reduced;
       }),
       getLocalePreference()
     ]);
@@ -2372,6 +2402,7 @@ const companionOverlayRuntime = createCompanionOverlayRuntime({
 });
 
 void observationStateReady.then(() => companionOverlayRuntime.broadcast()).catch(() => {});
+void observationStateReady.then(refreshToolbarIcons).catch(() => {});
 
 void observationStateReady.then(scheduleObservationTtlAlarm).catch(() => {
   scheduleObservationTtlAlarm();
@@ -2412,12 +2443,18 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     );
     if (nextEnabled !== companionOverlayEnabled) {
       companionOverlayEnabled = nextEnabled;
+      void refreshToolbarIcons();
       void companionOverlayRuntime.broadcast();
     }
   }
+  if (changes[REDUCED_MOTION_KEY]) {
+    reducedMotionPreferred = normalizeReducedMotion(changes[REDUCED_MOTION_KEY].newValue);
+  }
   if (changes.uiLocaleOverride) {
-    // Open pages get the badge's words again, in the new language.
+    // Open pages get the badge's words again, in the new language, and the
+    // toolbar its title.
     void setLocalePreference(changes.uiLocaleOverride.newValue).then(() => {
+      void refreshToolbarIcons();
       if (companionOverlayEnabled) return companionOverlayRuntime.broadcast();
       return undefined;
     });
@@ -2545,29 +2582,52 @@ function badgePresentation(indicator = {}) {
   return BADGE_BY_LEVEL[level] || { text: "", color: BADGE_BY_LEVEL.unknown.color };
 }
 
-function updateActionBadge(tabId, indicator) {
-  if (!Number.isInteger(tabId) || tabId < 0 || !chrome.action) return;
-  const badge = badgePresentation(indicator);
+// The level the toolbar shows for an indicator, or null before any answer.
+function toolbarLevel(indicator = {}) {
+  const level = normalizeRiskLevel(indicator?.level);
+  return level === "unknown" && UNJUDGED_INDICATOR_SOURCES.has(indicator?.source) ? null : level;
+}
+
+// One place at a time (design: mascot brand): while the page badge is on for
+// a tab, the toolbar shows the logo with the badge words above; otherwise a
+// judged tab shows the mascot, animated once on a level change when it is the
+// tab in front and motion is allowed.
+const toolbarIcons = createToolbarIconController({
+  action: {
+    setIcon: (details) => chrome.action.setIcon(details),
+    setTitle: (details) => chrome.action.setTitle(details),
+    setBadgeText: (details) => chrome.action.setBadgeText(details),
+    setBadgeBackgroundColor: (details) => chrome.action.setBadgeBackgroundColor(details)
+  },
+  getTab: (tabId) => chrome.tabs.get(tabId),
+  overlayEnabled: () => localStorageTrustedContextsOnly && companionOverlayEnabled,
+  overlayAppliesTo: companionOverlayAppliesTo,
+  reducedMotion: () => reducedMotionPreferred,
+  badgeFor: badgePresentation,
+  judgedLevel: toolbarLevel,
+  titleFor: (level) => toolbarIconTitle(level, t),
+  defaultTitle: () => t("actionTitle")
+});
+
+async function refreshToolbarIcons() {
+  let tabs;
   try {
-    const textUpdate = chrome.action.setBadgeText({ tabId, text: badge.text });
-    textUpdate?.catch?.(() => {});
-    if (badge.text) {
-      const colorUpdate = chrome.action.setBadgeBackgroundColor({ tabId, color: badge.color });
-      colorUpdate?.catch?.(() => {});
-    }
+    tabs = await chrome.tabs.query({});
   } catch {
-    // The tab may have closed between analysis and badge publication.
+    return;
   }
+  toolbarIcons.refreshTabs(tabs);
+}
+
+function updateActionBadge(tabId, indicator, options = {}) {
+  if (!Number.isInteger(tabId) || tabId < 0 || !chrome.action) return;
+  // The tab may close between analysis and publication; the controller
+  // swallows Chrome's errors.
+  toolbarIcons.show(tabId, indicator, options);
 }
 
 function clearActionBadge(tabId) {
-  if (!Number.isInteger(tabId) || tabId < 0 || !chrome.action) return;
-  try {
-    const update = chrome.action.setBadgeText({ tabId, text: "" });
-    update?.catch?.(() => {});
-  } catch {
-    // Badges disappear automatically when their tab closes.
-  }
+  if (Number.isInteger(tabId) && tabId >= 0 && chrome.action) toolbarIcons.clear(tabId);
   void companionOverlayRuntime.refresh(tabId);
 }
 
@@ -2836,7 +2896,10 @@ async function handleRuntimeMessage(message, sender, validation) {
     }
     const changed = nextEnabled !== companionOverlayEnabled;
     companionOverlayEnabled = nextEnabled;
-    if (changed) await companionOverlayRuntime.broadcast();
+    if (changed) {
+      void refreshToolbarIcons();
+      await companionOverlayRuntime.broadcast();
+    }
     return { ok: true, enabled: companionOverlayEnabled };
   }
 

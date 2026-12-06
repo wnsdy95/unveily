@@ -146,7 +146,8 @@ async function startPopup({
   network = {},
   fetchSiteDocument,
   clearNetwork = () => ({ ok: true }),
-  pageTextGate = null
+  pageTextGate = null,
+  matchMedia
 } = {}) {
   const elements = new Map();
   const element = (id) => {
@@ -288,11 +289,12 @@ async function startPopup({
       URL,
       console,
       setTimeout,
-      clearTimeout
+      clearTimeout,
+      ...(matchMedia ? { matchMedia } : {})
     },
     { filename: POPUP_URL.href }
   );
-  return { element, state, documentListeners };
+  return { element, state, documentListeners, storageData };
 }
 
 async function waitUntil(check, label, timeoutMs = 2_000) {
@@ -748,4 +750,28 @@ test("a document of unknown kind behind a terms link is judged as terms", async 
   assert.match(areaHtml(popup, "terms"), /Arbitration instead of court|arbitration/i);
   assert.match(areaHtml(popup, "terms"), /data-level="high"|High/);
   await setLocalePreference("auto");
+});
+
+// The worker can't read media queries: the popup records the system's
+// reduce-motion setting for the toolbar icon, only once storage is trusted.
+test("the popup records the reduce-motion setting for the toolbar icon", async () => {
+  try {
+    const listeners = new Set();
+    const query = {
+      matches: true,
+      addEventListener: (type, listener) => listeners.add(listener),
+      removeEventListener: (type, listener) => listeners.delete(listener)
+    };
+    const popup = await startPopup({ locale: "en", matchMedia: () => query });
+    await waitUntil(() => popup.storageData.prefersReducedMotion === true, "the setting to be written");
+    query.matches = false;
+    for (const listener of listeners) listener({ matches: false });
+    assert.equal(popup.storageData.prefersReducedMotion, false);
+
+    const untrusted = await startPopup({ locale: "en", storageTrusted: false, matchMedia: () => query });
+    await waitUntil(() => /data-level=/.test(untrusted.element("verdict").innerHTML), "the untrusted popup to render");
+    assert.equal(Object.hasOwn(untrusted.storageData, "prefersReducedMotion"), false);
+  } finally {
+    await setLocalePreference("auto");
+  }
 });

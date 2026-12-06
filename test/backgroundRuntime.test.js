@@ -14,6 +14,7 @@ import {
   hashText,
   normalizePolicyUrl
 } from "../src/policySnapshots.js";
+import { DEFAULT_ICON_PATHS, LOGO_ICON_PATHS, framePaths } from "../src/toolbarIcon.js";
 
 function eventChannel() {
   const listeners = [];
@@ -57,6 +58,8 @@ function createChromeMock(options = {}) {
   const sessionRemoveCalls = [];
   const tabMessages = [];
   const badges = [];
+  const icons = [];
+  const titles = [];
   let tabsGetHook = null;
   let tabsGetCallCount = 0;
   let localSetHook = null;
@@ -196,6 +199,12 @@ function createChromeMock(options = {}) {
       },
       async setBadgeBackgroundColor(details) {
         badges.push({ tabId: details.tabId, color: details.color });
+      },
+      async setIcon(details) {
+        icons.push({ tabId: details.tabId, path: structuredClone(details.path) });
+      },
+      async setTitle(details) {
+        titles.push({ tabId: details.tabId, title: details.title });
       }
     },
     i18n: {
@@ -215,6 +224,11 @@ function createChromeMock(options = {}) {
     sessionRemoveCalls,
     tabMessages,
     badges,
+    icons,
+    titles,
+    lastIcon: (tabId) => icons.filter((entry) => entry.tabId === tabId).at(-1)?.path,
+    lastTitle: (tabId) => titles.filter((entry) => entry.tabId === tabId).at(-1)?.title,
+    lastBadgeText: (tabId) => badges.filter((entry) => entry.tabId === tabId && "text" in entry).at(-1)?.text,
     waitForLocalData(predicate, timeoutMs = 10_000) {
       if (typeof predicate !== "function") throw new TypeError("A local-data predicate is required");
 
@@ -1446,6 +1460,114 @@ test("the toolbar badge shows one word and colour per verdict level, and nothing
       { tabId: 7, color }
     ], level);
     for (const earlier of mock.badges.slice(0, -2)) assert.equal(earlier.text, "", level);
+    // The page badge is on in this worker: the toolbar shows the shield logo
+    // next to the words, and its plain name.
+    assert.deepEqual(mock.lastIcon(7), LOGO_ICON_PATHS, level);
+    assert.equal(mock.lastTitle(7), "unveily", level);
+  }
+});
+
+// The toolbar shows the result in one place at a time: the shield logo with
+// words while the page badge is on, the mascot (no words) while it is off.
+test("turning the page badge off or on switches the toolbar between the mascot and the logo at once", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const url = mock.tabs.get(7).url;
+  const publish = (level, score) =>
+    sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId: 7,
+      indicator: { level, score, source: "popup-page", url, documentFingerprint: documentUrlFingerprint(url), documentId: "document-one" }
+    });
+  try {
+    assert.equal((await publish("medium", 50)).ok, true);
+    assert.equal(mock.lastBadgeText(7), "!");
+    assert.deepEqual(mock.lastIcon(7), LOGO_ICON_PATHS);
+
+    const off = await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: false });
+    assert.deepEqual(off, { ok: true, enabled: false });
+    await flushBackgroundWork();
+    assert.equal(mock.lastBadgeText(7), "", "no words on the mascot");
+    assert.deepEqual(mock.lastIcon(7), framePaths("medium", 9), "the held frame: switching modes is not a new level");
+    assert.match(mock.lastTitle(7), /unveily/);
+    assert.notEqual(mock.lastTitle(7), "unveily", "the title says the level");
+    // A tab with no answer keeps the default icon while the badge is off.
+    assert.deepEqual(mock.lastIcon(15), framePaths("medium", 9), "the resumed tab's saved answer shows as the mascot");
+
+    // A new level on a background tab paints its last frame at once.
+    mock.icons.length = 0;
+    assert.equal((await publish("high", 85)).ok, true);
+    await flushBackgroundWork();
+    assert.deepEqual(mock.icons.filter((entry) => entry.tabId === 7).map((entry) => entry.path), [framePaths("high", 9)]);
+
+    // A tab navigating to a new page has no answer: the default icon.
+    const nextUrl = "https://example.com/next";
+    mock.tabs.get(7).url = nextUrl;
+    mock.frames.set(7, [{ frameId: 0, parentFrameId: -1, documentId: "document-next", url: nextUrl }]);
+    for (const listener of mock.channels.committed.listeners) {
+      listener({ tabId: 7, frameId: 0, documentId: "document-next", documentLifecycle: "active", url: nextUrl, timeStamp: Date.now() });
+    }
+    await flushBackgroundWork();
+    assert.deepEqual(mock.lastIcon(7), DEFAULT_ICON_PATHS);
+    assert.equal(mock.lastBadgeText(7), "");
+
+    const on = await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
+    assert.deepEqual(on, { ok: true, enabled: true });
+    await flushBackgroundWork();
+    assert.deepEqual(mock.lastIcon(7), LOGO_ICON_PATHS, "the badge is on for this page: the logo, even with no answer yet");
+    assert.equal(mock.lastTitle(7), "unveily");
+    assert.deepEqual(mock.lastIcon(15), LOGO_ICON_PATHS);
+    assert.equal(mock.lastBadgeText(15), "!", "the saved answer's word comes back with the logo");
+  } finally {
+    mock.tabs.get(7).url = url;
+    mock.frames.set(7, [{ frameId: 0, parentFrameId: -1, documentId: "document-one", url }]);
+    for (const listener of mock.channels.committed.listeners) {
+      listener({ tabId: 7, frameId: 0, documentId: "document-one", documentLifecycle: "active", url, timeStamp: Date.now() });
+    }
+    await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
+    await flushBackgroundWork();
+  }
+});
+
+test("the mascot moves only on the tab in front and only when the system allows motion", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const url = mock.tabs.get(7).url;
+  const publish = (level, score) =>
+    sendRuntimeMessage(onMessage, {
+      type: "SET_RISK_INDICATOR",
+      tabId: 7,
+      indicator: { level, score, source: "popup-page", url, documentFingerprint: documentUrlFingerprint(url), documentId: "document-one" }
+    });
+  const setStored = (key, value) => {
+    mock.localData[key] = value;
+    for (const listener of mock.chrome.storage.onChanged.listeners) listener({ [key]: { newValue: value } }, "local");
+  };
+  try {
+    setStored("companionOverlayEnabled", false);
+    mock.tabs.get(7).active = true;
+    assert.equal((await publish("low", 15)).ok, true);
+    await flushBackgroundWork();
+    mock.icons.length = 0;
+    assert.equal((await publish("high", 85)).ok, true);
+    await flushBackgroundWork();
+    assert.deepEqual(mock.icons.filter((entry) => entry.tabId === 7).map((entry) => entry.path), [framePaths("high", 0)]);
+    await new Promise((resolve) => setTimeout(resolve, 1_150));
+    assert.deepEqual(
+      mock.icons.filter((entry) => entry.tabId === 7).map((entry) => entry.path),
+      Array.from({ length: 10 }, (_, index) => framePaths("high", index))
+    );
+
+    // The popup or settings recorded "reduce motion": the last frame only.
+    setStored("prefersReducedMotion", true);
+    mock.icons.length = 0;
+    assert.equal((await publish("medium", 50)).ok, true);
+    await flushBackgroundWork();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    assert.deepEqual(mock.icons.filter((entry) => entry.tabId === 7).map((entry) => entry.path), [framePaths("medium", 9)]);
+  } finally {
+    setStored("prefersReducedMotion", false);
+    delete mock.tabs.get(7).active;
+    setStored("companionOverlayEnabled", true);
+    await flushBackgroundWork();
   }
 });
 
@@ -2354,7 +2476,8 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
     assert.equal(stale.ok, false, "a verdict for another document is not shown");
 
     // A site left out of watching still shows the popup's verdict on its
-    // toolbar badge, but nothing is kept for it.
+    // toolbar, but nothing is kept for it. The page badge never shows there,
+    // so the toolbar shows the mascot, with no words on it.
     const overlayMessagesBefore = mock.tabMessages.length;
     await changeSettings({ enabled: true, excludedOrigins: ["https://forum.example.net"] });
     mock.badges.length = 0;
@@ -2364,7 +2487,10 @@ async function pageSignalsFlow({ mock, onMessage }, tabId) {
       indicator: { level: "high", score: 85, source: "popup-page", url: pageUrl, documentFingerprint: fingerprint, documentId: "document-forum" }
     });
     assert.equal(excluded.ok, true, JSON.stringify(excluded));
-    assert.deepEqual(mock.badges.filter((badge) => badge.tabId === tabId && "text" in badge).at(-1), { tabId, text: "!!" });
+    assert.equal(mock.lastBadgeText(tabId), "");
+    await flushBackgroundWork();
+    assert.deepEqual(mock.lastIcon(tabId), framePaths("high", 9));
+    assert.match(mock.lastTitle(tabId), /unveily.*(?:High|높음)/);
     // Ruling R41: the user left this site out, so its page gets no badge at
     // all, not even the popup's verdict. The page asks and is told "off"; the
     // only word it is sent is "off", never a state or a verdict.
