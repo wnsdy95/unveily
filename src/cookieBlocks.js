@@ -20,8 +20,13 @@
 // clear all of this extension's rules, so the stored list (`cookieBlockRules`
 // in chrome.storage.local) is the source of truth: undoing a site clears
 // every rule and re-applies the other sites (Review Focus 2). A re-apply
-// that stops half way is marked (in memory and chrome.storage.session) and
-// repeated before the next change, or when the worker starts again.
+// that stops half way is marked (in memory and chrome.storage.local, which
+// outlives a browser restart as Chrome's rules do) and repeated before the
+// next change, or when the worker starts again.
+//
+// Automatic mode (ruling R-T6a) never blocks a site the user undid: an undo
+// puts the site on a skip list (`cookieBlockAutoSkip`), and only the user's
+// own press of the block button takes it off.
 
 import { registrableDomain } from "./publicSuffixRules.js";
 
@@ -29,8 +34,14 @@ export const COOKIE_BLOCK_RULES_KEY = "cookieBlockRules";
 export const CONTENT_SETTINGS_PERMISSION = "contentSettings";
 export const MAX_COOKIE_BLOCK_SITES = 300;
 export const MAX_COOKIE_BLOCK_DOMAINS = 16;
-// chrome.storage.session: Chrome's rules may differ from the stored list.
+// Beyond the cap, the oldest sites go at once down to this many (besides the
+// site being blocked): the clear and re-apply happen once per 50 new sites.
+export const COOKIE_BLOCK_SITES_AFTER_EVICTION = 250;
+// chrome.storage.local: Chrome's rules may differ from the stored list.
 export const COOKIE_BLOCK_RESYNC_KEY = "cookieBlockNeedsResync";
+// chrome.storage.local: sites the user undid, oldest first (ruling R-T6a).
+export const COOKIE_BLOCK_AUTO_SKIP_KEY = "cookieBlockAutoSkip";
+export const MAX_COOKIE_BLOCK_AUTO_SKIP_SITES = 300;
 const COOKIE_BLOCK_VIAS = new Set(["button", "auto"]);
 const MAX_DOMAIN_CHARS = 253;
 const MAX_LABEL_CHARS = 63;
@@ -97,19 +108,19 @@ function sitesByAge(sites) {
     .map((item) => item.site);
 }
 
-// Drops the oldest sites beyond the cap; true when one was dropped. `keep`,
-// the site being blocked, is never dropped: its time comes from a clock that
-// may have been set back.
-function evictOldest(rules, keep = "") {
-  const candidates = sitesByAge(rules.sites).filter((site) => site !== keep);
-  let count = Object.keys(rules.sites).length;
-  let evicted = false;
-  while (count > MAX_COOKIE_BLOCK_SITES && candidates.length > 0) {
-    delete rules.sites[candidates.shift()];
-    count -= 1;
-    evicted = true;
-  }
-  return evicted;
+// Drops the oldest sites, never `keep`, until at most `othersLeft` sites
+// besides `keep` remain; true when one was dropped. `keep`, the site being
+// blocked, is never dropped: its time comes from a clock that may have been
+// set back.
+function dropOldest(rules, othersLeft, keep = "") {
+  const others = sitesByAge(rules.sites).filter((site) => site !== keep);
+  const excess = others.length - othersLeft;
+  for (const site of others.slice(0, Math.max(0, excess))) delete rules.sites[site];
+  return excess > 0;
+}
+
+function overCap(rules) {
+  return Object.keys(rules.sites).length > MAX_COOKIE_BLOCK_SITES;
 }
 
 // Only the known shape is read back: `{ sites: { [site]: { domains, at, via } } }`.
@@ -124,8 +135,21 @@ export function normalizeCookieBlockRules(value) {
     const at = typeof entry.at === "string" && Number.isFinite(Date.parse(entry.at)) ? entry.at : EPOCH;
     rules.sites[site] = { domains, at, via: COOKIE_BLOCK_VIAS.has(entry.via) ? entry.via : "button" };
   }
-  evictOldest(rules);
+  // Read back: only what is beyond the cap goes.
+  if (overCap(rules)) dropOldest(rules, MAX_COOKIE_BLOCK_SITES);
   return rules;
+}
+
+// The skip list read back as plain site names, each once (its latest place),
+// oldest first, the newest MAX_COOKIE_BLOCK_AUTO_SKIP_SITES.
+export function normalizeCookieBlockAutoSkip(value) {
+  const sites = new Set();
+  for (const site of Array.isArray(value) ? value.slice(-MAX_COOKIE_BLOCK_AUTO_SKIP_SITES * 2) : []) {
+    if (!isBlockableDomain(site)) continue;
+    sites.delete(site);
+    sites.add(site);
+  }
+  return Array.from(sites).slice(-MAX_COOKIE_BLOCK_AUTO_SKIP_SITES);
 }
 
 function copyRules(rules) {
@@ -142,16 +166,15 @@ function namesContentSettings(change) {
 
 // `contentSettings`: a function returning chrome.contentSettings (undefined
 // until the permission is granted). `storage`: chrome.storage.local (trusted
-// contexts only). `session`: chrome.storage.session, which keeps the resync
-// mark for a worker started again. `permissions`: chrome.permissions, whose
-// onRemoved and onAdded events are listened to from creation (the worker's
-// top level).
-export function createCookieBlocks({ contentSettings, storage, session = null, permissions, now = () => Date.now() } = {}) {
+// contexts only), which also keeps the resync mark and the skip list.
+// `permissions`: chrome.permissions, whose onRemoved and onAdded events are
+// listened to from creation (the worker's top level).
+export function createCookieBlocks({ contentSettings, storage, permissions, now = () => Date.now() } = {}) {
   if (typeof contentSettings !== "function") throw new TypeError("contentSettings must be a getter");
   if (!storage || typeof storage.get !== "function") throw new TypeError("storage is required");
   let queue = Promise.resolve();
   // Chrome's rules may differ from the stored list: a re-apply (clear, then
-  // every site's rules) stopped half way. Read from session storage once.
+  // every site's rules) stopped half way. Read from storage once.
   let needsResync = false;
   let resyncRead = false;
 
@@ -216,8 +239,9 @@ export function createCookieBlocks({ contentSettings, storage, session = null, p
     if (needsResync === value) return;
     needsResync = value;
     try {
-      if (value) await session?.set?.({ [COOKIE_BLOCK_RESYNC_KEY]: true });
-      else await session?.remove?.(COOKIE_BLOCK_RESYNC_KEY);
+      if (value) await storage.set({ [COOKIE_BLOCK_RESYNC_KEY]: true });
+      else if (typeof storage.remove === "function") await storage.remove(COOKIE_BLOCK_RESYNC_KEY);
+      else await storage.set({ [COOKIE_BLOCK_RESYNC_KEY]: false });
     } catch {
       // The mark in memory still holds while this worker lives.
     }
@@ -227,7 +251,7 @@ export function createCookieBlocks({ contentSettings, storage, session = null, p
     if (!resyncRead) {
       resyncRead = true;
       try {
-        needsResync = needsResync || (await session?.get?.(COOKIE_BLOCK_RESYNC_KEY))?.[COOKIE_BLOCK_RESYNC_KEY] === true;
+        needsResync = needsResync || (await storage.get(COOKIE_BLOCK_RESYNC_KEY))?.[COOKIE_BLOCK_RESYNC_KEY] === true;
       } catch {
         // Unreadable: nothing is known to need repair.
       }
@@ -268,25 +292,46 @@ export function createCookieBlocks({ contentSettings, storage, session = null, p
     return { rules, permission };
   }
 
+  async function loadAutoSkip() {
+    const stored = await storage.get(COOKIE_BLOCK_AUTO_SKIP_KEY);
+    return normalizeCookieBlockAutoSkip(stored?.[COOKIE_BLOCK_AUTO_SKIP_KEY]);
+  }
+
+  // The site moves to the newest end; the oldest beyond the cap go.
+  async function skipAutomatically(site) {
+    const sites = (await loadAutoSkip()).filter((other) => other !== site);
+    sites.push(site);
+    await storage.set({ [COOKIE_BLOCK_AUTO_SKIP_KEY]: sites.slice(-MAX_COOKIE_BLOCK_AUTO_SKIP_SITES) });
+  }
+
+  async function allowAutomatically(site) {
+    const sites = await loadAutoSkip();
+    if (!sites.includes(site)) return;
+    await storage.set({ [COOKIE_BLOCK_AUTO_SKIP_KEY]: sites.filter((other) => other !== site) });
+  }
+
   function block(site, domains, via = "button") {
     return serialized(async () => {
       const wanted = blockableDomains(domains);
       if (!isBlockableDomain(site) || wanted.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
       const cookies = cookieSettings();
       if (!cookies) return { ok: false, code: "NO_PERMISSION" };
+      const requestedVia = COOKIE_BLOCK_VIAS.has(via) ? via : "button";
+      // Ruling R-T6a: a site the user undid is never blocked automatically.
+      if (requestedVia === "auto" && (await loadAutoSkip()).includes(site)) return { ok: false, code: "SKIPPED" };
       const rules = await load();
       const before = copyRules(rules);
       const previous = rules.sites[site] || null;
       const merged = blockableDomains([...(previous?.domains || []), ...wanted]);
       const added = merged.filter((domain) => !previous?.domains.includes(domain));
-      const requestedVia = COOKIE_BLOCK_VIAS.has(via) ? via : "button";
       // A block the user asked for stays theirs when the automatic one adds to it.
       const entryVia = requestedVia === "auto" && previous?.via === "button" ? "button" : requestedVia;
       // After every page load in automatic mode: nothing new, nothing to write.
       if (previous && added.length === 0 && requestedVia === "auto") return { ok: true, site, domains: [...merged] };
       delete rules.sites[site];
       rules.sites[site] = { domains: merged, at: new Date(now()).toISOString(), via: entryVia };
-      const evicted = evictOldest(rules, site);
+      // Beyond the cap the oldest go at once, down to 250 besides this site.
+      const evicted = overCap(rules) && dropOldest(rules, COOKIE_BLOCK_SITES_AFTER_EVICTION, site);
       await save(rules);
       try {
         // An evicted site's rules must leave Chrome too: only a clear can do
@@ -299,14 +344,26 @@ export function createCookieBlocks({ contentSettings, storage, session = null, p
         if (current) await applyAll(current, before).catch(() => {});
         return { ok: false, code: current ? "BLOCK_FAILED" : "NO_PERMISSION" };
       }
+      // The user's own press lets automatic mode add to this site again.
+      if (requestedVia === "button") {
+        try {
+          await allowAutomatically(site);
+        } catch {
+          // The block stands; automatic mode only keeps leaving the site alone.
+        }
+      }
       return { ok: true, site, domains: [...merged] };
     });
   }
 
+  // Ruling R-T6a: the user's undo sticks. The site goes on the skip list
+  // first, whatever happens to its rules, so automatic mode leaves it alone.
   function unblock(site) {
     return serialized(async () => {
+      if (!isBlockableDomain(site)) return { ok: true };
+      await skipAutomatically(site);
       const rules = await load();
-      if (!isBlockableDomain(site) || !Object.hasOwn(rules.sites, site)) return { ok: true };
+      if (!Object.hasOwn(rules.sites, site)) return { ok: true };
       const before = copyRules(rules);
       delete rules.sites[site];
       await save(rules);
@@ -333,7 +390,9 @@ export function createCookieBlocks({ contentSettings, storage, session = null, p
     });
   }
 
-  // A clear leaves nothing to repair first.
+  // A clear leaves nothing to repair first. "모두 해제" is a reset of the
+  // rules, not a refusal of each site: it adds no site to the skip list
+  // (ruling R-T6a), so automatic mode may block the sites again.
   function unblockAll() {
     return serialized(
       async () => {
@@ -368,7 +427,7 @@ export function createCookieBlocks({ contentSettings, storage, session = null, p
   }
 
   // For a worker that starts: repairs a re-apply an earlier worker left half
-  // done (chrome.storage.session outlives a stopped worker).
+  // done (the mark in chrome.storage.local outlives a browser restart).
   function resyncIfNeeded() {
     return serialized(resyncIfMarked, { resync: false });
   }

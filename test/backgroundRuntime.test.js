@@ -2815,6 +2815,18 @@ test("with automatic blocking on, a loaded page's ad companies are blocked 5 s l
     assert.deepEqual(calls, []);
     assert.deepEqual(mock.localData.cookieBlockRules, before);
 
+    // Ruling R-T6a: an undo sticks. The next page load blocks nothing ...
+    assert.deepEqual(await sendRuntimeMessage(onMessage, { type: "UNBLOCK_AD_COOKIES", site: "example.org" }), { ok: true });
+    assert.deepEqual(mock.localData.cookieBlockAutoSkip, ["example.org"]);
+    calls.length = 0;
+    await loadAndWait();
+    assert.equal(blocked(), undefined, "the undone site is not blocked again");
+    assert.deepEqual(calls, []);
+    // ... until the user presses the block button, which clears the skip entry.
+    assert.equal((await sendRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId, documentId })).ok, true);
+    assert.deepEqual(blocked().domains, ["facebook.net", "criteo.net"]);
+    assert.deepEqual(mock.localData.cookieBlockAutoSkip, []);
+
     // Without the permission: nothing.
     reset();
     delete mock.chrome.contentSettings;
@@ -2886,6 +2898,7 @@ test("with automatic blocking on, a loaded page's ad companies are blocked 5 s l
     storageChanged({ observationSettings: { newValue: restored } });
     setAuto(false);
     delete mock.localData.cookieBlockAuto;
+    delete mock.localData.cookieBlockAutoSkip;
     delete mock.chrome.contentSettings;
     delete mock.localData.cookieBlockRules;
     await flushBackgroundWork();
@@ -3306,7 +3319,8 @@ test("a worker started again from what the shared worker saved carries the visit
     mock.notifications.push({ id, ...options });
   };
   // The old worker stopped half way through re-applying the blocked sites'
-  // rules (its mark is in session storage): the new one repeats it at start.
+  // rules (its mark is in local storage, which a browser restart keeps as
+  // Chrome keeps the rules): the new one repeats it at start.
   const ruleCalls = [];
   mock.chrome.contentSettings = {
     cookies: {
@@ -3319,13 +3333,13 @@ test("a worker started again from what the shared worker saved carries the visit
     }
   };
   mock.localData.cookieBlockRules = { sites: { "example.com": { domains: ["criteo.net"], at: "2026-12-06T08:00:00.000Z", via: "button" } } };
-  mock.sessionData.cookieBlockNeedsResync = true;
+  mock.localData.cookieBlockNeedsResync = true;
   globalThis.chrome = mock.chrome;
   await import(`../src/background.js?restarted-test=${Date.now()}`);
   await flushBackgroundWork();
   const worker = { mock, onMessage: mock.channels.message.listeners[0] };
   try {
-    await waitForValue(() => !("cookieBlockNeedsResync" in mock.sessionData), "the rules re-applied at start");
+    await waitForValue(() => !("cookieBlockNeedsResync" in mock.localData), "the rules re-applied at start");
     assert.deepEqual(ruleCalls, [
       ["clear", {}],
       ["set", { primaryPattern: "*://*.criteo.net/*", secondaryPattern: "*://*.example.com/*", setting: "block" }]

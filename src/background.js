@@ -149,7 +149,6 @@ const siteDocumentDiscovery = createDocumentDiscovery({
 const cookieBlocks = createCookieBlocks({
   contentSettings: () => chrome.contentSettings,
   storage: chrome.storage.local,
-  session: chrome.storage.session,
   permissions: chrome.permissions
 });
 const PENDING_AD_COOKIE_BLOCK_KEY = "pendingAdCookieBlock";

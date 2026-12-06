@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  COOKIE_BLOCK_AUTO_SKIP_KEY,
   COOKIE_BLOCK_RULES_KEY,
+  COOKIE_BLOCK_SITES_AFTER_EVICTION,
+  MAX_COOKIE_BLOCK_AUTO_SKIP_SITES,
   MAX_COOKIE_BLOCK_DOMAINS,
   MAX_COOKIE_BLOCK_SITES,
   cookieBlockSite,
@@ -88,9 +91,8 @@ function fakePermissions(granted = true) {
 
 function setup({ granted = true, stored, failSetFor } = {}) {
   const settings = fakeCookieSettings({ failSetFor });
+  // chrome.storage.local: it outlives a stopped worker and a browser restart.
   const storage = fakeStorage(stored ? { [COOKIE_BLOCK_RULES_KEY]: stored } : {});
-  // chrome.storage.session: outlives a stopped worker, not the browser.
-  const session = fakeStorage();
   const permissions = fakePermissions(granted);
   let clock = Date.parse("2026-12-06T09:00:00.000Z");
   let api = granted ? { cookies: settings.cookies } : undefined;
@@ -98,7 +100,6 @@ function setup({ granted = true, stored, failSetFor } = {}) {
     // Chrome defines chrome.contentSettings only once the permission is granted.
     contentSettings: () => api,
     storage,
-    session,
     permissions,
     now: () => (clock += 1_000)
   };
@@ -107,7 +108,6 @@ function setup({ granted = true, stored, failSetFor } = {}) {
     blocks,
     settings,
     storage,
-    session,
     permissions,
     // A worker started again, over the same storage and Chrome rules.
     restart: () => createCookieBlocks(options),
@@ -119,7 +119,8 @@ function setup({ granted = true, stored, failSetFor } = {}) {
       permissions.state.granted = false;
       api = undefined;
     },
-    stored: () => storage.data[COOKIE_BLOCK_RULES_KEY]
+    stored: () => storage.data[COOKIE_BLOCK_RULES_KEY],
+    skipped: () => storage.data[COOKIE_BLOCK_AUTO_SKIP_KEY]
   };
 }
 
@@ -210,7 +211,10 @@ test("undoing one site clears every rule and re-applies the other sites' rules (
   assert.deepEqual(stored(), { sites: {} });
 });
 
-test("the 301st site evicts the oldest, whose rules leave Chrome with it", async () => {
+// Eviction costs a clear plus every kept site's rules: when the 301st site
+// comes, the oldest are dropped down to 250 at once, so the cost is paid at
+// most once per 50 new sites.
+test("the 301st site evicts the oldest down to 250 at once, whose rules leave Chrome with one clear", async () => {
   const sites = {};
   for (let index = 0; index < MAX_COOKIE_BLOCK_SITES; index += 1) {
     sites[`site${index}.example`] = {
@@ -228,15 +232,23 @@ test("the 301st site evicts the oldest, whose rules leave Chrome with it", async
 
   await blocks.block("new.example", ["criteo.net"], "button");
   const kept = Object.keys(stored().sites);
-  assert.equal(kept.length, MAX_COOKIE_BLOCK_SITES);
-  assert.equal(kept.includes("site1.example"), false, "the oldest site is evicted");
-  assert.ok(kept.includes("site0.example") && kept.includes("new.example"));
-  // The API cannot drop one rule: clear, then every kept site's rules again.
+  assert.equal(COOKIE_BLOCK_SITES_AFTER_EVICTION, 250);
+  assert.equal(kept.length, COOKIE_BLOCK_SITES_AFTER_EVICTION + 1, "250 sites plus the new one");
+  for (let index = 1; index <= 50; index += 1) assert.equal(kept.includes(`site${index}.example`), false, `site${index} is evicted`);
+  assert.ok(kept.includes("site51.example") && kept.includes("site0.example") && kept.includes("new.example"));
+  // The API cannot drop one rule: one clear, then every kept site's rules again.
+  assert.deepEqual(settings.calls.filter((call) => call.method === "clear"), [{ method: "clear", details: {} }]);
   assert.deepEqual(settings.calls[0], { method: "clear", details: {} });
   const sets = settings.sets();
-  assert.equal(sets.length, MAX_COOKIE_BLOCK_SITES + 1, "site0 has two domains now");
-  assert.equal(sets.some((details) => details.secondaryPattern === "*://*.site1.example/*"), false);
+  assert.equal(sets.length, COOKIE_BLOCK_SITES_AFTER_EVICTION + 2, "site0 has two domains now");
+  assert.equal(sets.some((details) => details.secondaryPattern === "*://*.site50.example/*"), false);
   assert.ok(sets.some((details) => details.secondaryPattern === "*://*.new.example/*"));
+
+  // The next 49 new sites fit without another clear.
+  settings.calls.length = 0;
+  for (let index = 0; index < 49; index += 1) await blocks.block(`later${index}.example`, ["criteo.net"], "button");
+  assert.equal(Object.keys(stored().sites).length, MAX_COOKIE_BLOCK_SITES);
+  assert.equal(settings.calls.some((call) => call.method === "clear"), false);
 });
 
 // A block stamps `at` from the clock, and eviction goes by `at`: a clock set
@@ -257,9 +269,11 @@ test("the site being blocked is never the one evicted, even when the clock has g
     domains: ["facebook.net"]
   });
   const kept = Object.keys(stored().sites);
-  assert.equal(kept.length, MAX_COOKIE_BLOCK_SITES);
+  assert.equal(kept.length, COOKIE_BLOCK_SITES_AFTER_EVICTION + 1);
   assert.ok(kept.includes("new.example"), "the site just blocked stays");
-  assert.equal(kept.includes("site0.example"), false, "the oldest other site goes");
+  assert.equal(kept.includes("site0.example"), false, "the oldest other sites go");
+  assert.equal(kept.includes("site49.example"), false);
+  assert.ok(kept.includes("site50.example"));
 });
 
 // Auto mode blocks after every page load: merging must not clear and re-set
@@ -299,13 +313,74 @@ test("a merge sets only the new entries' rules, and an automatic block that adds
   assert.equal(stored().sites["b.example"].via, "button");
 });
 
+// Ruling R-T6a: the user's undo sticks. An undone site goes on a skip list
+// automatic mode never blocks; the user's own press takes it off again.
+test("an undone site is never blocked automatically again, until the user blocks it", async () => {
+  const { blocks, settings, storage, stored, skipped } = setup();
+  await blocks.block("a.example", ["criteo.net"], "auto");
+  await blocks.block("b.example", ["facebook.net"], "button");
+  assert.deepEqual(await blocks.unblock("a.example"), { ok: true });
+  assert.deepEqual(skipped(), ["a.example"]);
+  assert.deepEqual(await blocks.unblock("b.example"), { ok: true });
+  assert.deepEqual(skipped(), ["a.example", "b.example"]);
+
+  settings.calls.length = 0;
+  const writes = storage.writes;
+  assert.deepEqual(await blocks.block("a.example", ["criteo.net", "doubleclick.net"], "auto"), { ok: false, code: "SKIPPED" });
+  assert.deepEqual(settings.calls, []);
+  assert.equal(storage.writes, writes, "nothing is written");
+  assert.deepEqual(Object.keys(stored().sites), []);
+
+  // The user's press blocks it again and lets automatic mode add to it.
+  assert.equal((await blocks.block("a.example", ["criteo.net"], "button")).ok, true);
+  assert.deepEqual(skipped(), ["b.example"]);
+  assert.deepEqual(
+    (await blocks.block("a.example", ["doubleclick.net"], "auto")).domains,
+    ["criteo.net", "doubleclick.net"]
+  );
+
+  // Undoing again moves the site to the newest end; "모두 해제" is a reset of
+  // the rules, not a per-site refusal, and adds nothing to the list.
+  await blocks.block("c.example", ["criteo.net"], "auto");
+  await blocks.unblock("b.example");
+  assert.deepEqual(skipped(), ["b.example"]);
+  await blocks.unblock("a.example");
+  assert.deepEqual(skipped(), ["b.example", "a.example"]);
+  assert.deepEqual(await blocks.unblockAll(), { ok: true });
+  assert.deepEqual(skipped(), ["b.example", "a.example"]);
+  assert.equal((await blocks.block("c.example", ["criteo.net"], "auto")).ok, true, "c.example was not refused by the user");
+  // An invalid site is not listed.
+  await blocks.unblock("not a site");
+  assert.deepEqual(skipped(), ["b.example", "a.example"]);
+});
+
+test("the skip list keeps the newest 300 sites and reads back only plain site names", async () => {
+  assert.equal(MAX_COOKIE_BLOCK_AUTO_SKIP_SITES, 300);
+  const many = Array.from({ length: MAX_COOKIE_BLOCK_AUTO_SKIP_SITES }, (_, index) => `old${index}.example`);
+  const { blocks, storage, skipped } = setup();
+  storage.data[COOKIE_BLOCK_AUTO_SKIP_KEY] = ["bad site", "*.x.example", 42, null, ...many, "old5.example"];
+  await blocks.unblock("new.example");
+  const list = skipped();
+  assert.equal(list.length, MAX_COOKIE_BLOCK_AUTO_SKIP_SITES);
+  assert.equal(list.at(-1), "new.example");
+  assert.equal(list.includes("old0.example"), false, "the oldest is dropped");
+  assert.ok(list.includes("old1.example") && list.includes("old5.example"));
+  assert.equal(new Set(list).size, list.length, "each site once");
+  assert.ok(list.every((site) => typeof site === "string" && !site.includes(" ") && !site.startsWith("*")));
+
+  // An odd stored value refuses nothing.
+  storage.data[COOKIE_BLOCK_AUTO_SKIP_KEY] = { "x.example": true };
+  assert.equal((await blocks.block("x.example", ["criteo.net"], "auto")).ok, true);
+});
+
 // Review Focus 2: undo is clear plus re-apply. When a re-apply stops half
-// way, the stored sites lose their rules in Chrome; the worker marks it
-// (in memory and session storage) and the next change, or a worker started
-// again, re-applies the stored list before anything else.
+// way, the stored sites lose their rules in Chrome; the worker marks it (in
+// memory and in local storage, which outlives a browser restart as Chrome's
+// rules do) and the next change, or a worker started again, re-applies the
+// stored list before anything else.
 test("a re-apply that stops half way is repaired by the next change and by a worker started again", async () => {
   const context = setup();
-  const { blocks, settings, session, stored } = context;
+  const { blocks, settings, storage, stored } = context;
   await blocks.block("a.example", ["criteo.net"], "button");
   await blocks.block("b.example", ["doubleclick.net"], "button");
   await blocks.block("c.example", ["facebook.net"], "button");
@@ -315,14 +390,14 @@ test("a re-apply that stops half way is repaired by the next change and by a wor
   assert.deepEqual(await blocks.unblock("a.example"), { ok: false, code: "UNBLOCK_FAILED" });
   assert.deepEqual(settings.trace(), ["clear", "set:doubleclick.net@b.example"], "c.example lost its rule");
   assert.deepEqual(Object.keys(stored().sites), ["b.example", "c.example"]);
-  assert.equal(session.data.cookieBlockNeedsResync, true);
+  assert.equal(storage.data.cookieBlockNeedsResync, true);
 
   // Retrying the undo no longer returns early: it re-applies first.
   settings.failSetFor = null;
   settings.calls.length = 0;
   assert.deepEqual(await blocks.unblock("a.example"), { ok: true });
   assert.deepEqual(settings.trace(), ["clear", "set:doubleclick.net@b.example", "set:facebook.net@c.example"]);
-  assert.equal("cookieBlockNeedsResync" in session.data, false);
+  assert.equal("cookieBlockNeedsResync" in storage.data, false);
   settings.calls.length = 0;
   await blocks.stateFor("b.example");
   assert.deepEqual(settings.calls, [], "nothing left to repair");
@@ -332,35 +407,35 @@ test("a re-apply that stops half way is repaired by the next change and by a wor
   settings.failSetFor = "bad-ads.com";
   settings.failClear = true;
   assert.deepEqual(await blocks.block("d.example", ["bad-ads.com"], "button"), { ok: false, code: "BLOCK_FAILED" });
-  assert.equal(session.data.cookieBlockNeedsResync, true);
+  assert.equal(storage.data.cookieBlockNeedsResync, true);
   settings.failSetFor = null;
   assert.deepEqual(await blocks.unblockAll(), { ok: false, code: "UNBLOCK_FAILED" });
   assert.deepEqual(stored(), { sites: {} });
   assert.deepEqual(await blocks.reapplyAll(), { ok: false, code: "REAPPLY_FAILED" });
-  assert.equal(session.data.cookieBlockNeedsResync, true);
+  assert.equal(storage.data.cookieBlockNeedsResync, true);
   settings.failClear = false;
   settings.calls.length = 0;
   assert.equal((await blocks.block("e.example", ["criteo.net"], "button")).ok, true);
   assert.deepEqual(settings.trace(), ["clear", "set:criteo.net@e.example"], "Chrome's leftover rules are cleared first");
-  assert.equal("cookieBlockNeedsResync" in session.data, false);
+  assert.equal("cookieBlockNeedsResync" in storage.data, false);
 
-  // A worker started again finds the mark in session storage and repairs
-  // at start; with no mark it does nothing.
-  session.data.cookieBlockNeedsResync = true;
+  // A worker started again, after a browser restart too, finds the mark in
+  // local storage and repairs at start; with no mark it does nothing.
+  storage.data.cookieBlockNeedsResync = true;
   const restarted = context.restart();
   settings.calls.length = 0;
   assert.deepEqual(await restarted.resyncIfNeeded(), { ok: true, resynced: true });
   assert.deepEqual(settings.trace(), ["clear", "set:criteo.net@e.example"]);
-  assert.equal("cookieBlockNeedsResync" in session.data, false);
+  assert.equal("cookieBlockNeedsResync" in storage.data, false);
   settings.calls.length = 0;
   assert.deepEqual(await context.restart().resyncIfNeeded(), { ok: true, resynced: false });
   assert.deepEqual(settings.calls, []);
 
   // Without the permission the mark waits for it.
-  session.data.cookieBlockNeedsResync = true;
+  storage.data.cookieBlockNeedsResync = true;
   context.revoke();
   assert.deepEqual(await context.restart().resyncIfNeeded(), { ok: false, code: "NO_PERMISSION" });
-  assert.equal(session.data.cookieBlockNeedsResync, true);
+  assert.equal(storage.data.cookieBlockNeedsResync, true);
 });
 
 test("without the permission nothing is set or stored, and removing it clears the stored rules", async () => {
