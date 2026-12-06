@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -293,8 +294,17 @@ function validateArchive(archive, expectedEntries) {
 }
 
 // Run as a script; imported (by the tests) it only exposes the lists and the
-// reference check.
-if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
+// reference check. Node names this module by its real path, so the started
+// path is resolved too: a symlinked start must not skip the packaging.
+function startedDirectly() {
+  try {
+    return import.meta.url === pathToFileURL(realpathSync(process.argv[1] || "")).href;
+  } catch {
+    return false;
+  }
+}
+
+if (startedDirectly()) {
   const { entries, version } = await loadExtensionEntries();
   const archive = createArchive(entries);
   validateArchive(archive, entries);

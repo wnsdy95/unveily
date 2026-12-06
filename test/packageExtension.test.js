@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -152,4 +154,22 @@ test("the packager follows <img src> and CSS url() references, so a missing pict
   assert.equal(BRAND_FILES.length, 100);
   for (const name of BRAND_FILES) assert.ok(EXTENSION_FILES.includes(name), name);
   assert.deepEqual([...EXTENSION_FILES].sort(), [...EXTENSION_FILES]);
+});
+
+// Run through a symlink (as some npm setups do), the packager must still
+// package and verify, not exit quietly as if it had been imported.
+test("the packager runs when started through a symlinked path", () => {
+  runPackager();
+  const directory = mkdtempSync(join(tmpdir(), "unveily-package-link-"));
+  try {
+    const link = join(directory, "package-extension.mjs");
+    symlinkSync(fileURLToPath(packageScript), link);
+    const output = execFileSync(process.execPath, [link, "--verify"], {
+      cwd: fileURLToPath(repositoryRoot),
+      encoding: "utf8"
+    });
+    assert.match(output, new RegExp(`Verified .*unveily-${packageJson.version.replaceAll(".", "\\.")}\\.zip`));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
 });
