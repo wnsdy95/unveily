@@ -35,6 +35,36 @@
   const MAX_CONSENT_SCAN_STYLES = 8_000;
   const MAX_CONSENT_SCAN_TIME_MS = 50;
   const CONSENT_ATTRIBUTE_WATCH_MS = 30000;
+  // Consent management platforms, matched by iframe src host (registrable
+  // domain or subdomain). Content scripts cannot import modules, so this list
+  // is duplicated from CONSENT_FRAMEWORK_HOSTS in behavior.js and in the popup
+  // fallback; test/popupFallbackRuntime.test.js keeps all three equal.
+  const CMP_FRAME_HOSTS = [
+    ["privacy-mgmt.com", "Sourcepoint"],
+    ["sp-prod.net", "Sourcepoint"],
+    ["cookielaw.org", "OneTrust"],
+    ["onetrust.com", "OneTrust"],
+    ["cookiebot.com", "Cookiebot"],
+    ["privacy-center.org", "Didomi"],
+    ["quantcast.mgr.consensu.org", "Quantcast"],
+    ["trustarc.com", "TrustArc"]
+  ];
+  const MAX_CMP_FRAME_SCAN = 50;
+  const MAX_CMP_FRAMES = 4;
+  // Links to the site's own documents (design §5). Collected raw here and
+  // ranked by rankDocumentLinks (src/documentLinks.js) in the popup. The popup
+  // fallback duplicates this collection; test/contentTextPrivacyRuntime.test.js
+  // keeps both equal.
+  const MAX_DOCUMENT_LINK_NODES = 20000;
+  const MAX_DOCUMENT_LINK_ANCHORS = 200;
+  const MAX_DOCUMENT_LINK_TAIL_ANCHORS = 120;
+  const MAX_DOCUMENT_LINK_TEXT_NODES = 48;
+  const MAX_DOCUMENT_LINK_TEXT_LENGTH = 200;
+  const MAX_DOCUMENT_LINK_HREF_LENGTH = 2048;
+  const MAX_DOCUMENT_LINK_FOOTER_ANCESTORS = 32;
+  const MAX_DOCUMENT_LINK_FOOTER_NAME_LENGTH = 300;
+  const MAX_PAGE_LANGUAGE_LENGTH = 35;
+  const MAX_REMEMBERED_CONSENT_CONTAINERS = 8;
   const CONSENT_CANDIDATE_SELECTOR = [
     "[role='dialog']",
     "dialog",
@@ -123,6 +153,10 @@
   let consentDetectedAt = null;
   let consentChoiceAt = null;
   let consentChoice = null;
+  // Ruling R23: banners seen during this page load, kept after they leave the
+  // page so a choice made before the popup opened is still judged.
+  let rememberedConsentContainers = new Map();
+  let seenCmpFrames = [];
   let detectedConsentContainer = null;
   let consentPresenceObserver = null;
   let consentPresenceTimer = null;
@@ -447,7 +481,9 @@
     }
     const result = Object.freeze({
       text: normalizeText(chunks.join("")),
-      complete: !node && !textTruncated && domWorkAvailable(context)
+      complete: !node && !textTruncated && domWorkAvailable(context),
+      // The character limit (not the node or time budget) cut the text.
+      truncated: textTruncated || Boolean(node && length >= maxLength)
     });
     rememberTextResult(context, root, maxLength, maxVisited, result);
     return result;
@@ -489,6 +525,10 @@
   }
 
   function getBestReadableText(context = explicitScanContext()) {
+    return getBestReadableTextResult(context).text;
+  }
+
+  function getBestReadableTextResult(context = explicitScanContext()) {
     const candidates = boundedElements(
       document,
       "main, article, section, [role='main'], body",
@@ -502,13 +542,14 @@
 
     const bestCandidate = candidates[0];
     const best = bestCandidate?.element || document.body;
-    if (bestCandidate?.textResult.complete) return bestCandidate.textResult.text;
-    return boundedText(
+    if (bestCandidate?.textResult.complete) return { text: bestCandidate.textResult.text, truncated: false };
+    const result = boundedTextResult(
       best || document.documentElement,
       MAX_POLICY_GATE_TEXT_LENGTH,
       MAX_TEXT_NODES_VISITED,
       context
     );
+    return { text: result.text, truncated: result.truncated === true };
   }
 
   function getLabelText(input, context) {
@@ -597,6 +638,66 @@
     }
   }
 
+  function buildConsentItem(element, context) {
+    const text = boundedText(element, 3001, MAX_CONTAINER_NODES_VISITED, context);
+    const item = {
+      text: text.slice(0, 600),
+      buttons: getConsentButtons(element, context),
+      toggles: getConsentToggles(element, context)
+    };
+    return item.text || item.buttons.length || item.toggles.length ? item : null;
+  }
+
+  function consentItemKey(item) {
+    return `${item.text.slice(0, 80)}|${item.buttons.join("|")}`;
+  }
+
+  function rememberConsentItem(item) {
+    const key = consentItemKey(item);
+    rememberedConsentContainers.delete(key);
+    rememberedConsentContainers.set(key, item);
+    while (rememberedConsentContainers.size > MAX_REMEMBERED_CONSENT_CONTAINERS) {
+      for (const oldest of rememberedConsentContainers.keys()) {
+        rememberedConsentContainers.delete(oldest);
+        break;
+      }
+    }
+  }
+
+  function cmpNameForFrame(frame) {
+    const label = `${frame.getAttribute("id") || frame.id || ""} ${frame.getAttribute("name") || ""}`
+      .slice(0, 200)
+      .toLowerCase();
+    if (label.includes("sp_message_iframe")) return "Sourcepoint";
+    let host = "";
+    try {
+      host = new URL(String(frame.getAttribute("src") || "").slice(0, 2048), location.href).hostname
+        .toLowerCase()
+        .replace(/\.$/, "");
+    } catch {
+      return "";
+    }
+    for (const [domain, name] of CMP_FRAME_HOSTS) {
+      if (host === domain || host.endsWith(`.${domain}`)) return name;
+    }
+    return "";
+  }
+
+  // Banners drawn inside a CMP's iframe are invisible to the DOM scan above, so
+  // the iframe itself is the signal: a visible, non-empty frame from a known CMP.
+  function getCmpFrames(context) {
+    const frames = boundedElements(document, "iframe", MAX_CMP_FRAME_SCAN, MAX_DOM_NODES_VISITED, context);
+    for (const frame of frames) {
+      if (seenCmpFrames.length >= MAX_CMP_FRAMES) break;
+      const name = cmpNameForFrame(frame);
+      if (!name || seenCmpFrames.includes(name) || !isVisible(frame, context)) continue;
+      const rect = frame.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) continue;
+      seenCmpFrames.push(name);
+    }
+    return seenCmpFrames.slice(0, MAX_CMP_FRAMES);
+  }
+
   function getConsentSnapshot(context = consentScanContext()) {
     const containers = [];
     const candidates = boundedElements(
@@ -612,32 +713,160 @@
     } else if (detectedConsentContainer && !detectedConsentContainer.isConnected) {
       detectedConsentContainer = null;
     }
+    const liveKeys = new Set();
     for (const element of candidates) {
       if (!isVisible(element, context) || !looksLikeConsentElement(element, context)) continue;
-      const text = boundedText(element, 3001, MAX_CONTAINER_NODES_VISITED, context);
-      const item = {
-        text: text.slice(0, 600),
-        buttons: getConsentButtons(element, context),
-        toggles: getConsentToggles(element, context)
-      };
-      if (item.text || item.buttons.length || item.toggles.length) containers.push(item);
+      const item = buildConsentItem(element, context);
+      if (item) {
+        containers.push(item);
+        liveKeys.add(consentItemKey(item));
+        rememberConsentItem(item);
+      }
       if (!detectedConsentContainer) detectedConsentContainer = element;
       if (containers.length >= 8) break;
     }
+    for (const [key, item] of rememberedConsentContainers) {
+      if (containers.length >= 8) break;
+      if (!liveKeys.has(key)) containers.push({ ...item, hidden: true });
+    }
 
-    if (containers.length > 0 && !consentDetectedAt) {
+    const cmpFrames = getCmpFrames(context);
+    if ((containers.length > 0 || cmpFrames.length > 0) && !consentDetectedAt) {
       consentDetectedAt = new Date().toISOString();
       stopConsentPresenceObservation();
     }
 
     return {
-      detected: Boolean(consentDetectedAt || containers.length > 0),
+      detected: Boolean(consentDetectedAt || containers.length > 0 || cmpFrames.length > 0),
       detectedAt: consentDetectedAt,
       choiceAt: consentChoice?.at || consentChoiceAt,
       choiceKind: consentChoice?.kind || null,
       choice: consentChoice,
-      containers
+      containers,
+      cmpFrames
     };
+  }
+
+  function documentLinkText(anchor) {
+    let text = "";
+    try {
+      const walker = document.createTreeWalker(anchor, NodeFilter.SHOW_ALL);
+      let node = walker.nextNode();
+      for (
+        let visited = 0;
+        node && visited < MAX_DOCUMENT_LINK_TEXT_NODES && text.length < MAX_DOCUMENT_LINK_TEXT_LENGTH;
+        visited += 1
+      ) {
+        if (node.nodeType === 3 && !BLOCKED_TAGS.has(node.parentElement?.tagName)) {
+          text += ` ${String(node.nodeValue || "").slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH)}`;
+        } else if (node.nodeType === 1 && node.tagName === "IMG") {
+          // Image links name the document in their alt text.
+          text += ` ${String(node.getAttribute("alt") || "").slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH)}`;
+        }
+        node = walker.nextNode();
+      }
+      if (!text.trim()) {
+        text = String(anchor.getAttribute("aria-label") || anchor.getAttribute("title") || "").slice(
+          0,
+          MAX_DOCUMENT_LINK_TEXT_LENGTH
+        );
+      }
+    } catch {
+      return "";
+    }
+    return text.replace(/\s+/g, " ").trim().slice(0, MAX_DOCUMENT_LINK_TEXT_LENGTH);
+  }
+
+  // <footer>, [role=contentinfo], or a div footer named like #footer,
+  // .footer-wrap, #ft or .foot_area.
+  function isDocumentFooter(element) {
+    if (element.tagName === "FOOTER" || element.getAttribute("role") === "contentinfo") return true;
+    const names = `${element.getAttribute("id") || ""} ${element.getAttribute("class") || ""}`
+      .slice(0, MAX_DOCUMENT_LINK_FOOTER_NAME_LENGTH)
+      .toLowerCase()
+      .split(/\s+/);
+    return names.some(
+      (name) =>
+        name.includes("footer") ||
+        name === "foot" ||
+        name === "ft" ||
+        name.startsWith("foot-") ||
+        name.startsWith("foot_") ||
+        name.startsWith("ft-") ||
+        name.startsWith("ft_")
+    );
+  }
+
+  // Ancestor answers are remembered per walk, so the check costs about one
+  // step per element however many links share a footer.
+  function insideDocumentFooter(element, footerCache) {
+    const path = [];
+    let current = element?.parentElement;
+    let inside = null;
+    for (let depth = 0; current && depth < MAX_DOCUMENT_LINK_FOOTER_ANCESTORS; depth += 1) {
+      if (footerCache.has(current)) {
+        inside = footerCache.get(current);
+        break;
+      }
+      path.push(current);
+      if (isDocumentFooter(current)) {
+        inside = true;
+        break;
+      }
+      current = current.parentElement;
+    }
+    if (inside === null && !current) inside = false;
+    if (inside !== null) for (const ancestor of path) footerCache.set(ancestor, inside);
+    return inside === true;
+  }
+
+  // The links at the end of the page, where sites put their privacy policy
+  // and terms: up to MAX_DOCUMENT_LINK_ANCHORS kept links, every footer link
+  // plus the last MAX_DOCUMENT_LINK_TAIL_ANCHORS outside a footer.
+  function getDocumentLinkCandidates() {
+    const candidates = [];
+    try {
+      const root = document.body || document.documentElement;
+      if (!root) return candidates;
+      // Walk backwards from the end of the page, where footers sit, with a
+      // fixed node budget instead of matching the whole document. Only kept
+      // links count toward MAX_DOCUMENT_LINK_ANCHORS, so a long menu after the
+      // footer cannot use up the budget before the footer is reached.
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      const footerCache = new Map();
+      let visited = 0;
+      while (visited < MAX_DOCUMENT_LINK_NODES && walker.lastChild()) visited += 1;
+      let tailAnchors = 0;
+      for (
+        let node = walker.currentNode;
+        node && node !== root && visited < MAX_DOCUMENT_LINK_NODES && candidates.length < MAX_DOCUMENT_LINK_ANCHORS;
+        node = walker.previousNode()
+      ) {
+        visited += 1;
+        if (node.nodeType !== 1 || node.tagName !== "A") continue;
+        const href = typeof node.href === "string" ? node.href : "";
+        if (!href || href.length > MAX_DOCUMENT_LINK_HREF_LENGTH) continue;
+        const inFooter = insideDocumentFooter(node, footerCache);
+        if (!inFooter) {
+          if (tailAnchors >= MAX_DOCUMENT_LINK_TAIL_ANCHORS) continue;
+          tailAnchors += 1;
+        }
+        candidates.push({ href, text: documentLinkText(node), inFooter });
+      }
+    } catch {
+      // Keep the candidates collected so far.
+    }
+    return candidates.reverse();
+  }
+
+  // Ruling R18: the page's own declared language, not the browser's.
+  function pageLanguage() {
+    try {
+      const lang = document.documentElement?.lang;
+      return typeof lang === "string" ? lang.trim().slice(0, MAX_PAGE_LANGUAGE_LENGTH) : "";
+    } catch {
+      return "";
+    }
   }
 
   function getJurisdictionSignals() {
@@ -695,6 +924,8 @@
     const at = new Date().toISOString();
     if (!consentDetectedAt) consentDetectedAt = at;
     detectedConsentContainer = container;
+    const clicked = buildConsentItem(container, context);
+    if (clicked) rememberConsentItem(clicked);
     stopConsentPresenceObservation();
     consentChoiceAt = at;
     consentChoice = {
@@ -764,6 +995,8 @@
     }
     if (detectedContainer) {
       detectedConsentContainer = detectedContainer;
+      const seen = buildConsentItem(detectedContainer, context);
+      if (seen) rememberConsentItem(seen);
       consentDetectedAt = new Date().toISOString();
       stopConsentPresenceObservation();
     }
@@ -874,6 +1107,86 @@
         id: String(input.id || "").slice(0, 160)
       }))
       .slice(0, 20);
+  }
+
+  // Audit runners drive consent banners with real pointer input, so they need
+  // to know where each choice control is. Classification stays here so the
+  // runner and the extension agree on what counts as accept or reject.
+  function locateConsentControls(focusKind) {
+    const context = consentScanContext();
+    const candidates = boundedElements(
+      document,
+      CONSENT_CANDIDATE_SELECTOR,
+      MAX_CONSENT_CANDIDATES,
+      MAX_DOM_NODES_VISITED,
+      context
+    );
+    if (detectedConsentContainer?.isConnected && !candidates.includes(detectedConsentContainer)) {
+      candidates.unshift(detectedConsentContainer);
+    }
+    const seen = new Set();
+    const controls = [];
+    let containerCount = 0;
+    for (const container of candidates) {
+      if (containerCount >= 8 || controls.length >= 16) break;
+      if (!isVisible(container, context) || !looksLikeConsentElement(container, context)) continue;
+      containerCount += 1;
+      for (const control of boundedElements(
+        container,
+        "button, [role='button'], a",
+        100,
+        MAX_CONTAINER_NODES_VISITED,
+        context
+      )) {
+        if (controls.length >= 16) break;
+        if (seen.has(control) || !isVisible(control, context)) continue;
+        seen.add(control);
+        const kind = consentChoiceKind(control, context);
+        if (kind) controls.push({ element: control, kind });
+      }
+    }
+    const focused = controls.find((control) => control.kind === focusKind);
+    try {
+      focused?.element.scrollIntoView({ block: "center", inline: "center" });
+    } catch {
+      // Measuring without scrolling still gives the runner a usable answer.
+    }
+    return controls.map(({ element, kind }) => {
+      const rect = consentControlRect(element);
+      return {
+        kind,
+        text: normalizeText(boundedText(element, 240, 200, context)).slice(0, 240),
+        rect,
+        hit: consentControlHit(element, rect)
+      };
+    });
+  }
+
+  function consentControlRect(element) {
+    const finite = (value) => (Number.isFinite(value) ? value : 0);
+    try {
+      const rect = element.getBoundingClientRect();
+      return {
+        x: finite(rect.x ?? rect.left),
+        y: finite(rect.y ?? rect.top),
+        width: finite(rect.width),
+        height: finite(rect.height)
+      };
+    } catch {
+      return { x: 0, y: 0, width: 0, height: 0 };
+    }
+  }
+
+  function consentControlHit(element, rect) {
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    try {
+      const root = element.getRootNode?.();
+      const scope = typeof root?.elementFromPoint === "function" ? root : document;
+      const target = scope.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return Boolean(target && (target === element || element.contains(target)));
+    } catch {
+      return false;
+    }
   }
 
   function riskScanFingerprint(text) {
@@ -1103,6 +1416,8 @@
     consentChoiceAt = null;
     consentChoice = null;
     detectedConsentContainer = null;
+    rememberedConsentContainers = new Map();
+    seenCmpFrames = [];
   }
 
   function handleObservationPageHide(event) {
@@ -1143,6 +1458,8 @@
       consentChoiceAt = null;
       consentChoice = null;
       detectedConsentContainer = null;
+      rememberedConsentContainers = new Map();
+      seenCmpFrames = [];
       startConsentPresenceObservation();
       sendResponse({ ok: true });
       return false;
@@ -1173,16 +1490,24 @@
       return false;
     }
 
+    if (message?.type === "LOCATE_CONSENT_CONTROLS") {
+      sendResponse({ ok: true, controls: locateConsentControls(message.focusKind) });
+      return false;
+    }
+
     if (message?.type !== "GET_PAGE_TEXT") return false;
 
     const textContext = explicitScanContext();
     const formContext = explicitScanContext();
     const consentContext = consentScanContext();
-    const text = getBestReadableText(textContext);
+    const readable = getBestReadableTextResult(textContext);
     sendResponse({
       title: String(document.title || "").slice(0, 512),
       url: boundedPageUrl(),
-      text: text.slice(0, 120000),
+      text: readable.text.slice(0, 120000),
+      textTruncated: readable.truncated || readable.text.length > 120000,
+      lang: pageLanguage(),
+      documentLinkCandidates: getDocumentLinkCandidates(),
       forms: {
         fields: getFormFields(formContext)
       },

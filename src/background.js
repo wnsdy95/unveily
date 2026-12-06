@@ -1,4 +1,4 @@
-import { MAX_POLICY_ANALYSIS_CHARS, analyzePolicy } from "./analyzer.js";
+import { MAX_POLICY_ANALYSIS_CHARS, analyzePolicy, policySectionTitle, riskTitle } from "./analyzer.js";
 import {
   POLICY_SNAPSHOTS_KEY,
   comparePolicySnapshot,
@@ -8,6 +8,7 @@ import {
   loadPolicySnapshots,
   normalizePolicyUrl,
   normalizePolicyText,
+  rebaselinePolicySnapshot,
   recordPolicyCheckResults,
   savePolicySnapshot,
   sanitizeNotificationDedupe,
@@ -16,10 +17,11 @@ import {
 import {
   buildPolicyChangeDedupeKey,
   buildPolicyChangeNotification,
-  extractPolicyTextFromHtml,
+  extractPolicyDocumentFromHtml,
   shouldNotifyPolicyChange
 } from "./policyMonitor.js";
 import {
+  OBSERVATION_SNAPSHOT_LABEL_KEYS,
   documentUrlFingerprint,
   cookieIdentity,
   fetchPolicyDocument,
@@ -37,7 +39,7 @@ import {
   validateRuntimeMessage
 } from "./backgroundSecurity.js";
 import { getLocalePreference, setLocalePreference, t } from "./i18n.js";
-import { createCompanionState } from "./companionRuntime.js";
+import { companionOverlayLabels, createCompanionState } from "./companionRuntime.js";
 import {
   COMPANION_OVERLAY_ENABLED_KEY,
   companionStorageUnavailableResponse,
@@ -54,15 +56,8 @@ import {
   normalizeObservationSettings
 } from "./observationSettings.js";
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
-import { riskColorForScore } from "./riskColor.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
-import {
-  ANALYSIS_MODE_PREFERENCE_KEY,
-  DEFAULT_ANALYSIS_MODE,
-  loadAnalysisModePreference,
-  normalizeAnalysisModePreference,
-  saveAnalysisModePreference
-} from "./analysisModePreference.js";
+import { createSiteDocumentFetcher } from "./siteDocuments.js";
 
 const MAX_REQUESTS_PER_TAB = 300;
 const MAX_COOKIES_PER_TAB = 120;
@@ -114,7 +109,13 @@ const NOTIFIED_POLICY_CHANGES_KEY = "notifiedPolicyChanges";
 const POLICY_CHECK_INTERVAL_MINUTES = 360;
 const POLICY_CHECK_INTERVAL_MS = POLICY_CHECK_INTERVAL_MINUTES * 60 * 1000;
 const EXPLICIT_INDICATOR_PRIORITY_MS = 5 * 60 * 1000;
-const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page", "popup-cookie"]);
+// Page and document titles handed to the analyzer, as the site-document fetch bounds them.
+const MAX_DOCUMENT_TITLE_CHARS = 512;
+const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page"]);
+// The site's own privacy policy and terms, fetched for the popup (design §5).
+const siteDocuments = createSiteDocumentFetcher({
+  currentTopDocument: (tabId) => getCurrentTabDocument(tabId)
+});
 const RISK_LEVELS = new Set(["unknown", "analyzing", "low", "medium", "high"]);
 let persistTimer = null;
 let persistInFlight = null;
@@ -146,8 +147,6 @@ let observationMatcher = createObservationMatcher(observationSettings);
 let observationRuntimeState = "initializing";
 let localStorageTrustedContextsOnly = false;
 let companionOverlayEnabled = false;
-let analysisModePreference = DEFAULT_ANALYSIS_MODE;
-let analysisModePreferenceWrite = Promise.resolve();
 const companionOverlayGenerationReady = reserveCompanionOverlayGeneration(
   chrome.storage.session
 ).catch(() => null);
@@ -168,6 +167,17 @@ function applyObservationSettings(value) {
   observationSettings = normalizeObservationSettings(value);
   observationMatcher = createObservationMatcher(observationSettings);
   return observationSettings;
+}
+
+// Ruling R41: a site the user left out in settings gets no page badge at all,
+// not even the popup's verdict. Pausing watching everywhere is not leaving a
+// site out: the badge may then still show the popup's in-memory verdict.
+function companionExcludedUrl(url) {
+  try {
+    return observationSettings.excludedOrigins.includes(new URL(url).origin);
+  } catch {
+    return false;
+  }
 }
 
 function observationRuntimeIsStarting() {
@@ -503,6 +513,9 @@ async function processCapturedRequestAfterInitialization(event) {
     const current = tabSessions.get(event.tabId);
     if (current && event.sequence < current.startedSequence) return;
     const backup = currentPendingMainBackup(event.tabId);
+    // event.request.url is already reduced and is reduced again below. The
+    // reduction is idempotent, so these keys equal the commit's key reduced
+    // once from Chrome's address (ruling R40); the fingerprint is the raw one.
     const session = rotateTabObservation(event.tabId, event.request.url, event.documentId, {
       documentFingerprint: event.documentFingerprint,
       startedAt: event.timeStamp,
@@ -708,9 +721,11 @@ function knownFrameDocumentIds(tabId) {
   ]);
 }
 
+// A first install opens the welcome page (how to use unveily and what it
+// looks at); an update or a reload opens nothing.
 chrome.runtime.onInstalled.addListener((details) => {
   if (details?.reason === "install") {
-    const opening = chrome.runtime.openOptionsPage?.();
+    const opening = chrome.tabs.create?.({ url: chrome.runtime.getURL("src/welcome.html") });
     opening?.catch?.(() => {});
   }
   void reconcilePolicyCheckSchedule();
@@ -1363,7 +1378,11 @@ function rememberCookieChange(tabId, changeInfo, options = {}) {
       maxRecords: MAX_COOKIES_PER_TAB,
       firstSetObservedAt: causalFirstSetObservedAt,
       lastSetObservedAt: causalLastSetObservedAt,
-      deletedAt: causalDeletedAt
+      deletedAt: causalDeletedAt,
+      // A cookies.onChanged event in this session: the site set or changed it
+      // now. rotateTabObservation clears tabCookies, so the flag never
+      // outlives the session.
+      changedThisSession: true
     })
   );
   scheduleObservationStatePersist(tabId);
@@ -1574,7 +1593,8 @@ function sanitizeStoredSnapshot(snapshot) {
   if (!Number.isFinite(createdAt)) return null;
   return {
     id: typeof snapshot.id === "string" ? snapshot.id.slice(0, 120) : `${createdAt}`,
-    label: typeof snapshot.label === "string" ? snapshot.label.slice(0, 120) : "",
+    // Saved before label keys: their text was always the popup's "user" label.
+    labelKey: OBSERVATION_SNAPSHOT_LABEL_KEYS.has(snapshot.labelKey) ? snapshot.labelKey : "snapshotLabelUser",
     createdAt,
     requestCount: Math.max(0, Math.min(MAX_REQUESTS_PER_TAB, Number(snapshot.requestCount) || 0)),
     cookieCount: Math.max(0, Math.min(MAX_COOKIES_PER_TAB, Number(snapshot.cookieCount) || 0))
@@ -2279,7 +2299,6 @@ async function initializeObservationRuntime() {
     // cannot be hidden from content scripts. Explicit page analysis remains available.
     applyObservationSettings({ enabled: false });
     companionOverlayEnabled = false;
-    analysisModePreference = DEFAULT_ANALYSIS_MODE;
     observationRuntimeState = "paused";
     pendingInitializationRequests.length = 0;
     initializationNavigationTabs.clear();
@@ -2302,13 +2321,6 @@ async function initializeObservationRuntime() {
       loadCompanionOverlayEnabled(chrome.storage.local).then((enabled) => {
         companionOverlayEnabled = enabled;
       }),
-      loadAnalysisModePreference()
-        .then((mode) => {
-          analysisModePreference = normalizeAnalysisModePreference(mode);
-        })
-        .catch(() => {
-          analysisModePreference = DEFAULT_ANALYSIS_MODE;
-        }),
       getLocalePreference()
     ]);
     await hydrateObservationState();
@@ -2351,7 +2363,11 @@ const companionOverlayRuntime = createCompanionOverlayRuntime({
   chrome,
   getState: getCompanionState,
   createUnknownState: () => createCompanionState({}, "unknown"),
+  // The badge's words come from this worker's t(), which follows the language
+  // chosen in unveily; the content script would only know Chrome's.
+  getLabels: (state) => companionOverlayLabels(state, t),
   isEnabled: () => companionOverlayEnabled,
+  isShownOnTab: (tab) => !companionExcludedUrl(tab?.url),
   generationReady: companionOverlayGenerationReady
 });
 
@@ -2399,24 +2415,25 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
       void companionOverlayRuntime.broadcast();
     }
   }
-  if (changes[ANALYSIS_MODE_PREFERENCE_KEY]) {
-    analysisModePreference = normalizeAnalysisModePreference(
-      changes[ANALYSIS_MODE_PREFERENCE_KEY].newValue
-    );
-  }
   if (changes.uiLocaleOverride) {
-    void setLocalePreference(changes.uiLocaleOverride.newValue);
+    // Open pages get the badge's words again, in the new language.
+    void setLocalePreference(changes.uiLocaleOverride.newValue).then(() => {
+      if (companionOverlayEnabled) return companionOverlayRuntime.broadcast();
+      return undefined;
+    });
   }
 });
 
-function createSnapshot(tabId, label = t("snapshotBaseline")) {
+// A saved state is named by an i18n key (rendered with t() when shown), so it
+// never replays the language it was saved in.
+function createSnapshot(tabId, labelKey = "snapshotLabelBaseline") {
   if (!ensureObservation(tabId)) return null;
   if (!touchSession(tabId)) return null;
   const requests = tabRequests.get(tabId) || [];
   const cookies = tabCookies.get(tabId) || [];
   const snapshot = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    label,
+    labelKey: OBSERVATION_SNAPSHOT_LABEL_KEYS.has(labelKey) ? labelKey : "snapshotLabelBaseline",
     createdAt: Date.now(),
     requestCount: requests.length,
     cookieCount: cookies.filter((cookie) => !cookie.removed).length
@@ -2444,7 +2461,6 @@ function createRiskIndicator(indicator = {}) {
   return {
     level: normalizeRiskLevel(indicator.level),
     score: Number.isFinite(indicator.score) ? Math.max(0, Math.min(100, Math.round(indicator.score))) : null,
-    label: typeof indicator.label === "string" ? indicator.label.slice(0, 240) : "",
     source: typeof indicator.source === "string" ? indicator.source.slice(0, 40) : "unknown",
     title: "",
     url: normalizedUrl?.url || "",
@@ -2465,6 +2481,10 @@ async function getCompanionState(tabId) {
   const normalized = sanitizeNetworkUrl(tab?.url);
   if (!normalized) return createCompanionState({}, "unsupported");
 
+  if (companionExcludedUrl(tab.url)) {
+    tabTransientCompanionStates.delete(tabId);
+    return createCompanionState({}, "excluded");
+  }
   const fingerprint = documentUrlFingerprint(tab.url);
   const transient = tabTransientCompanionStates.get(tabId);
   if (transient?.documentFingerprint === fingerprint) return transient.state;
@@ -2485,16 +2505,14 @@ function createRiskIndicatorFromPolicy(policyAnalysis, metadata = {}) {
     return createRiskIndicator({
       ...metadata,
       level: "unknown",
-      score: null,
-      label: policyAnalysis?.message || ""
+      score: null
     });
   }
 
   return createRiskIndicator({
     ...metadata,
     level: policyAnalysis.level,
-    score: policyAnalysis.score,
-    label: policyAnalysis.levelLabel || policyAnalysis.level
+    score: policyAnalysis.score
   });
 }
 
@@ -2507,14 +2525,24 @@ function rememberRiskIndicator(tabId, indicator) {
   return normalized;
 }
 
+// Toolbar badge (design §7): one fixed word and colour per verdict level.
+// "?" means a verdict found too little to judge; a page nobody has judged
+// yet (a fresh navigation, an automatic scan of an ordinary page) shows none.
+const BADGE_BY_LEVEL = Object.freeze({
+  analyzing: Object.freeze({ text: "…", color: "#667085" }),
+  low: Object.freeze({ text: "OK", color: "#039855" }),
+  medium: Object.freeze({ text: "!", color: "#dc6803" }),
+  high: Object.freeze({ text: "!!", color: "#d92d20" }),
+  unknown: Object.freeze({ text: "?", color: "#667085" })
+});
+const UNJUDGED_INDICATOR_SOURCES = new Set(["navigation", "page-scan", "unknown"]);
+
 function badgePresentation(indicator = {}) {
   const level = normalizeRiskLevel(indicator.level);
-  const scoreColor = riskColorForScore(indicator.score);
-  if (level === "analyzing") return { text: "…", color: "#667085" };
-  if (level === "low") return { text: "L", color: scoreColor || "#039855" };
-  if (level === "medium") return { text: "!", color: scoreColor || "#dc6803" };
-  if (level === "high") return { text: "H", color: scoreColor || "#d92d20" };
-  return { text: "", color: "#667085" };
+  if (level === "unknown" && UNJUDGED_INDICATOR_SOURCES.has(indicator.source)) {
+    return { text: "", color: BADGE_BY_LEVEL.unknown.color };
+  }
+  return BADGE_BY_LEVEL[level] || { text: "", color: BADGE_BY_LEVEL.unknown.color };
 }
 
 function updateActionBadge(tabId, indicator) {
@@ -2562,8 +2590,10 @@ function publishRiskIndicator(tabId, indicator) {
 function publishTransientRiskIndicator(tabId, indicator) {
   if (!Number.isInteger(tabId) || tabId < 0) return null;
   const normalized = createRiskIndicator(indicator);
-  const documentFingerprint = documentUrlFingerprint(normalized.url);
-  if (documentFingerprint) {
+  // The tab's own address names its document: getCompanionState compares this
+  // with the fingerprint of tab.url, never of the reduced address.
+  const documentFingerprint = documentUrlFingerprint(indicator?.url);
+  if (documentFingerprint && !companionExcludedUrl(indicator?.url)) {
     tabTransientCompanionStates.set(tabId, {
       documentFingerprint,
       state: createCompanionState(normalized)
@@ -2578,15 +2608,34 @@ async function getCurrentTabDocument(tabId) {
   return companionOverlayRuntime.currentTopDocument(tabId);
 }
 
-function extractFetchedPolicyText(document) {
+// A fetched document's text and its own name (the <title>, or a leading
+// heading that names the document); plain text has no name.
+function extractFetchedPolicyDocument(document) {
   const mimeType = String(document.contentType || "").split(";", 1)[0].trim().toLowerCase();
   return mimeType === "text/plain"
-    ? normalizePolicyText(document.text)
-    : extractPolicyTextFromHtml(document.text);
+    ? { text: normalizePolicyText(document.text), title: "" }
+    : extractPolicyDocumentFromHtml(document.text);
 }
 
 function boundedFetchedPolicyAnalysisText(text) {
   return String(text || "").slice(0, MAX_POLICY_ANALYSIS_CHARS);
+}
+
+// A page or document title as the analyzer sees it: a bounded string.
+function boundedDocumentTitle(...titles) {
+  const title = titles.find((candidate) => typeof candidate === "string" && candidate.trim());
+  return title ? title.slice(0, MAX_DOCUMENT_TITLE_CHARS) : "";
+}
+
+// Ruling R14: the title tells terms from a privacy policy, so a document
+// named only by its title is judged by the right rules. A watched document
+// passes the kind it was saved as, which decides over the title (ruling R39).
+function analyzeFetchedPolicyText(text, title = "", kind = "") {
+  return analyzePolicy(boundedFetchedPolicyAnalysisText(text), {
+    title: boundedDocumentTitle(title),
+    truncated: String(text || "").length > MAX_POLICY_ANALYSIS_CHARS,
+    kind
+  });
 }
 
 async function getMatchingPolicySaveContext(tabId, documentId, policyUrl) {
@@ -2740,31 +2789,6 @@ function ensureContentSenderSession(sender) {
   return touchSession(tabId) ? current : null;
 }
 
-function analysisModeStorageUnavailableResponse() {
-  return {
-    ok: false,
-    mode: DEFAULT_ANALYSIS_MODE,
-    code: "STORAGE_ISOLATION_UNAVAILABLE",
-    error: "Trusted local storage access is unavailable"
-  };
-}
-
-function queueAnalysisModePreferenceWrite(mode) {
-  const normalizedMode = normalizeAnalysisModePreference(mode);
-  const operation = analysisModePreferenceWrite.then(async () => {
-    const savedMode = await saveAnalysisModePreference(normalizedMode);
-    analysisModePreference = normalizeAnalysisModePreference(savedMode);
-    return analysisModePreference;
-  });
-  analysisModePreferenceWrite = operation.catch(() => undefined);
-  return operation;
-}
-
-async function currentAnalysisModePreference() {
-  await analysisModePreferenceWrite;
-  return normalizeAnalysisModePreference(analysisModePreference);
-}
-
 async function handleRuntimeMessage(message, sender, validation) {
   await observationStateReady;
 
@@ -2780,10 +2804,14 @@ async function handleRuntimeMessage(message, sender, validation) {
     const snapshot = await companionOverlayRuntime.snapshot(validation.tabId);
     return {
       ok: true,
-      enabled: localStorageTrustedContextsOnly && companionOverlayEnabled,
+      enabled:
+        localStorageTrustedContextsOnly &&
+        companionOverlayEnabled &&
+        !companionExcludedUrl(context.tab?.url),
       generation: snapshot.generation,
       revision: snapshot.revision,
-      state: snapshot.state
+      state: snapshot.state,
+      labels: snapshot.labels
     };
   }
 
@@ -2810,29 +2838,6 @@ async function handleRuntimeMessage(message, sender, validation) {
     companionOverlayEnabled = nextEnabled;
     if (changed) await companionOverlayRuntime.broadcast();
     return { ok: true, enabled: companionOverlayEnabled };
-  }
-
-  if (message?.type === "GET_ANALYSIS_MODE_PREFERENCE") {
-    if (!localStorageTrustedContextsOnly) return analysisModeStorageUnavailableResponse();
-    return {
-      ok: true,
-      mode: await currentAnalysisModePreference()
-    };
-  }
-
-  if (message?.type === "SET_ANALYSIS_MODE_PREFERENCE") {
-    if (!localStorageTrustedContextsOnly) return analysisModeStorageUnavailableResponse();
-    try {
-      const mode = await queueAnalysisModePreferenceWrite(message.mode);
-      return { ok: true, mode };
-    } catch {
-      return {
-        ok: false,
-        mode: await currentAnalysisModePreference(),
-        code: "STORAGE_FAILED",
-        error: "Analysis mode preference could not be saved"
-      };
-    }
   }
 
   if (message?.type === "GET_OBSERVATION_SETTINGS") {
@@ -2905,7 +2910,7 @@ async function handleRuntimeMessage(message, sender, validation) {
     }
     const tab = syncTabObservationFromContext(validation.tabId, context);
     if (!tab) return { ok: false, error: "Observation is disabled for this tab" };
-    const snapshot = createSnapshot(validation.tabId, message.label || t("snapshotBaseline"));
+    const snapshot = createSnapshot(validation.tabId, message.labelKey);
     return { ok: Boolean(snapshot), snapshot, snapshots: tabSnapshots.get(validation.tabId) || [] };
   }
 
@@ -2937,14 +2942,18 @@ async function handleRuntimeMessage(message, sender, validation) {
       return { ok: false, code: "FETCH_FAILED", error: "Policy could not be fetched safely" };
     }
 
-    const text = extractFetchedPolicyText(document);
-    const policyAnalysis = analyzePolicy(boundedFetchedPolicyAnalysisText(text));
+    const extracted = extractFetchedPolicyDocument(document);
+    const text = extracted.text;
+    const savedTitle = boundedDocumentTitle(message.title, initialContext.tab?.title);
+    // The fetched page's own name first, then the name the popup sent: the
+    // periodic check reads the same name (or this saved one) again.
+    const policyAnalysis = analyzeFetchedPolicyText(text, boundedDocumentTitle(extracted.title, savedTitle));
     if (!policyAnalysis?.ok) {
       return { ok: false, code: "NOT_POLICY", error: "Fetched document was not recognized as a policy" };
     }
 
     const snapshot = await createPolicySnapshot({
-      title: String(message.title || initialContext.tab?.title || "").slice(0, 512),
+      title: savedTitle,
       url: requestedPolicyUrl,
       text,
       policyAnalysis
@@ -2964,6 +2973,10 @@ async function handleRuntimeMessage(message, sender, validation) {
       return { ok: false, code: "STORAGE_FAILED", error: "Policy snapshot could not be stored" };
     }
     return { ok: true, snapshot };
+  }
+
+  if (message?.type === "FETCH_SITE_DOCUMENT") {
+    return siteDocuments.fetch(validation.tabId, message.documentId, message.url);
   }
 
   if (message?.type === "PAGE_RISK_SCAN") {
@@ -2987,7 +3000,9 @@ async function handleRuntimeMessage(message, sender, validation) {
       });
       return { ok: true, skipped: true, indicator };
     }
-    const policyAnalysis = analyzePolicy(message.text || "");
+    const policyAnalysis = analyzePolicy(message.text || "", {
+      title: boundedDocumentTitle(sender.tab?.title)
+    });
     const indicator = publishRiskIndicator(
       tabId,
       createRiskIndicatorFromPolicy(policyAnalysis, {
@@ -3073,9 +3088,10 @@ async function checkSavedPoliciesForChanges({ force = false } = {}) {
   const results = await mapPolicyChecksWithConcurrency(entries, async ([snapshotKey, previousSnapshot]) => {
     let result;
     try {
+      // A re-baselined check reports the new baseline it was recorded against.
       result = {
-        ...(await checkSinglePolicy(snapshotKey, previousSnapshot)),
-        baselineCapturedAt: previousSnapshot.capturedAt
+        baselineCapturedAt: previousSnapshot.capturedAt,
+        ...(await checkSinglePolicy(snapshotKey, previousSnapshot))
       };
     } catch (error) {
       result = {
@@ -3168,8 +3184,15 @@ function runSavedPolicyChecks({ force = false } = {}) {
 
 async function checkSinglePolicy(snapshotKey, previousSnapshot) {
   const document = await fetchPolicyDocument(previousSnapshot.url);
-  const text = extractFetchedPolicyText(document);
-  const policyAnalysis = analyzePolicy(boundedFetchedPolicyAnalysisText(text));
+  const extracted = extractFetchedPolicyDocument(document);
+  const text = extracted.text;
+  // The kind the user saved the document as stays its kind: a site cannot
+  // switch the rules, or hide a change, by renaming the page (ruling R39).
+  const policyAnalysis = analyzeFetchedPolicyText(
+    text,
+    boundedDocumentTitle(extracted.title, previousSnapshot.title),
+    previousSnapshot.kind
+  );
   if (!policyAnalysis?.ok) {
     return {
       snapshotKey,
@@ -3188,6 +3211,23 @@ async function checkSinglePolicy(snapshotKey, previousSnapshot) {
     policyAnalysis
   });
   const changeAnalysis = comparePolicySnapshot(previousSnapshot, currentSnapshot);
+
+  if (changeAnalysis.rulesChanged) {
+    // Ruling R8: saved under older rules, as the other document kind, or the
+    // same text now read differently by today's rules: its risk ids cannot be
+    // compared with today's. Today's reading becomes the baseline, without a
+    // notification; the check counts as a normal success.
+    const rebaselined = await rebaselinePolicySnapshot(previousSnapshot, currentSnapshot);
+    return {
+      snapshotKey,
+      origin: previousSnapshot.origin || currentSnapshot.origin,
+      ok: true,
+      changed: false,
+      notified: false,
+      rebaselined,
+      ...(rebaselined ? { baselineCapturedAt: currentSnapshot.capturedAt } : {})
+    };
+  }
 
   if (!changeAnalysis.changed) {
     return {
@@ -3238,7 +3278,11 @@ async function maybeNotifyPolicyChange(snapshotKey, previousSnapshot, currentSna
     );
     if (notifiedChanges[snapshotKey] === dedupeKey) return false;
 
-    const notification = buildPolicyChangeNotification(currentSnapshot, changeAnalysis);
+    const notification = buildPolicyChangeNotification(currentSnapshot, changeAnalysis, {
+      t,
+      riskTitle,
+      sectionLabel: policySectionTitle
+    });
     await chrome.notifications.create(`policy-change:${hashText(snapshotKey)}`, {
       type: "basic",
       iconUrl: chrome.runtime.getURL("icons/icon.png"),

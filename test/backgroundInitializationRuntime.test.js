@@ -69,6 +69,7 @@ function createChromeMock({
   const alarmCreateCalls = [];
   const alarmClearCalls = [];
   const tabMessages = [];
+  const createdTabs = [];
   let optionsOpenCalls = 0;
   let frameLookupHook = null;
   const channels = {
@@ -182,7 +183,8 @@ function createChromeMock({
         const done = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
         done?.();
       },
-      async create() {
+      async create(properties) {
+        createdTabs.push(structuredClone(properties));
         return {};
       }
     },
@@ -241,6 +243,7 @@ function createChromeMock({
     alarmCreateCalls,
     alarmClearCalls,
     tabMessages,
+    createdTabs,
     alarmCreateFailures,
     alarmClearFailures,
     get optionsOpenCalls() {
@@ -345,7 +348,7 @@ async function loadBackground(mock) {
   return import(`../src/background.js?initialization-runtime=${Date.now()}-${moduleSequence}`);
 }
 
-test("worker alarm repair retries failures and onboarding opens only on first install", async () => {
+test("worker alarm repair retries failures and the welcome page opens only on first install", async () => {
   const fixture = tabFixture(93, "alarm-retry.example");
   const mock = createChromeMock({
     localData: { [OBSERVATION_SETTINGS_KEY]: { enabled: true, excludedOrigins: [] } },
@@ -370,13 +373,19 @@ test("worker alarm repair retries failures and onboarding opens only on first in
   await flushBackgroundWork();
   assert.equal(mock.alarms.has("policy-snapshot-check"), true);
 
+  // An update opens nothing; a first install opens the welcome page in a
+  // tab (not the settings page).
   mock.channels.installed.listeners[0]({ reason: "update" });
   await flushBackgroundWork();
+  assert.deepEqual(mock.createdTabs, []);
   assert.equal(mock.optionsOpenCalls, 0);
 
   mock.channels.installed.listeners[0]({ reason: "install" });
   await flushBackgroundWork();
-  assert.equal(mock.optionsOpenCalls, 1);
+  assert.deepEqual(mock.createdTabs, [
+    { url: "chrome-extension://initialization-runtime-test-extension/src/welcome.html" }
+  ]);
+  assert.equal(mock.optionsOpenCalls, 0);
 
   mock.initializationGate.release();
   await flushBackgroundWork();
@@ -837,20 +846,6 @@ test("delayed storage isolation failure discards startup queues and policy work"
     assert.equal(companionEnable.ok, false);
     assert.equal(companionEnable.enabled, false);
     assert.equal(companionEnable.code, "STORAGE_ISOLATION_UNAVAILABLE");
-
-    const analysisMode = await sendRuntimeMessage(mock.channels.message.listeners[0], {
-      type: "GET_ANALYSIS_MODE_PREFERENCE"
-    });
-    assert.equal(analysisMode.ok, false);
-    assert.equal(analysisMode.mode, "page");
-    assert.equal(analysisMode.code, "STORAGE_ISOLATION_UNAVAILABLE");
-    const analysisModeSave = await sendRuntimeMessage(mock.channels.message.listeners[0], {
-      type: "SET_ANALYSIS_MODE_PREFERENCE",
-      mode: "cookies"
-    });
-    assert.equal(analysisModeSave.ok, false);
-    assert.equal(analysisModeSave.mode, "page");
-    assert.equal(analysisModeSave.code, "STORAGE_ISOLATION_UNAVAILABLE");
 
     const policySave = await sendRuntimeMessage(mock.channels.message.listeners[0], {
       type: "SAVE_MONITORED_POLICY_SNAPSHOT",

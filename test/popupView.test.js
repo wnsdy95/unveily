@@ -1,0 +1,486 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { readFile } from "node:fs/promises";
+
+import { setLocalePreference, t as realT } from "../src/i18n.js";
+import { analyzePolicy, analyzerText } from "../src/analyzer.js";
+import { buildVerdict } from "../src/verdict.js";
+import {
+  renderActions,
+  renderArea,
+  renderLoading,
+  renderMessage,
+  renderMoreMenu,
+  renderVerdict
+} from "../src/popupView.js";
+
+// A stub that shows which key and params a renderer asked for.
+const t = (key, params = []) => `${key}|${[].concat(params).join(",")}`;
+const tA = (path, params = []) => `tA:${path}|${[].concat(params).join(",")}`;
+
+function behaviorArea(overrides = {}) {
+  return {
+    id: "behavior",
+    level: "medium",
+    state: "ready",
+    jurisdiction: "kr",
+    facts: [
+      { key: "behaviorFact_cookies", params: { total: 12, tracking: 3 } },
+      { key: "adVendors", params: { vendors: ["Meta Pixel", "Kakao Pixel"] } }
+    ],
+    findings: [
+      {
+        id: "ad_vendors",
+        severity: "medium",
+        params: { count: 2, vendors: ["Meta Pixel", "Kakao Pixel"] },
+        evidence: ["connect.facebook.net", "t1.kakaocdn.net"]
+      }
+    ],
+    positives: [],
+    ...overrides
+  };
+}
+
+function verdictOf(areas, overall) {
+  return { overall, areas, actions: [] };
+}
+
+test("verdict card shows the overall level key and the headline finding key", () => {
+  const html = renderVerdict(
+    verdictOf([behaviorArea()], { level: "medium", areaId: "behavior", findingId: "ad_vendors" }),
+    { t, tA }
+  );
+  assert.match(html, /data-level="medium"/);
+  assert.match(html, /verdictLevel_medium\|/);
+  assert.match(html, /verdictHeadline_ad_vendors\|2,/);
+  assert.match(html, /Meta Pixel/);
+});
+
+test("a long vendor list names three and counts the rest, including names it does not carry", () => {
+  const vendors = Array.from({ length: 12 }, (_, index) => `Vendor ${index + 1}`);
+  const area = behaviorArea({
+    findings: [{ id: "many_ad_vendors", severity: "high", params: { count: 13, vendors }, evidence: [] }]
+  });
+  const html = renderVerdict(verdictOf([area], { level: "high", areaId: "behavior", findingId: "many_ad_vendors" }), { t, tA });
+  assert.match(html, /verdictHeadline_many_ad_vendors\|13,Vendor 1, Vendor 2, Vendor 3 listMore\|10/);
+});
+
+test("verdict card says nothing to worry about for low and not enough information for unknown", () => {
+  const low = renderVerdict(verdictOf([behaviorArea({ level: "low", findings: [] })], { level: "low", areaId: "behavior", findingId: null }), { t, tA });
+  assert.match(low, /verdictLevel_low\|/);
+  assert.match(low, /verdictHeadline_low\|/);
+
+  const unknown = renderVerdict(verdictOf([], { level: "unknown", areaId: null, findingId: null }), { t, tA });
+  assert.match(unknown, /data-level="unknown"/);
+  assert.match(unknown, /verdictLevel_unknown\|/);
+  assert.match(unknown, /verdictHeadline_unknown\|/);
+});
+
+test("a document finding headline is the analyzer's own title, escaped", () => {
+  const policy = {
+    id: "policy",
+    level: "high",
+    state: "ready",
+    facts: [],
+    positives: [],
+    findings: [{ id: "sells_data", severity: "high", params: {}, title: "Sells <b>data</b>", detail: "", advice: "", evidence: "" }]
+  };
+  const html = renderVerdict(verdictOf([policy], { level: "high", areaId: "policy", findingId: "sells_data" }), { t, tA });
+  assert.match(html, /Sells &lt;b&gt;data&lt;\/b&gt;/);
+  assert.doesNotMatch(html, /<b>/);
+});
+
+test("the verdict card says when it was judged without a document", () => {
+  const unread = { id: "policy", level: "unknown", state: "unreadable", url: "https://example.com/p", code: "REDIRECTED", facts: [], findings: [], positives: [] };
+  const html = renderVerdict(
+    verdictOf([behaviorArea({ level: "low", findings: [] }), unread], { level: "low", areaId: "behavior", findingId: null }),
+    { t, tA }
+  );
+  assert.match(html, /verdictPartial\|/);
+  const all = renderVerdict(
+    verdictOf([behaviorArea({ level: "low", findings: [] })], { level: "low", areaId: "behavior", findingId: null }),
+    { t, tA }
+  );
+  assert.doesNotMatch(all, /verdictPartial/);
+});
+
+test("the verdict card notes when documents are still being read", () => {
+  const html = renderVerdict(
+    verdictOf(
+      [behaviorArea(), { id: "policy", level: "unknown", state: "loading", facts: [], findings: [], positives: [] }],
+      { level: "medium", areaId: "behavior", findingId: "ad_vendors" }
+    ),
+    { t, tA }
+  );
+  assert.match(html, /verdictPending\|/);
+});
+
+test("each area renders its level and state", () => {
+  const collapsed = renderArea(behaviorArea(), { t, tA, expanded: false });
+  assert.match(collapsed, /data-state="ready"/);
+  assert.match(collapsed, /data-area="behavior"/);
+  assert.match(collapsed, /verdictArea_behavior\|/);
+  assert.match(collapsed, /verdictLevel_medium\|/);
+  assert.match(collapsed, /aria-expanded="false"/);
+  assert.match(collapsed, /<div class="area-details" id="area-behavior-details" hidden>/);
+  // The one-line summary counts the vendor kinds.
+  assert.match(collapsed, /summaryAds\|2/);
+
+  const expanded = renderArea(behaviorArea(), { t, tA, expanded: true });
+  assert.match(expanded, /aria-expanded="true"/);
+  assert.doesNotMatch(expanded, /id="area-behavior-details" hidden/);
+  assert.match(expanded, /behaviorFinding_ad_vendors_title\|/);
+  assert.match(expanded, /behaviorFinding_ad_vendors_detail\|2,/);
+  assert.match(expanded, /behaviorFinding_ad_vendors_action\|/);
+  assert.match(expanded, /connect\.facebook\.net/);
+  assert.match(expanded, /behaviorFact_cookies\|12,3/);
+  assert.match(expanded, /behaviorJurisdiction_kr\|/);
+
+  const loading = renderArea({ id: "terms", level: "unknown", state: "loading", facts: [], findings: [], positives: [] }, { t, tA });
+  assert.match(loading, /data-state="loading"/);
+  assert.match(loading, /verdictState_loading\|/);
+  assert.doesNotMatch(loading, /verdictLevel_/);
+});
+
+test("a not_found area renders the not-found key and no level", () => {
+  const html = renderArea({ id: "policy", level: "unknown", state: "not_found", facts: [], findings: [], positives: [] }, { t, tA, expanded: false });
+  assert.match(html, /data-state="not_found"/);
+  assert.match(html, /verdictArea_policy\|/);
+  assert.match(html, /verdictState_not_found\|/);
+  assert.doesNotMatch(html, /verdictLevel_/);
+  assert.doesNotMatch(html, /aria-expanded/);
+});
+
+test("behavior with nothing observed says so instead of a missing document", () => {
+  const html = renderArea({ id: "behavior", level: "unknown", state: "not_found", facts: [], findings: [], positives: [] }, { t, tA });
+  assert.match(html, /verdictBehavior_noActivity\|/);
+  const off = renderArea({ id: "behavior", level: "unknown", state: "not_found", observationOff: true, facts: [], findings: [], positives: [] }, { t, tA });
+  assert.match(off, /verdictState_observation_off\|/);
+});
+
+test("<script> in a vendor name is escaped everywhere", () => {
+  const evil = "<script>alert(1)</script>";
+  const area = behaviorArea({
+    facts: [{ key: "adVendors", params: { vendors: [evil] } }],
+    findings: [{ id: "ad_vendors", severity: "medium", params: { count: 1, vendors: [evil] }, evidence: [`${evil}.example`] }]
+  });
+  const verdict = verdictOf([area], { level: "medium", areaId: "behavior", findingId: "ad_vendors" });
+  for (const html of [
+    renderArea(area, { t, tA, expanded: true }),
+    renderVerdict(verdict, { t, tA })
+  ]) {
+    assert.doesNotMatch(html, /<script>/);
+    assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  }
+});
+
+test("an unreadable area with a URL renders an open-in-tab button carrying that URL", () => {
+  const html = renderArea(
+    { id: "policy", level: "unknown", state: "unreadable", url: "https://example.com/privacy?a=1&b=\"2\"", code: "REDIRECTED", facts: [], findings: [], positives: [] },
+    { t, tA }
+  );
+  assert.match(html, /data-state="unreadable"/);
+  assert.match(html, /verdictState_unreadable\|/);
+  assert.match(html, /verdictUnreadable_REDIRECTED\|/);
+  // The address is normalized (the quote is percent-encoded) and escaped.
+  assert.match(html, /<button type="button" class="area-button" data-action="open-document" data-url="https:\/\/example\.com\/privacy\?a=1&amp;b=%222%22">/);
+  // A redirect cannot be retried; the page can only be opened.
+  assert.doesNotMatch(html, /data-action="retry-document"/);
+
+  const failed = renderArea(
+    { id: "terms", level: "unknown", state: "unreadable", url: "https://example.com/terms", code: "FETCH_FAILED", facts: [], findings: [], positives: [] },
+    { t, tA }
+  );
+  assert.match(failed, /data-action="open-document" data-url="https:\/\/example\.com\/terms"/);
+  assert.match(failed, /data-action="retry-document" data-area="terms"/);
+
+  const unsafe = renderArea(
+    { id: "terms", level: "unknown", state: "unreadable", url: "javascript:alert(1)", code: "FETCH_FAILED", facts: [], findings: [], positives: [] },
+    { t, tA }
+  );
+  assert.doesNotMatch(unsafe, /data-action="open-document"/);
+  assert.doesNotMatch(unsafe, /javascript:/);
+});
+
+test("document areas render findings with the evidence sentence, meaning and advice", () => {
+  const area = {
+    id: "policy",
+    level: "medium",
+    state: "ready",
+    url: "https://example.com/privacy",
+    facts: [{ key: "dataCategories", params: { count: 4, sensitive: 1 } }, { key: "analysisTruncated" }, { key: "policyNamesVendors", params: { named: ["Meta Pixel"], unnamed: ["Kakao Pixel"] } }],
+    positives: [{ id: "rights_explained", title: "Explains your rights" }],
+    findings: [
+      { id: "behavioral_ads", severity: "medium", params: {}, title: "Shows ads", detail: "It means ads", advice: "Turn them off", evidence: "We show ads based on your activity." },
+      { id: "contacted_ad_vendor_unnamed", severity: "medium", params: { unnamed: ["Kakao Pixel"] }, evidence: "" }
+    ]
+  };
+  const html = renderArea(area, { t, tA, expanded: true });
+  assert.match(html, /Shows ads/);
+  assert.match(html, /<blockquote>We show ads based on your activity\.<\/blockquote>/);
+  assert.match(html, /It means ads/);
+  assert.match(html, /Turn them off/);
+  assert.match(html, /verdictFinding_contacted_ad_vendor_unnamed_title\|/);
+  assert.match(html, /verdictFinding_contacted_ad_vendor_unnamed_detail\|Kakao Pixel/);
+  assert.match(html, /verdictFact_dataCategories\|4,1/);
+  assert.match(html, /tA:analysisTruncated\|/);
+  assert.match(html, /verdictFact_policyNamesVendors\|1,1/);
+  assert.match(html, /Explains your rights/);
+  assert.match(html, /data-action="open-document" data-url="https:\/\/example\.com\/privacy"/);
+  // Collapsed, the summary is the first concern plus how many more.
+  const collapsed = renderArea(area, { t, tA, expanded: false });
+  assert.match(collapsed, /Shows ads/);
+  assert.match(collapsed, /summaryMoreConcerns\|1/);
+});
+
+test("actions list what the user can do, or nothing for an unknown verdict", () => {
+  const html = renderActions({ overall: { level: "medium" }, areas: [], actions: [{ id: "block_third_party_cookies", params: {} }, { id: "read_terms_clause", params: { findingId: "forced_arbitration" } }] }, { t });
+  assert.match(html, /actionsTitle\|/);
+  assert.match(html, /verdictAction_block_third_party_cookies\|/);
+  assert.match(html, /verdictAction_read_terms_clause\|/);
+  assert.equal(renderActions({ overall: { level: "unknown" }, areas: [], actions: [] }, { t }), "");
+});
+
+test("the more menu carries every tool as a data-action", () => {
+  const html = renderMoreMenu({
+    t,
+    canWatchPolicy: false,
+    canExport: true,
+    storageAvailable: true,
+    locale: "en"
+  });
+  for (const action of [
+    "paste",
+    "export-markdown",
+    "export-json",
+    "watch-policy",
+    "stop-watching",
+    "check-policies",
+    "save-baseline",
+    "reset-observation",
+    "language"
+  ]) {
+    assert.match(html, new RegExp(`data-action="${action}"`), action);
+  }
+  // The page-badge switch moved to settings (Task 11).
+  assert.doesNotMatch(html, /data-action="overlay"|companionOverlayToggleButton|menuOverlay/);
+  assert.match(html, /<button[^>]*data-action="watch-policy"[^>]*disabled/);
+  assert.match(html, /<button[^>]*data-action="stop-watching"[^>]*disabled/);
+  assert.doesNotMatch(html, /<button[^>]*data-action="export-json"[^>]*disabled/);
+  assert.match(html, /<option value="en" selected>/);
+  assert.match(html, /menuWatchPolicyUnavailable\|/);
+
+  const locked = renderMoreMenu({ t, canWatchPolicy: true, canExport: false, storageAvailable: false, locale: "auto" });
+  assert.match(locked, /<button[^>]*data-action="export-markdown"[^>]*disabled/);
+  for (const action of ["watch-policy", "stop-watching", "check-policies", "save-baseline", "reset-observation"]) {
+    assert.match(locked, new RegExp(`<button[^>]*data-action="${action}"[^>]*disabled`), action);
+  }
+  assert.match(locked, /<select[^>]*data-action="language"[^>]*disabled/);
+  // Pasting needs no stored data.
+  assert.doesNotMatch(locked, /<button[^>]*data-action="paste"[^>]*disabled/);
+});
+
+test("every string the popup view shows exists in Korean and English", async () => {
+  const policyText = [
+    "Privacy Policy. We collect your name, email address and device information to run the service.",
+    "We use your browsing activity to show you personalized advertising and interest-based ads.",
+    "We may sell personal information to data brokers.",
+    "You can access, correct or delete your personal information by contacting privacy@example.com.",
+    "We keep account data for 30 days after you close your account."
+  ].join(" ");
+  const keyPattern = /\b(?:verdict|behavior|summary|menu|actions|area|popup)[A-Za-z]*_[A-Za-z_]+\b|\b(?:verdictPending|actionsTitle|summaryNoTrackers|summaryNoConcerns|evidenceLabel|meaningLabel|adviceLabel)\b/;
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    const policy = analyzePolicy(policyText, { title: "Privacy Policy" });
+    assert.equal(policy.ok, true);
+    const verdict = buildVerdict({
+      behavior: {
+        level: "high",
+        jurisdiction: "optin",
+        facts: { adVendors: ["Meta Pixel"], analyticsVendors: ["Google Analytics"], replayVendors: ["Hotjar"], cookieCount: 3, trackingCookieCount: 1 },
+        findings: [
+          { id: "many_ad_vendors", severity: "high", params: { count: 4, vendors: ["A", "B", "C", "D"] }, evidence: ["a.example"] },
+          { id: "session_replay", severity: "medium", params: { count: 1, vendors: ["Hotjar"] }, evidence: ["hotjar.com"] }
+        ],
+        consent: { present: true, cmp: null, rejectAvailable: true, choice: "earlier" }
+      },
+      policy: { ...policy, truncated: true },
+      terms: { state: "unreadable", url: "https://example.com/terms", code: "REDIRECTED" },
+      policyText
+    });
+    const html = [
+      renderVerdict(verdict, { t: realT, tA: analyzerText }),
+      ...verdict.areas.map((area) => renderArea(area, { t: realT, tA: analyzerText, expanded: true })),
+      renderArea({ id: "terms", level: "unknown", state: "loading", facts: [], findings: [], positives: [] }, { t: realT, tA: analyzerText }),
+      renderArea({ id: "terms", level: "unknown", state: "not_policy", facts: [], findings: [], positives: [] }, { t: realT, tA: analyzerText }),
+      renderArea({ id: "behavior", level: "unknown", state: "not_found", observationOff: true, facts: [], findings: [], positives: [] }, { t: realT, tA: analyzerText }),
+      ...["FETCH_FAILED", "TOO_LITTLE_TEXT", "NOT_POLICY", "STALE_PAGE"].map((code) =>
+        renderArea({ id: "policy", level: "unknown", state: "unreadable", url: "https://example.com/p", code, facts: [], findings: [], positives: [] }, { t: realT, tA: analyzerText })
+      ),
+      renderVerdict({ overall: { level: "low", areaId: "behavior", findingId: null }, areas: [], actions: [] }, { t: realT, tA: analyzerText }),
+      renderVerdict({ overall: { level: "unknown", areaId: null, findingId: null }, areas: [], actions: [] }, { t: realT, tA: analyzerText }),
+      renderActions(verdict, { t: realT }),
+      renderActions({ ...verdict, actions: [{ id: "nothing_needed", params: {} }] }, { t: realT }),
+      renderMoreMenu({ t: realT, canWatchPolicy: false, canExport: true, storageAvailable: true, locale: "auto" })
+    ].join("\n");
+    assert.doesNotMatch(html, keyPattern, `${locale}: a raw message key is shown`);
+    assert.doesNotMatch(html, /tA:|undefined|\[object Object\]/);
+    if (locale === "en") {
+      // Vendor names and URLs are Latin, so any Hangul is a missing English string.
+      assert.doesNotMatch(html.replace(/<option value="ko"[^<]*<\/option>/, ""), /[가-힣]/, "en: Korean text leaked");
+    }
+  }
+  await setLocalePreference("auto");
+});
+
+// The words the user said nobody would understand, formal 합니다체, and
+// pointers to controls the popup no longer has.
+const BANNED_KO = /관찰|정합도|origin|DOM|메타데이터|스냅샷|컴패니언|오버레이|상시|감시|스크립트|리포트|URL|fragment|다시 실행|현재 페이지 분석|쿠키 분석|붙여넣기 분석|메뉴 (?:접기|열기)|기준 저장/i;
+const FORMAL_KO = /습니다|입니다|합니다|됩니다|십시오/;
+const BANNED_EN = /observ|\borigin\b|\bDOM\b|metadata|snapshot|companion|overlay|monitoring|\bscript\b|fragment|query parameter|run (?:it|the analysis) again|\banalys(?:e|ed|es|ing)\b|personalis|recognis|licence|cookie analysis/i;
+
+function visibleText(html) {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#039;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+// Every analyzer finding and good point the popup can show, by id, read from
+// the analyzer's text tables.
+const analyzerSource = await readFile(new URL("../src/analyzerText.js", import.meta.url), "utf8");
+function analyzerBlockIds(name, pattern) {
+  const start = analyzerSource.indexOf(`    ${name}: {`);
+  const end = analyzerSource.indexOf("\n    },", start);
+  return [...analyzerSource.slice(start, end).matchAll(pattern)].map((match) => match[1]);
+}
+const RISK_IDS = analyzerBlockIds("riskRuleTexts", /^      ([a-z_]+): \{/gm);
+const POSITIVE_IDS = analyzerBlockIds("positiveRuleTitles", /^      ([a-z_]+):/gm);
+
+function everyMainScreen() {
+  const behaviorFindings = [
+    { id: "tracking_after_reject", severity: "high", params: { count: 1, vendors: ["Meta Pixel"], cookieCount: 1 }, evidence: ["connect.facebook.net"] },
+    { id: "tracking_after_reject", severity: "high", params: { count: 0, vendors: [], cookieCount: 2 }, evidence: [] },
+    { id: "ads_before_choice_optin", severity: "high", params: { count: 2, vendors: ["Criteo", "Taboola"] }, evidence: ["criteo.com"] },
+    { id: "no_reject_option_optin", severity: "high", params: { count: 0, vendors: [] }, evidence: [] },
+    { id: "many_ad_vendors", severity: "high", params: { count: 5, vendors: ["A", "B", "C", "D", "E"] }, evidence: ["a.example"] },
+    { id: "ad_vendors", severity: "medium", params: { count: 1, vendors: ["Kakao Pixel"] }, evidence: ["kakao.com"] },
+    { id: "session_replay", severity: "medium", params: { count: 1, vendors: ["Hotjar"] }, evidence: ["hotjar.com"] }
+  ];
+  const behavior = (jurisdiction) => ({
+    id: "behavior",
+    level: "high",
+    state: "ready",
+    jurisdiction,
+    findings: behaviorFindings,
+    positives: [],
+    facts: [
+      { key: "behaviorFact_cookies", params: { total: 9, tracking: 2 } },
+      { key: "adVendors", params: { vendors: ["Criteo"] } },
+      { key: "analyticsVendors", params: { vendors: ["Google Analytics"] } },
+      { key: "replayVendors", params: { vendors: ["Hotjar"] } },
+      { key: "behaviorConsent_choice_earlier" },
+      { key: "baselineDelta", params: { requests: 3, cookies: 1 } }
+    ]
+  });
+  const documentFindings = RISK_IDS.map((id) => ({
+    id,
+    severity: "medium",
+    params: {},
+    title: analyzerText(`riskRuleTexts.${id}.title`),
+    detail: analyzerText(`riskRuleTexts.${id}.detail`),
+    advice: [analyzerText(`riskRuleTexts.${id}.advice`), analyzerText(`riskRuleTexts.${id}.adviceOptOut`)].filter(Boolean).join(" "),
+    evidence: "We show ads based on your activity."
+  }));
+  documentFindings.push({ id: "contacted_ad_vendor_unnamed", severity: "medium", params: { unnamed: ["Criteo"] }, evidence: "" });
+  const documentArea = (id) => ({
+    id,
+    level: "medium",
+    state: "ready",
+    url: "https://example.com/doc",
+    findings: documentFindings,
+    positives: POSITIVE_IDS.map((positive) => ({ id: positive, title: analyzerText(`positiveRuleTitles.${positive}`) })),
+    facts: [
+      { key: "dataCategories", params: { count: 4, sensitive: 1 } },
+      { key: "analysisTruncated" },
+      { key: "policyNamesVendors", params: { named: ["Meta Pixel"], unnamed: ["Criteo"] } }
+    ]
+  });
+  const notReady = [
+    { id: "behavior", state: "loading" },
+    { id: "behavior", state: "not_found" },
+    { id: "behavior", state: "not_found", observationOff: true },
+    { id: "policy", state: "loading" },
+    { id: "policy", state: "not_found" },
+    { id: "terms", state: "not_policy" },
+    ...["REDIRECTED", "OTHER_SITE", "TOO_LITTLE_TEXT", "NOT_POLICY", "FETCH_FAILED", "STALE_PAGE", "INVALID_URL"].map((code) => ({
+      id: "policy",
+      state: "unreadable",
+      url: "https://example.com/doc",
+      code
+    }))
+  ].map((area) => ({ level: "unknown", facts: [], findings: [], positives: [], ...area }));
+  const areas = [
+    ...["optin", "kr", "other"].map(behavior),
+    documentArea("policy"),
+    documentArea("terms"),
+    ...notReady
+  ];
+  const view = { t: realT, tA: analyzerText };
+  const verdicts = [
+    ...behaviorFindings.map((finding) => ({ overall: { level: "high", areaId: "behavior", findingId: finding.id }, areas })),
+    ...documentFindings.map((finding) => ({ overall: { level: "medium", areaId: "policy", findingId: finding.id }, areas })),
+    { overall: { level: "low", areaId: "behavior", findingId: null }, areas },
+    { overall: { level: "unknown", areaId: null, findingId: null }, areas: [] }
+  ].map((verdict) => ({
+    ...verdict,
+    actions: ["reject_in_banner", "block_third_party_cookies", "turn_off_personalized_ads", "read_terms_clause", "nothing_needed"].map((id) => ({ id, params: {} }))
+  }));
+  return [
+    ...verdicts.map((verdict) => renderVerdict(verdict, view)),
+    renderActions(verdicts[0], view),
+    ...areas.flatMap((area) => [renderArea(area, { ...view, expanded: false }), renderArea(area, { ...view, expanded: true })]),
+    renderLoading(view),
+    ...[
+      ["verdictUnsupported_title", "verdictUnsupported_detail"],
+      ["verdictPageChanged_title", "popupError_pageChanged"],
+      ...["popupError_noTab", "popupError_scriptUnavailable", "popupError_noResponse", "popupError_readFailed"].map((key) => ["verdictReadFailed_title", key])
+    ].map(([title, detail]) => renderMessage({ title: realT(title), detail: realT(detail) })),
+    ...[true, false].flatMap((stored) =>
+      [true, false].map((canWatchPolicy) =>
+        renderMoreMenu({ t: realT, canWatchPolicy, canExport: true, storageAvailable: stored, locale: "auto" })
+      )
+    )
+  ].map(visibleText);
+}
+
+test("the main screen speaks plainly: no jargon, no 합니다체, no removed controls, in both languages", async () => {
+  assert.ok(RISK_IDS.length >= 15 && POSITIVE_IDS.length >= 5, "analyzer ids should be parsed");
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    for (const text of everyMainScreen()) {
+      if (locale === "ko") {
+        assert.doesNotMatch(text, BANNED_KO, `ko jargon: ${text}`);
+        assert.doesNotMatch(text, FORMAL_KO, `ko formal tone: ${text}`);
+      } else {
+        assert.doesNotMatch(text, BANNED_EN, `en jargon: ${text}`);
+        assert.doesNotMatch(text, /[가-힣]/, `en shows Korean: ${text}`);
+      }
+    }
+  }
+  await setLocalePreference("auto");
+});
+
+test("a first-party-only visit shows that fact in the behavior details", () => {
+  const html = renderArea(
+    behaviorArea({ level: "low", findings: [], facts: [{ key: "behaviorFact_firstPartyOnly", params: {} }] }),
+    { t, tA, expanded: true }
+  );
+  assert.match(html, /behaviorFact_firstPartyOnly\|/);
+});

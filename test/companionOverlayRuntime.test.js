@@ -105,6 +105,42 @@ test("broadcasts display-only visibility and refreshes exact top documents", asy
   assert.equal((await harness.runtime.snapshot(1)).revision, 0);
 });
 
+test("a tab whose page must get no badge is only ever told off, never sent its state (ruling R41)", async () => {
+  const sent = [];
+  const contexts = new Map([
+    [1, { documentId: "document-one", tab: { id: 1, url: "https://watched.example/" } }],
+    [2, { documentId: "document-two", tab: { id: 2, url: "https://left-out.example/" } }]
+  ]);
+  const runtime = createCompanionOverlayRuntime({
+    chrome: {
+      runtime: { lastError: null },
+      tabs: {
+        async query() {
+          return [{ id: 1 }, { id: 2 }];
+        },
+        sendMessage(tabId, message, options, callback) {
+          sent.push({ tabId, message: structuredClone(message) });
+          callback?.();
+        }
+      }
+    },
+    getCurrentTopDocument: async (tabId) => contexts.get(tabId) || null,
+    getState: async () => ({ status: "ready", level: "high", score: 85 }),
+    createUnknownState: () => ({ status: "unknown", level: "unknown", score: null }),
+    isEnabled: () => true,
+    isShownOnTab: (tab) => tab?.url !== "https://left-out.example/",
+    generationReady: Promise.resolve(3)
+  });
+
+  await runtime.broadcast();
+  await runtime.refresh(1);
+  await runtime.refresh(2);
+  const shown = sent.filter((entry) => entry.tabId === 1).map(({ message }) => [message.type, message.enabled, message.state.score]);
+  assert.deepEqual(shown, [["COMPANION_OVERLAY_VISIBILITY", true, 85], ["COMPANION_OVERLAY_STATE", undefined, 85]]);
+  const leftOut = sent.filter((entry) => entry.tabId === 2).map(({ message }) => [message.type, message.enabled, message.state.score]);
+  assert.deepEqual(leftOut, [["COMPANION_OVERLAY_VISIBILITY", false, null], ["COMPANION_OVERLAY_VISIBILITY", false, null]]);
+});
+
 test("drops stale deliveries and handles missing or closed documents", async () => {
   let resolveFirstContext;
   let contextCalls = 0;
@@ -393,4 +429,41 @@ test("a newer preference broadcast cancels queued deliveries from the prior visi
     sent.map(({ tabId, message }) => ({ tabId, enabled: message.enabled })),
     [{ tabId: 2, enabled: true }]
   );
+});
+
+test("state and visibility messages carry the worker's labels for the state they send", async () => {
+  let enabled = true;
+  const sent = [];
+  const runtime = createCompanionOverlayRuntime({
+    chrome: {
+      runtime: { lastError: null },
+      tabs: {
+        async query() {
+          return [{ id: 1 }];
+        },
+        sendMessage(tabId, message, options, callback) {
+          sent.push(structuredClone(message));
+          callback?.();
+        }
+      }
+    },
+    getCurrentTopDocument: async () => ({ documentId: "document-one" }),
+    getState: async () => ({ status: "ready", level: "high", score: 84 }),
+    createUnknownState: () => ({ status: "unknown", score: null }),
+    getLabels: (state) => ({ title: "unveily", levelText: state.status, ariaLabel: `label for ${state.status}` }),
+    isEnabled: () => enabled,
+    generationReady: Promise.resolve(3)
+  });
+
+  const snapshot = await runtime.snapshot(1);
+  assert.deepEqual(snapshot.labels, { title: "unveily", levelText: "ready", ariaLabel: "label for ready" });
+  await runtime.refresh(1);
+  assert.deepEqual(sent.at(-1).labels, { title: "unveily", levelText: "ready", ariaLabel: "label for ready" });
+  await runtime.broadcast();
+  assert.equal(sent.at(-1).type, "COMPANION_OVERLAY_VISIBILITY");
+  assert.equal(sent.at(-1).labels.ariaLabel, "label for ready");
+  enabled = false;
+  await runtime.broadcast();
+  assert.equal(sent.at(-1).enabled, false);
+  assert.equal(sent.at(-1).labels.ariaLabel, "label for unknown");
 });

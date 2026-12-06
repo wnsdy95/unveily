@@ -1,0 +1,17 @@
+{
+ "_about": "Ratchet for npm run eval:accuracy -- --assert (ruling R34): exact agreement per group may not fall below these counts, and each probe must keep its level. Raise a number when the analyzer improves; never lower one to make a change pass.",
+ "policy": {
+  "overall": { "exact": 48, "total": 50 },
+  "privacy": { "exact": 25, "total": 27 },
+  "terms": { "exact": 22, "total": 22 }
+ },
+ "cookies": {
+  "overall": { "exact": 13, "total": 13 }
+ },
+ "probes": {
+  "model-policy-ko.txt": "low",
+  "hostile-policy-en.txt": "high",
+  "model-terms-ko.txt": "low",
+  "hostile-terms-en.txt": "high"
+ }
+}

@@ -4,6 +4,11 @@ const DEFAULT_MAX_PATH_SEGMENTS = 3;
 const DEFAULT_MAX_PATH_LENGTH = 180;
 const DEFAULT_POLICY_MAX_BYTES = 1024 * 1024;
 const DEFAULT_POLICY_TIMEOUT_MS = 12_000;
+
+// A saved observation state is named by one of these i18n keys, never by
+// text in the language of the moment it was saved.
+export const OBSERVATION_SNAPSHOT_LABEL_KEYS = new Set(["snapshotLabelUser", "snapshotLabelBaseline"]);
+
 export const MAX_RAW_NETWORK_URL_LENGTH = 16 * 1024;
 
 const ALLOWED_MESSAGE_TYPES = new Set([
@@ -15,11 +20,10 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "GET_COMPANION_OVERLAY_STATE",
   "GET_COMPANION_OVERLAY_PREFERENCE",
   "SET_COMPANION_OVERLAY_PREFERENCE",
-  "GET_ANALYSIS_MODE_PREFERENCE",
-  "SET_ANALYSIS_MODE_PREFERENCE",
   "PAGE_RISK_SCAN",
   "SET_RISK_INDICATOR",
-  "CHECK_SAVED_POLICIES_NOW"
+  "CHECK_SAVED_POLICIES_NOW",
+  "FETCH_SITE_DOCUMENT"
 ]);
 
 const POPUP_MESSAGE_TYPES = new Set([
@@ -29,10 +33,9 @@ const POPUP_MESSAGE_TYPES = new Set([
   "SAVE_MONITORED_POLICY_SNAPSHOT",
   "GET_COMPANION_OVERLAY_PREFERENCE",
   "SET_COMPANION_OVERLAY_PREFERENCE",
-  "GET_ANALYSIS_MODE_PREFERENCE",
-  "SET_ANALYSIS_MODE_PREFERENCE",
   "SET_RISK_INDICATOR",
-  "CHECK_SAVED_POLICIES_NOW"
+  "CHECK_SAVED_POLICIES_NOW",
+  "FETCH_SITE_DOCUMENT"
 ]);
 
 const CONTENT_MESSAGE_TYPES = new Set([
@@ -42,6 +45,12 @@ const CONTENT_MESSAGE_TYPES = new Set([
 ]);
 const SENSITIVE_QUERY_KEY = /(?:^|[_.\[-])(access|auth|code|credential|jwt|key|nonce|otp|pass|password|secret|session|signature|ticket|token)(?:$|[_.\]-])/i;
 const TOKEN_LIKE_PATH = /^(?:[a-f\d]{8}-[a-f\d-]{27,}|[a-f\d]{24,}|eyJ[a-zA-Z\d_-]{16,}|[a-zA-Z\d_-]{32,})$/;
+const KEPT_FILE_EXTENSIONS = "css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp";
+const KEPT_FILE_EXTENSION = new RegExp(`^(?:${KEPT_FILE_EXTENSIONS})$`);
+// What sanitizePathSegment writes in place of a segment. A segment that
+// already is one has been reduced: it stays as it is, so an address reduced
+// twice is the same as one reduced once (ruling R40).
+const PATH_SEGMENT_PLACEHOLDER = new RegExp(`^:(?:id|redacted|segment|file\\.(?:${KEPT_FILE_EXTENSIONS}))$`);
 const UUID_IDENTIFIER = /(?<![a-z\d])[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?![a-z\d])/gi;
 const LONG_HEX_IDENTIFIER = /(?<![a-z0-9])[a-f\d]{16,}(?![a-z0-9])/gi;
 const LONG_NUMBER_IDENTIFIER = /\d{6,}/g;
@@ -159,7 +168,15 @@ const SAFE_SEMANTIC_IDENTIFIER_SUFFIX_WORDS = new Set([
   "xsrf",
   "zip"
 ]);
-const SAFE_STANDALONE_IDENTIFIER_NAME = /^(?:_ga|_gid|_gat|_fbp|_fbc|amp_token|cookieconsent|csrftoken|jsessionid|phpsessid|connect\.sid)$/i;
+// Includes the fixed names consent tools give their consent-record cookies
+// (behavior.js reads them to recognise a choice made on an earlier visit).
+const SAFE_STANDALONE_IDENTIFIER_NAME = /^(?:_ga|_gid|_gat|_fbp|_fbc|amp_token|cookieconsent|csrftoken|jsessionid|phpsessid|connect\.sid|optanonalertboxclosed|euconsent-v2|didomi_token|notice_gdpr_prefs|notice_preferences)$/i;
+// Each is stored in one spelling: letter case could otherwise carry bits of an
+// identifier past the minimizer.
+const CANONICAL_STANDALONE_NAMES = new Map(
+  ["_ga", "_gid", "_gat", "_fbp", "_fbc", "amp_token", "CookieConsent", "csrftoken", "JSESSIONID", "PHPSESSID", "connect.sid",
+    "OptanonAlertBoxClosed", "euconsent-v2", "didomi_token", "notice_gdpr_prefs", "notice_preferences"].map((name) => [name.toLowerCase(), name])
+);
 const STATIC_TRACKING_COOKIE_NAME = /^(?:__utm[a-z]+|_?ga|_?gid|_?gat|_?gac|_?gcl|_?fbp|_?fbc|amp_token)$/i;
 const SEMANTIC_IDENTIFIER_HINTS = Object.freeze([
   [/(?:e-?mail|이메일)/i, "email"],
@@ -305,7 +322,7 @@ function minimizeUnknownIdentifierTokens(value) {
   const securityPrefix = /^(__(?:host|secure)-)(.+)$/i.exec(value);
   const prefix = securityPrefix?.[1] || "";
   const candidate = securityPrefix?.[2] || value;
-  if (SAFE_STANDALONE_IDENTIFIER_NAME.test(candidate)) return value;
+  if (SAFE_STANDALONE_IDENTIFIER_NAME.test(candidate)) return `${prefix}${CANONICAL_STANDALONE_NAMES.get(candidate.toLowerCase()) || candidate}`;
   if (/__(?:hex|identifier|number|token|uuid)__/.test(candidate)) return value;
 
   const tokenized = candidate
@@ -402,9 +419,14 @@ export function documentUrlFingerprint(rawUrl) {
   }
 }
 
+// Idempotent: sanitizePathSegment(sanitizePathSegment(x)) === sanitizePathSegment(x).
+// The background reduces addresses that are already reduced (a request's
+// address becomes the visit's key; a saved key is read back after a restart),
+// and every such key must equal the one reduced once from Chrome's address.
 function sanitizePathSegment(segment) {
   const decoded = safeDecodeURIComponent(segment).trim();
   if (!decoded) return "";
+  if (PATH_SEGMENT_PLACEHOLDER.test(decoded)) return decoded;
   if (decoded.length > 48 || decoded.includes("@") || TOKEN_LIKE_PATH.test(decoded)) {
     return ":redacted";
   }
@@ -415,13 +437,18 @@ function sanitizePathSegment(segment) {
     return normalized;
   }
 
-  const extensionMatch = /\.([a-z0-9]{1,8})$/.exec(normalized);
+  // Only a real file extension is set aside; any other ".suffix" (an id, a user
+  // name) stays part of the segment, so the route is not all route words.
+  const suffixMatch = /\.([a-z0-9]{1,8})$/.exec(normalized);
+  const extensionMatch = suffixMatch && KEPT_FILE_EXTENSION.test(suffixMatch[1]) ? suffixMatch : null;
   const withoutExtension = extensionMatch ? normalized.slice(0, -extensionMatch[0].length) : normalized;
   const words = withoutExtension.split(/[-_.]+/).filter(Boolean);
   if (words.length > 0 && words.every((word) => STATIC_ROUTE_WORDS.has(word))) {
-    return encodeURIComponent(normalized);
+    // Folding spaces and capitals can make a run of route words as long as a
+    // token; it is redacted now, as reducing it again would redact it.
+    return TOKEN_LIKE_PATH.test(normalized) ? ":redacted" : encodeURIComponent(normalized);
   }
-  if (extensionMatch && /^(?:css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp)$/.test(extensionMatch[1])) {
+  if (extensionMatch) {
     return `:file.${extensionMatch[1]}`;
   }
   return ":segment";
@@ -437,8 +464,14 @@ export function minimizePathname(pathname, options = {}) {
     .slice(0, maxSegments)
     .map(sanitizePathSegment)
     .filter(Boolean);
-  const minimized = segments.length > 0 ? `/${segments.join("/")}` : "/";
-  return minimized.slice(0, maxLength);
+  // Cut at a whole segment: a segment cut short would be reduced again into
+  // another placeholder, and the address would no longer be idempotent.
+  let minimized = "";
+  for (const segment of segments) {
+    if (minimized.length + 1 + segment.length > maxLength) break;
+    minimized += `/${segment}`;
+  }
+  return minimized || "/";
 }
 
 export function sanitizeFieldKeys(keys, options = {}) {
@@ -586,6 +619,12 @@ export function sanitizeCookieRecord(cookie = {}, metadata = {}) {
   const removed = Boolean(
     Object.hasOwn(metadata, "removed") ? metadata.removed : cookie.removed
   );
+  // Value-free: true only when cookies.onChanged showed the site setting or
+  // changing this cookie during the current observation session.
+  const changedThisSession =
+    (Object.hasOwn(metadata, "changedThisSession")
+      ? metadata.changedThisSession
+      : cookie.changedThisSession) === true;
   const deletedAt = [metadata.deletedAt, cookie.deletedAt]
     .find((value) => Number.isFinite(value) && value > 0);
   const explicitFirstSetObservedAt = [
@@ -686,6 +725,7 @@ export function sanitizeCookieRecord(cookie = {}, metadata = {}) {
     record.timeStamp = record.firstSetObservedAt;
   }
   if (Boolean(partitionKey) && Number.isFinite(deletedAt)) record.deletedAt = deletedAt;
+  if (changedThisSession) record.changedThisSession = true;
   return record;
 }
 
@@ -756,6 +796,12 @@ export function reconcileCookieRecords(records, changeInfo, options = {}) {
   const hasObservedEvidence =
     Boolean(normalizedPartitionKey(cookie.partitionKey)) && Number.isFinite(firstSetObservedAt);
 
+  // The inventory refresh rewrites cause to "inventory"; the flag from an
+  // earlier onChanged set in this session must survive it.
+  const changedThisSession =
+    previous?.changedThisSession === true ||
+    (options.changedThisSession === true && !changeInfo.removed);
+
   // A deletion alone is not evidence that the site set or updated a cookie in
   // this observation session. A tombstone survives only when it already has
   // safely attributed non-removal evidence.
@@ -777,7 +823,8 @@ export function reconcileCookieRecords(records, changeInfo, options = {}) {
         timingConfidence: hasObservedEvidence ? "observed" : "unknown",
         firstSetObservedAt: hasObservedEvidence ? firstSetObservedAt : undefined,
         lastSetObservedAt: hasObservedEvidence ? lastSetObservedAt : undefined,
-        deletedAt: Number.isFinite(deletedAt) ? deletedAt : undefined
+        deletedAt: Number.isFinite(deletedAt) ? deletedAt : undefined,
+        changedThisSession
       })
     );
   }
@@ -892,6 +939,19 @@ function isTrustedExtensionPageSender(sender, runtimeId) {
   }
 }
 
+// The extension pages that may run in a tab and speak for the user: the
+// settings page, the welcome page, and the popup when opened as a page.
+const TABBED_EXTENSION_PAGE_PATHS = new Set(["/src/options.html", "/src/welcome.html", "/src/popup.html"]);
+
+function isTabbedExtensionPageSender(sender, runtimeId) {
+  if (!isTrustedExtensionPageSender(sender, runtimeId) || sender.frameId !== 0) return false;
+  try {
+    return TABBED_EXTENSION_PAGE_PATHS.has(new URL(sender.url).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export function validateRuntimeMessage(message, sender, runtimeId) {
   if (!isPlainObject(message) || !ALLOWED_MESSAGE_TYPES.has(message.type)) {
     return { ok: false, error: "Unsupported message type" };
@@ -944,14 +1004,19 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
   }
 
   if (POPUP_MESSAGE_TYPES.has(message.type)) {
-    if (isContent) return { ok: false, error: "Message requires an extension-page sender" };
     const tablessMessage = [
       "CHECK_SAVED_POLICIES_NOW",
       "GET_COMPANION_OVERLAY_PREFERENCE",
-      "SET_COMPANION_OVERLAY_PREFERENCE",
-      "GET_ANALYSIS_MODE_PREFERENCE",
-      "SET_ANALYSIS_MODE_PREFERENCE"
+      "SET_COMPANION_OVERLAY_PREFERENCE"
     ].includes(message.type);
+    // The settings page is opened in a tab, so Chrome reports a tab for it as
+    // it does for a content script; its address (one of this extension's own
+    // pages, in the tab's top frame) tells them apart. It may send only the
+    // messages that act on no tab.
+    const tabbedExtensionPage = tablessMessage && isTabbedExtensionPageSender(sender, runtimeId);
+    if (isContent && !tabbedExtensionPage) {
+      return { ok: false, error: "Message requires an extension-page sender" };
+    }
     if (!tablessMessage && (!Number.isInteger(message.tabId) || message.tabId < 0)) {
       return { ok: false, error: "Invalid tab id" };
     }
@@ -967,24 +1032,6 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
     ) {
       return { ok: false, error: "Invalid companion overlay preference request" };
     }
-    if (
-      ["GET_ANALYSIS_MODE_PREFERENCE", "SET_ANALYSIS_MODE_PREFERENCE"].includes(message.type) &&
-      !isTrustedExtensionPageSender(sender, runtimeId)
-    ) {
-      return { ok: false, error: "Analysis mode requires a trusted extension-page sender" };
-    }
-    if (
-      message.type === "GET_ANALYSIS_MODE_PREFERENCE" &&
-      !hasExactKeys(message, ["type"])
-    ) {
-      return { ok: false, error: "Invalid analysis mode preference request" };
-    }
-    if (
-      message.type === "SET_ANALYSIS_MODE_PREFERENCE" &&
-      (!hasExactKeys(message, ["type", "mode"]) || !["page", "cookies"].includes(message.mode))
-    ) {
-      return { ok: false, error: "Invalid analysis mode preference request" };
-    }
     if (["CLEAR_NETWORK_ACTIVITY", "SAVE_OBSERVATION_SNAPSHOT"].includes(message.type)) {
       const validDocumentId =
         typeof message.documentId === "string" &&
@@ -999,8 +1046,9 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
     }
     if (
       message.type === "SAVE_OBSERVATION_SNAPSHOT" &&
-      message.label !== undefined &&
-      (typeof message.label !== "string" || message.label.length > 120)
+      ((message.label !== undefined &&
+        (typeof message.label !== "string" || message.label.length > 120)) ||
+        (message.labelKey !== undefined && !OBSERVATION_SNAPSHOT_LABEL_KEYS.has(message.labelKey)))
     ) {
       return { ok: false, error: "Invalid snapshot label" };
     }
@@ -1030,13 +1078,31 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         return { ok: false, error: "Invalid monitored policy snapshot request" };
       }
     }
+    if (message.type === "FETCH_SITE_DOCUMENT") {
+      // The popup asks for a document the current page links to. Only an
+      // extension page of this extension may ask; the background answers an
+      // unfetchable address with INVALID_URL and a changed page with STALE_PAGE.
+      const validDocumentId =
+        typeof message.documentId === "string" &&
+        message.documentId.length > 0 &&
+        message.documentId.length <= 128;
+      const validUrl =
+        typeof message.url === "string" && message.url.length > 0 && message.url.length <= 2_048;
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !hasExactKeys(message, ["type", "tabId", "documentId", "url"]) ||
+        !validDocumentId ||
+        !validUrl
+      ) {
+        return { ok: false, error: "Invalid site document request" };
+      }
+    }
     if (message.type === "SET_RISK_INDICATOR") {
       const indicator = message.indicator;
       const validIndicator =
         isPlainObject(indicator) &&
         (indicator.level === undefined || (typeof indicator.level === "string" && indicator.level.length <= 40)) &&
         (indicator.score === undefined || indicator.score === null || Number.isFinite(indicator.score)) &&
-        (indicator.label === undefined || (typeof indicator.label === "string" && indicator.label.length <= 240)) &&
         (indicator.source === undefined || (typeof indicator.source === "string" && indicator.source.length <= 40)) &&
         (indicator.title === undefined || (typeof indicator.title === "string" && indicator.title.length <= 512)) &&
         typeof indicator.documentFingerprint === "string" &&
@@ -1297,10 +1363,29 @@ export async function mapPolicyChecksWithConcurrency(entries, mapper, requestedC
   return results;
 }
 
+async function cancelResponseBody(response) {
+  await response.body?.cancel?.().catch?.(() => {});
+}
+
+// A redirect the fetch refused to follow. `code` lets the site-document fetch
+// tell the popup "open it in a tab" instead of a plain failure.
+function policyRedirectError(message) {
+  return Object.assign(new Error(message), { code: "REDIRECTED" });
+}
+
+// Redirects are never followed (ruling R24): with `redirect: "follow"` the
+// browser would request every hop, private-network addresses included, before
+// the final address could be checked. Policy monitoring uses
+// `redirect: "error"`. The popup's site-document fetch passes
+// `reportRedirects: true`, which uses `redirect: "manual"`: the browser stops at
+// the first redirect and returns an opaque redirect (whose Location cannot be
+// read), so the next hop is never requested and the redirect is reported with
+// code REDIRECTED rather than as an anonymous network error.
 export async function fetchPolicyDocument(rawUrl, options = {}) {
   const fetchImpl = options.fetchImpl || fetch;
   const timeoutMs = options.timeoutMs || DEFAULT_POLICY_TIMEOUT_MS;
   const maxBytes = options.maxBytes || DEFAULT_POLICY_MAX_BYTES;
+  const reportRedirects = options.reportRedirects === true;
   const requestUrl = validatePolicyFetchUrl(rawUrl, options);
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -1309,27 +1394,34 @@ export async function fetchPolicyDocument(rawUrl, options = {}) {
     const response = await fetchImpl(requestUrl.href, {
       credentials: "omit",
       cache: "no-store",
-      redirect: "error",
+      redirect: reportRedirects ? "manual" : "error",
       signal: controller.signal,
       headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
     });
 
-    if (response.status >= 300 && response.status < 400) {
-      await response.body?.cancel?.().catch?.(() => {});
-      throw new Error("Policy redirects are not allowed");
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      await cancelResponseBody(response);
+      throw policyRedirectError("Policy redirects are not allowed");
     }
     if (!response.ok) {
-      await response.body?.cancel?.().catch?.(() => {});
+      await cancelResponseBody(response);
       throw new Error(`Policy fetch failed: ${response.status}`);
     }
 
-    const finalUrl = validatePolicyFetchUrl(response.url || requestUrl.href, options);
+    let finalUrl;
+    try {
+      finalUrl = validatePolicyFetchUrl(response.url || requestUrl.href, options);
+    } catch (error) {
+      await cancelResponseBody(response);
+      if (response.url && response.url !== requestUrl.href) error.code = "REDIRECTED";
+      throw error;
+    }
     if (finalUrl.href !== requestUrl.href) {
-      await response.body?.cancel?.().catch?.(() => {});
-      throw new Error("Unexpected policy redirect");
+      await cancelResponseBody(response);
+      throw policyRedirectError("Unexpected policy redirect");
     }
     if (!isAllowedPolicyContentType(response.headers?.get?.("content-type"))) {
-      await response.body?.cancel?.().catch?.(() => {});
+      await cancelResponseBody(response);
       throw new Error("Unsupported policy content type");
     }
 

@@ -139,7 +139,8 @@ function executeOverlay({
     state: { status: "unknown", level: "unknown", score: null, source: "none" }
   },
   deferInitial = false,
-  topFrame = true
+  topFrame = true,
+  chromeMessages = null
 } = {}) {
   const withGeneration = (message) =>
     message && Number.isFinite(message.revision) && message.generation === undefined
@@ -168,6 +169,7 @@ function executeOverlay({
   const chrome = {
     i18n: {
       getMessage(key) {
+        if (chromeMessages) return chromeMessages[key] || "";
         const messages = {
           companionUnknown: "Unknown does not mean safe.",
           companionAnalyzing: "Analyzing the current page.",
@@ -290,46 +292,79 @@ test("mounts one fixed 56px bottom-left host without exposing state in light DOM
   assert.equal(snapshot.score, null);
   assert.equal(snapshot.text, "?");
   assert.equal(snapshot.role, "status");
-  assert.equal(snapshot.ariaValueNow, null);
-  assert.match(snapshot.ariaValueText, /safe/i);
+  assert.match(snapshot.ariaLabel, /safe/i);
 });
 
-test("renders continuous risk colors, numeric scores, and accessible meter text", () => {
+// Ruling R29: the page badge shows the same level as the toolbar badge
+// (OK / ! / !! / ?) in the level colour. No score is shown, spoken or exposed
+// as a meter value.
+const LEVEL_BADGES = Object.freeze({
+  low: { text: "OK", color: "#039855" },
+  medium: { text: "!", color: "#dc6803" },
+  high: { text: "!!", color: "#d92d20" }
+});
+
+test("shows the level as the toolbar's OK / ! / !! in the level colour, never a number", () => {
   const harness = executeOverlay({
     initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(0) }
   });
-  const expectedColors = new Map([
-    [0, "#039855"],
-    [25, "#70802C"],
-    [50, "#DC6803"],
-    [75, "#DB4B12"],
-    [100, "#D92D20"]
-  ]);
   let revision = 1;
-  for (const [score, color] of expectedColors) {
+  for (const [score, level] of [[0, "low"], [15, "low"], [25, "low"], [50, "medium"], [75, "high"], [85, "high"], [100, "high"]]) {
     revision += 1;
     harness.dispatch({
       type: "COMPANION_OVERLAY_STATE",
       revision,
-      state: readyState(score, score === 50 ? "cookie-analysis" : "page-analysis")
+      state: readyState(score, "page-analysis")
     });
     const snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
     assert.equal(snapshot.status, "ready");
-    assert.equal(snapshot.score, score);
-    assert.equal(snapshot.color, color);
-    assert.equal(snapshot.text, String(score));
-    assert.equal(snapshot.role, "meter");
-    assert.equal(snapshot.ariaValueNow, String(score));
-    assert.match(snapshot.ariaValueText, new RegExp(`${score}/100`));
-    assert.equal(snapshot.source, score === 50 ? "cookie-analysis" : "page-analysis");
+    assert.equal(snapshot.level, level);
+    assert.equal(snapshot.text, LEVEL_BADGES[level].text, `score ${score}`);
+    assert.equal(snapshot.color, LEVEL_BADGES[level].color, `score ${score}`);
+    assert.equal(snapshot.role, "status");
+    assert.equal(snapshot.source, "page-analysis");
+    assert.equal(Object.hasOwn(snapshot, "ariaValueNow"), false);
+    assert.doesNotMatch(snapshot.ariaLabel, /\d/, `no number is spoken: ${snapshot.ariaLabel}`);
+    assert.match(snapshot.ariaLabel, { low: /Low/, medium: /Caution/, high: /High/ }[level]);
   }
 
   const indicator = overlayHost(harness).closedShadow.children[1];
-  assert.equal(indicator.getAttribute("role"), "meter");
-  assert.equal(indicator.getAttribute("aria-valuemin"), "0");
-  assert.equal(indicator.getAttribute("aria-valuemax"), "100");
-  assert.equal(indicator.getAttribute("aria-valuenow"), "100");
-  assert.match(indicator.getAttribute("aria-valuetext"), /100\/100/);
+  assert.equal(indicator.textContent, "!!");
+  assert.equal(indicator.getAttribute("role"), "status");
+  for (const attribute of ["aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext"]) {
+    assert.equal(indicator.getAttribute(attribute), null, attribute);
+  }
+  assert.doesNotMatch(indicator.getAttribute("aria-label"), /\d/);
+
+  // The level the worker sends wins over the score's band.
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: revision + 1,
+    state: { status: "ready", level: "high", score: 15, source: "page-analysis", updatedAt: 1 }
+  });
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().text, "!!");
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().color, "#d92d20");
+
+  // An explicit "unknown" level is "?" whatever score comes with it, as on
+  // the toolbar (R33); only a state with no level at all (an older worker)
+  // falls back to the score's band.
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: revision + 2,
+    state: { status: "ready", level: "unknown", score: 85, source: "page-analysis", updatedAt: 1 }
+  });
+  let snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+  assert.equal(snapshot.text, "?");
+  assert.equal(snapshot.color, "#667085");
+  assert.equal(snapshot.level, "unknown");
+  assert.match(snapshot.ariaLabel, /safe/i);
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: revision + 3,
+    state: { status: "ready", score: 85, source: "page-analysis", updatedAt: 1 }
+  });
+  snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+  assert.equal(snapshot.text, "!!");
 });
 
 test("shows analyzing and unavailable states without pretending they are numeric risk", () => {
@@ -347,7 +382,7 @@ test("shows analyzing and unavailable states without pretending they are numeric
   assert.equal(snapshot.score, null);
   assert.equal(snapshot.role, "status");
   assert.equal(snapshot.color, "#667085");
-  assert.match(snapshot.ariaValueText, /Analyzing/i);
+  assert.match(snapshot.ariaLabel, /Analyzing/i);
 
   harness.dispatch({
     type: "COMPANION_OVERLAY_STATE",
@@ -356,8 +391,9 @@ test("shows analyzing and unavailable states without pretending they are numeric
   });
   snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
   assert.equal(snapshot.status, "unavailable");
-  assert.equal(snapshot.text, "!");
-  assert.equal(snapshot.ariaValueNow, null);
+  // "!" means Caution now; a result that can't be loaded reads as "?".
+  assert.equal(snapshot.text, "?");
+  assert.equal(snapshot.color, "#667085");
   const indicator = overlayHost(harness).closedShadow.children[1];
   assert.equal(indicator.getAttribute("aria-valuenow"), null);
   assert.equal(indicator.getAttribute("role"), "status");
@@ -585,4 +621,122 @@ test("fails closed and resynchronizes when a document returns from BFCache", () 
   }
   assert.equal(harness.requests.length, requestCount, "synthetic page events cannot trigger runtime work");
   assert.equal(overlayHost(harness), null);
+});
+
+// Chrome's own UI language, which the user's choice in unveily overrides.
+const KOREAN_CHROME_MESSAGES = Object.freeze({
+  companionUnknown: "아직 완료된 분석 결과가 없습니다. 알 수 없음은 안전 판정이 아닙니다.",
+  companionAnalyzing: "현재 페이지를 분석하는 중입니다.",
+  companionLowRisk: "낮은 위험",
+  companionCautionRisk: "주의 위험",
+  companionHighRisk: "높은 위험"
+});
+
+async function labelsInLanguage(locale, states) {
+  const previousChrome = globalThis.chrome;
+  globalThis.chrome = { i18n: { getUILanguage: () => "ko", getMessage: (key) => KOREAN_CHROME_MESSAGES[key] || "" } };
+  try {
+    const moduleUrl = new URL("../src/i18n.js", import.meta.url);
+    moduleUrl.searchParams.set("overlay-labels", `${locale}-${Math.random()}`);
+    const { setLocalePreference, t } = await import(moduleUrl.href);
+    const { companionOverlayLabels } = await import("../src/companionRuntime.js");
+    await setLocalePreference(locale);
+    return states.map((state) => companionOverlayLabels(state, t));
+  } finally {
+    if (previousChrome === undefined) delete globalThis.chrome;
+    else globalThis.chrome = previousChrome;
+  }
+}
+
+test("the badge speaks the language chosen in unveily, not Chrome's (English chosen, Chrome in Korean)", async () => {
+  const [ready, analyzing] = await labelsInLanguage("en", [
+    readyState(84),
+    { status: "analyzing", level: "analyzing", score: null, source: "none" }
+  ]);
+  assert.deepEqual(Object.keys(ready).sort(), ["ariaLabel", "levelText", "title"]);
+
+  const harness = executeOverlay({
+    chromeMessages: KOREAN_CHROME_MESSAGES,
+    initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(84), labels: ready }
+  });
+  const indicator = overlayHost(harness).closedShadow.children[1];
+  const ariaLabel = indicator.getAttribute("aria-label");
+  assert.doesNotMatch(ariaLabel, /[가-힣]/, ariaLabel);
+  assert.match(ariaLabel, /High/);
+  assert.doesNotMatch(ariaLabel, /84|\/100/, "no score is spoken");
+  const snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+  assert.equal(snapshot.levelText, "High");
+  assert.doesNotMatch(snapshot.title, /[가-힣]/);
+  assert.equal(snapshot.text, "!!", "the badge shows the level, not the number");
+
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: 2,
+    state: { status: "analyzing", level: "analyzing", score: null, source: "none" },
+    labels: analyzing
+  });
+  assert.doesNotMatch(indicator.getAttribute("aria-label") || "", /[가-힣]/);
+  assert.match(harness.sandbox.__unveilyCompanionOverlay.snapshot().ariaLabel, /Checking/);
+});
+
+test("the badge speaks Korean when Korean is chosen, and uses Chrome's text only without labels", async () => {
+  const [ready] = await labelsInLanguage("ko", [readyState(30)]);
+  const harness = executeOverlay({
+    initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(30), labels: ready }
+  });
+  const indicator = overlayHost(harness).closedShadow.children[1];
+  assert.match(indicator.getAttribute("aria-label"), /낮음/);
+  assert.doesNotMatch(indicator.getAttribute("aria-label"), /\d/);
+  assert.equal(indicator.textContent, "OK");
+
+  // An older worker that sends no labels: the built-in text (Chrome's language) remains.
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(90) });
+  assert.equal(indicator.getAttribute("aria-label"), "High risk");
+
+  // Malformed labels are ignored rather than shown.
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: 3,
+    state: readyState(90),
+    labels: { title: 7, levelText: ["x"], ariaLabel: "" }
+  });
+  assert.equal(indicator.getAttribute("aria-label"), "High risk");
+  harness.dispatch({
+    type: "COMPANION_OVERLAY_STATE",
+    revision: 4,
+    state: readyState(90),
+    labels: { title: "t", levelText: "l", ariaLabel: "x".repeat(5_000) }
+  });
+  assert.ok(indicator.getAttribute("aria-label").length <= 300, "labels are bounded");
+});
+
+test("badge labels cover every status in plain words", async () => {
+  const statuses = ["unknown", "analyzing", "paused", "excluded", "unsupported", "unavailable"];
+  for (const locale of ["ko", "en"]) {
+    const labels = await labelsInLanguage(locale, [
+      ...statuses.map((status) => ({ status, level: "unknown", score: null, source: "none" })),
+      readyState(10),
+      readyState(50),
+      readyState(90),
+      { status: "ready", level: "unknown", score: 70, source: "none" }
+    ]);
+    for (const label of labels) {
+      for (const value of Object.values(label)) {
+        assert.equal(typeof value, "string");
+        assert.ok(value.length > 0);
+        assert.doesNotMatch(value, /companion|overlay|observ|컴패니언|오버레이|관찰|습니다|^overlay|^verdictLevel/i, value);
+        if (locale === "en") assert.doesNotMatch(value, /[가-힣]/, value);
+        // Ruling R29: no score, in any form.
+        assert.doesNotMatch(value, /\d/, value);
+      }
+    }
+    assert.equal(new Set(labels.slice(0, statuses.length).map((label) => label.ariaLabel)).size, statuses.length);
+    assert.deepEqual(
+      labels.slice(statuses.length, -1).map((label) => label.levelText),
+      locale === "ko" ? ["낮음", "주의", "높음"] : ["Low", "Caution", "High"]
+    );
+    // An explicit "unknown" level with a score speaks as "no result yet",
+    // never as the score's band (R33).
+    assert.deepEqual(labels.at(-1), labels[0]);
+  }
 });

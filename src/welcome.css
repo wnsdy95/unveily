@@ -1,0 +1,543 @@
+/* The welcome page. Colours and type follow popup.css. */
+:root {
+  color-scheme: light;
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #17202a;
+  background: #f5f7fa;
+  --line: #d7dee8;
+  --line-soft: #eef2f6;
+  --muted: #5d6b7c;
+  --text-soft: #344054;
+  --accent: #155eef;
+  --accent-hover: #0f4fd1;
+  --focus: #84adff;
+  --low: #2f7a4f;
+  --low-tint: #ecf6f0;
+  --medium: #b26a00;
+  --medium-tint: #fdf3e3;
+  --high: #c0362c;
+  --high-tint: #fbebea;
+  --unknown: #667085;
+  --unknown-tint: #f0f2f5;
+  --low-text: #276843;
+  --medium-text: #8a5100;
+  --high-text: #ad2f26;
+  --unknown-text: #475467;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: #f5f7fa;
+  overflow-wrap: break-word;
+}
+
+/* Korean breaks between words, not inside them. */
+html:lang(ko) body {
+  word-break: keep-all;
+}
+
+h1,
+h2,
+h3,
+p,
+ol,
+ul {
+  margin: 0;
+}
+
+ol,
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+select {
+  font: inherit;
+}
+
+button:focus-visible,
+select:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.page {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 20px 16px 40px;
+}
+
+/* Header: name and language. */
+
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+}
+
+.brand-icon {
+  width: 28px;
+  height: 28px;
+}
+
+.language-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.language-field select {
+  min-width: 132px;
+  height: 34px;
+  border: 1px solid #c3ccda;
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 0 8px;
+  color: #253346;
+  font-size: 13.5px;
+}
+
+/* What unveily does. */
+
+.hero {
+  margin: 28px 0 26px;
+}
+
+h1 {
+  font-size: 30px;
+  line-height: 1.25;
+}
+
+.purpose {
+  max-width: 640px;
+  margin-top: 10px;
+  color: var(--text-soft);
+  font-size: 18px;
+  line-height: 1.55;
+}
+
+.section-title {
+  color: #475467;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+/* Three steps: one column on a phone, side by side when there is room. */
+
+.steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 10px;
+}
+
+.step {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 16px 18px 18px;
+}
+
+.step h3 {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.step p {
+  margin-top: 6px;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.step-number {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* Small pictures of the toolbar, the menu and the answer. */
+
+.illustration {
+  display: flex;
+  height: 118px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: #f5f7fa;
+  padding: 12px 12px 12px 40px;
+}
+
+.mock-browser {
+  width: 100%;
+  max-width: 230px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(16, 24, 40, 0.06);
+}
+
+.mock-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line-soft);
+  padding: 7px 8px;
+}
+
+.mock-address {
+  height: 14px;
+  flex: 1 1 auto;
+  border-radius: 7px;
+  background: #eef2f6;
+}
+
+.mock-button {
+  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  color: #475467;
+}
+
+/* The control to press is ringed. */
+.puzzle-button,
+.pin-button,
+.unveily-button {
+  box-shadow: 0 0 0 2px var(--accent);
+  background: #eef4ff;
+  color: var(--accent);
+}
+
+.mock-menu {
+  padding: 6px 8px 8px;
+}
+
+.mock-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: 6px;
+  background: #f8fafc;
+  padding: 4px 4px 4px 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mock-name {
+  flex: 1 1 auto;
+}
+
+.mock-cursor {
+  position: absolute;
+  right: -2px;
+  bottom: -12px;
+}
+
+.mock-page {
+  display: grid;
+  gap: 6px;
+  padding: 10px 10px 12px;
+}
+
+.mock-line {
+  display: block;
+  width: 70%;
+  height: 8px;
+  border-radius: 4px;
+  background: #e4e8ee;
+}
+
+.mock-line.wide {
+  width: 92%;
+}
+
+.mock-line.short {
+  width: 45%;
+}
+
+.mock-verdict {
+  display: flex;
+  width: 100%;
+  max-width: 230px;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid #f1dcb8;
+  border-left: 6px solid var(--medium);
+  border-radius: 8px;
+  background: var(--medium-tint);
+  padding: 12px;
+}
+
+.mock-verdict-lines {
+  display: grid;
+  flex: 1 1 auto;
+  gap: 7px;
+}
+
+.mock-line.medium-word {
+  width: 38%;
+  height: 10px;
+  background: var(--medium);
+}
+
+/* The four answers. */
+
+.levels {
+  display: grid;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.levels li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-soft);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+
+.level-pill {
+  flex: 0 0 auto;
+  min-width: 64px;
+  border-radius: 999px;
+  background: var(--unknown-tint);
+  padding: 3px 10px;
+  color: var(--unknown-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.level-pill.level-low {
+  background: var(--low-tint);
+  color: var(--low-text);
+}
+
+.level-pill.level-medium {
+  background: var(--medium-tint);
+  color: var(--medium-text);
+}
+
+.level-pill.level-high {
+  background: var(--high-tint);
+  color: var(--high-text);
+}
+
+/* The toolbar badge and the privacy promise. */
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+  padding: 18px 20px 20px;
+}
+
+.card-title {
+  font-size: 17px;
+  line-height: 1.35;
+}
+
+.card-text {
+  margin-top: 6px;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.legend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-radius: 10px;
+  background: #f8fafc;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* The icon with Chrome's badge on its lower right, as in the toolbar. */
+.toolbar-icon {
+  position: relative;
+  display: inline-block;
+  width: 34px;
+  height: 30px;
+  flex: 0 0 auto;
+}
+
+.toolbar-icon img {
+  width: 24px;
+  height: 24px;
+}
+
+.toolbar-badge {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  min-width: 18px;
+  border-radius: 4px;
+  padding: 1px 3px;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  text-align: center;
+}
+
+/* The toolbar's own colours (background.js BADGE_BY_LEVEL). */
+.badge-low {
+  background: #039855;
+}
+
+.badge-medium {
+  background: #dc6803;
+}
+
+.badge-high {
+  background: #d92d20;
+}
+
+.badge-unknown {
+  background: #667085;
+}
+
+.promise {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.promise li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--text-soft);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.promise svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+  color: var(--low);
+}
+
+/* Next step. */
+
+.next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 22px;
+}
+
+.button {
+  min-height: 42px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--accent);
+  padding: 0 20px;
+  color: #ffffff;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.button:hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+
+.status {
+  color: #b42318;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.status:empty {
+  display: none;
+}
+
+.page-footer {
+  margin-top: 28px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+@media (min-width: 860px) {
+  .page {
+    padding: 28px 28px 48px;
+  }
+
+  .hero {
+    margin: 40px 0 34px;
+  }
+
+  h1 {
+    font-size: 36px;
+  }
+
+  .steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .columns {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}

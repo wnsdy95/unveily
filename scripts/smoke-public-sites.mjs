@@ -11,12 +11,19 @@ import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 
 import { documentUrlFingerprint } from "../src/backgroundSecurity.js";
-import { riskColorForScore } from "../src/riskColor.js";
 
 const REPOSITORY_ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MINIMUM_CHROME_VERSION = 140;
 const DEFAULT_TIMEOUT_MS = 45_000;
-const ANALYSIS_MODE_PREFERENCE_KEY = "analysisModePreferenceV1";
+// The popup's verdict levels, their canonical scores (verdict.js levelScore)
+// and the toolbar badge each one shows (background.js BADGE_BY_LEVEL).
+const LEVEL_SCORES = Object.freeze({ low: 15, medium: 50, high: 85, unknown: null });
+const BADGES = Object.freeze({
+  low: { text: "OK", color: "#039855" },
+  medium: { text: "!", color: "#dc6803" },
+  high: { text: "!!", color: "#d92d20" },
+  unknown: { text: "?", color: "#667085" }
+});
 const COMPANION_OVERLAY_ENABLED_KEY = "companionOverlayEnabled";
 const REPORT_SCHEMA_VERSION = 1;
 
@@ -737,7 +744,7 @@ async function openPopup({ browser, extension, extensionId, page }) {
   await withTimeout(page.triggerExtensionAction(extension), "extension action trigger", 10_000);
   const target = await targetPromise;
   const popup = await target.asPage();
-  await popup.waitForSelector("#analyzePageButton", { timeout: DEFAULT_TIMEOUT_MS });
+  await popup.waitForSelector("#verdict .verdict-card", { timeout: DEFAULT_TIMEOUT_MS });
   return popup;
 }
 
@@ -746,93 +753,81 @@ async function closePopup(popup) {
   await withTimeout(popup.close(), "popup close", 5_000);
 }
 
+// The popup analyses the page as soon as it opens. A verdict card with a
+// level and a sentence and three settled areas is a completed analysis; a
+// message card (unsupported or unreadable page) is an error.
 async function popupState(popup) {
   return popup.evaluate(() => {
-    const result = document.querySelector("#result");
-    const meter = result?.querySelector("meter") || null;
-    const status = document.querySelector("#status");
-    const source = document.querySelector("#sourceLabel")?.textContent?.trim() || "";
-    const scoreCard = result?.querySelector(".score-card") || null;
-    const modes = Object.fromEntries(
-      Array.from(document.querySelectorAll(".mode-button"), (button) => [
-        button.dataset.mode,
-        button.getAttribute("aria-pressed") === "true"
-      ])
-    );
-    const statusText = status?.textContent?.trim() || "";
-    const busy = /읽는 중|분석하는 중|Reading|Analyzing/i.test(statusText);
-    const notPolicy = new Set([
-      "현재 텍스트를 약관 또는 개인정보처리방침으로 신뢰하기 어렵습니다.",
-      "This text cannot be identified reliably as terms or a privacy policy."
-    ]).has(statusText);
-    const completed =
-      /분석 완료|Analysis complete/i.test(statusText) &&
-      (result?.childElementCount || 0) > 0;
-    const terminalKind = busy
+    const card = document.querySelector("#verdict .verdict-card");
+    const areas = Array.from(document.querySelectorAll("#areas > li[data-area]"), (area) => ({
+      id: area.dataset.area,
+      state: area.dataset.state
+    }));
+    const level = card?.dataset.level || "";
+    const settled = areas.length === 3 && areas.every((area) => area.state !== "loading");
+    const terminalKind = !card || level === "loading"
       ? "busy"
-      : notPolicy
-        ? "not_policy"
-        : completed
+      : card.classList.contains("is-message")
+        ? "error"
+        : settled
           ? "completed"
-          : status?.classList.contains("error")
-            ? "error"
-            : "pending";
+          : "busy";
     return {
-      mode: Object.entries(modes).find(([, pressed]) => pressed)?.[0] || "",
-      busy,
       terminalKind,
-      statusPresent: statusText.length > 0,
-      statusError: Boolean(status?.classList.contains("error")),
-      sourceResolved: Boolean(source && !["현재 페이지", "Current page"].includes(source)),
-      resultChildCount: result?.childElementCount || 0,
-      resultTextLength: result?.textContent?.replace(/\s+/g, " ").trim().length || 0,
-      score: meter && Number.isFinite(Number(meter.value)) ? Number(meter.value) : null,
-      level: /(?:^|\s)level-(low|medium|high)(?:\s|$)/u.exec(scoreCard?.className || "")?.[1] || "unknown",
-      meterMin: meter?.getAttribute("min") || "",
-      meterMax: meter?.getAttribute("max") || ""
+      level,
+      sentencePresent: Boolean(card?.querySelector(".verdict-sentence")?.textContent?.trim()),
+      hostResolved: Boolean(document.querySelector("#siteHost")?.textContent?.trim()),
+      areas,
+      statusError: Boolean(document.querySelector("#status")?.classList.contains("error"))
     };
   });
 }
 
-async function waitForPopupAnalysis(popup, expectedMode) {
+async function waitForPopupAnalysis(popup) {
   let latest = null;
   try {
-    return await waitFor(
+    const state = await waitFor(
       async () => {
         latest = await popupState(popup);
-        const terminal =
-          latest.mode === expectedMode &&
-          latest.statusPresent &&
-          ["completed", "not_policy", "error"].includes(latest.terminalKind);
-        return terminal ? latest : null;
+        return ["completed", "error"].includes(latest.terminalKind) ? latest : null;
       },
-      { label: `${expectedMode} analysis to reach a terminal popup state` }
+      { label: "the popup verdict to reach a terminal state" }
     );
+    return { ...state, score: Object.hasOwn(LEVEL_SCORES, state.level) ? LEVEL_SCORES[state.level] : null };
   } catch (error) {
     throw new Error(`${error.message} Last popup state: ${JSON.stringify(latest)}`);
   }
 }
 
-async function waitForPopupToggle(popup, enabled) {
-  await popup.waitForFunction(
+async function waitForSettingsBadgeSwitch(settingsPage, enabled) {
+  await settingsPage.waitForFunction(
     (expected) => {
-      const button = document.querySelector("#companionOverlayToggleButton");
-      return button && !button.disabled && button.getAttribute("aria-pressed") === String(expected);
+      const toggle = document.querySelector("#companionOverlayEnabled");
+      return toggle instanceof HTMLInputElement && !toggle.disabled && toggle.checked === expected;
     },
     { timeout: DEFAULT_TIMEOUT_MS },
     enabled
   );
 }
 
-async function enableOverlayFromPopup(popup) {
-  await waitForPopupToggle(popup, false);
-  await popup.click("#companionOverlayToggleButton");
-  await waitForPopupToggle(popup, true);
-  const preference = await popup.evaluate(async (storageKey) => ({
+// The page-badge switch lives on the settings page. The install's welcome
+// tab is turned into the settings page, used once, and closed before any
+// public site is opened.
+async function enableOverlayFromSettings(settingsPage, extensionId) {
+  await settingsPage.goto(`chrome-extension://${extensionId}/src/options.html`, { waitUntil: "domcontentloaded" });
+  await waitForSettingsBadgeSwitch(settingsPage, false);
+  await settingsPage.$eval("#companionOverlayEnabled", (toggle) => toggle.click());
+  await waitForSettingsBadgeSwitch(settingsPage, true);
+  const preference = await settingsPage.evaluate(async (storageKey) => ({
     stored: (await chrome.storage.local.get(storageKey))?.[storageKey],
     runtime: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
   }), COMPANION_OVERLAY_ENABLED_KEY);
   assert.deepEqual(preference, { stored: true, runtime: { ok: true, enabled: true } });
+  await settingsPage.close();
+}
+
+function levelForScore(score) {
+  return score >= 67 ? "high" : score >= 34 ? "medium" : "low";
 }
 
 async function verifyPopupScrolling(popup) {
@@ -841,9 +836,20 @@ async function verifyPopupScrolling(popup) {
     scrollingElement.scrollTop = 0;
     return {
       scrollHeight: scrollingElement.scrollHeight,
-      clientHeight: scrollingElement.clientHeight
+      clientHeight: scrollingElement.clientHeight,
+      horizontalOverflow: scrollingElement.scrollWidth > scrollingElement.clientWidth
     };
   });
+  // The answer-first popup usually fits; it only has to scroll when it doesn't.
+  if (before.scrollHeight <= before.clientHeight) {
+    return {
+      scrollable: false,
+      scrolled: false,
+      horizontalOverflow: before.horizontalOverflow,
+      scrollHeight: before.scrollHeight,
+      clientHeight: before.clientHeight
+    };
+  }
   await popup.mouse.move(200, 300);
   await popup.mouse.wheel({ deltaY: Math.max(800, before.scrollHeight) });
   const after = await waitFor(
@@ -851,28 +857,12 @@ async function verifyPopupScrolling(popup) {
     { timeoutMs: 10_000, label: "popup wheel scrolling" }
   );
   return {
-    scrollable: before.scrollHeight > before.clientHeight,
+    scrollable: true,
     scrolled: after > 0,
+    horizontalOverflow: before.horizontalOverflow,
     scrollHeight: before.scrollHeight,
     clientHeight: before.clientHeight
   };
-}
-
-async function switchModeAndClose(popup, nextMode) {
-  const selector = nextMode === "cookies" ? "#analyzeCookiesButton" : "#analyzePageButton";
-  await popup.click(selector);
-  await closePopup(popup);
-}
-
-async function waitForStoredMode(extensionPage, expectedMode) {
-  return waitFor(
-    () =>
-      extensionPage.evaluate(async ({ key, expected }) => {
-        const stored = await chrome.storage.local.get(key);
-        return stored?.[key] === expected;
-      }, { key: ANALYSIS_MODE_PREFERENCE_KEY, expected: expectedMode }),
-    { timeoutMs: 10_000, label: `stored analysis mode ${expectedMode}` }
-  );
 }
 
 async function observationSummary(popup, tabId, expectedDocumentFingerprint) {
@@ -957,18 +947,17 @@ async function overlayState(worker, tabId) {
   }, tabId);
 }
 
-async function waitForOverlayMatchingPopup(worker, tabId, popup, expectedMode) {
-  const expectedSource = expectedMode === "cookies" ? "cookie-analysis" : "page-analysis";
+async function waitForOverlayMatchingPopup(worker, tabId, popup) {
   return waitFor(
     async () => {
       const state = await overlayState(worker, tabId);
       const snapshot = state?.snapshot;
       const resultMatches = popup.score === null
-        ? snapshot?.score === null && snapshot?.source === "none" && snapshot?.status === "unknown"
+        ? snapshot?.score === null && snapshot?.status === "unknown"
         : snapshot?.score === popup.score &&
-          snapshot?.source === expectedSource &&
+          snapshot?.source === "page-analysis" &&
           snapshot?.status === "ready" &&
-          snapshot?.color === riskColorForScore(popup.score);
+          snapshot?.color === BADGES[levelForScore(popup.score)].color;
       return snapshot?.enabled === true &&
         snapshot?.mounted === true &&
         state.ownedHostCount === 1 &&
@@ -976,12 +965,12 @@ async function waitForOverlayMatchingPopup(worker, tabId, popup, expectedMode) {
         ? state
         : null;
     },
-    { label: `${expectedMode} popup result in the companion overlay on tab ${tabId}` }
+    { label: `popup verdict in the companion overlay on tab ${tabId}` }
   );
 }
 
 async function waitForFreshNavigationOverlay(worker, tabId) {
-  const explicitSources = new Set(["page-analysis", "cookie-analysis"]);
+  const explicitSources = new Set(["page-analysis"]);
   return waitFor(
     async () => {
       const state = await overlayState(worker, tabId);
@@ -997,7 +986,7 @@ async function waitForFreshNavigationOverlay(worker, tabId) {
   );
 }
 
-function overlayChecks(state, popup, expectedMode) {
+function overlayChecks(state, popup) {
   const snapshot = state?.snapshot || {};
   const host = state?.host;
   const checks = {
@@ -1021,18 +1010,17 @@ function overlayChecks(state, popup, expectedMode) {
       host?.height === 56 &&
       host?.pointerEvents === "none" &&
       host?.zIndex === "2147483647",
-    sourceMatchesPopupMode:
-      popup.score === null
-        ? snapshot.source === "none"
-        : snapshot.source === (expectedMode === "cookies" ? "cookie-analysis" : "page-analysis"),
+    sourceMatchesPopup: popup.score === null || snapshot.source === "page-analysis",
     scoreMatchesPopup:
       popup.score === null
         ? snapshot.score === null && snapshot.status === "unknown" && snapshot.role === "status"
         : snapshot.score === popup.score &&
           snapshot.status === "ready" &&
-          snapshot.role === "meter" &&
-          snapshot.ariaValueNow === String(popup.score) &&
-          snapshot.color === riskColorForScore(popup.score)
+          snapshot.role === "status" &&
+          // The page badge shows the toolbar's word, never a number (R29).
+          snapshot.text === BADGES[levelForScore(popup.score)].text &&
+          snapshot.color === BADGES[levelForScore(popup.score)].color &&
+          !/\d/.test(snapshot.ariaLabel || "")
   };
   return checks;
 }
@@ -1050,105 +1038,84 @@ async function badgeState(worker, tabId) {
   }), tabId);
 }
 
-function badgeChecks(state, score, level) {
-  if (score === null) {
-    return {
-      textMatchesScore: state?.text === "",
-      colorMatchesScore: true
-    };
-  }
-  const expectedText = level === "low" ? "L" : level === "medium" ? "!" : level === "high" ? "H" : "";
+function badgeChecks(state, level) {
+  const expected = BADGES[level];
   return {
-    textMatchesScore: Boolean(expectedText) && state?.text === expectedText,
-    colorMatchesScore:
-      JSON.stringify(state?.color || null) === JSON.stringify(rgbaForHex(riskColorForScore(score)))
+    textMatchesLevel: Boolean(expected) && state?.text === expected.text,
+    colorMatchesLevel:
+      Boolean(expected) && JSON.stringify(state?.color || null) === JSON.stringify(rgbaForHex(expected.color))
   };
 }
 
 function popupChecks(state, expectedPolicy) {
-  const hasNumericScore = Number.isFinite(state?.score) && state.score >= 0 && state.score <= 100;
   return {
-    pageModeSelected: state?.mode === "page",
-    pageSourceResolved: state?.sourceResolved === true,
-    expectedPolicyScored: !expectedPolicy || hasNumericScore,
-    terminalKindValid:
-      state?.terminalKind === "not_policy" || state?.terminalKind === "completed",
-    meterBoundsValid:
-      !hasNumericScore || (state.meterMin === "0" && state.meterMax === "100"),
-    resultShapeValid:
-      hasNumericScore
-        ? state.terminalKind === "completed" &&
-          state.statusError === false &&
-          state.resultChildCount > 0 &&
-          state.resultTextLength > 100 &&
-          ["low", "medium", "high"].includes(state.level)
-        : state.terminalKind === "not_policy" &&
-          state.statusError === true &&
-          state.resultChildCount === 0 &&
-          state.level === "unknown"
+    terminalKindValid: state?.terminalKind === "completed",
+    verdictShown: Object.hasOwn(LEVEL_SCORES, state?.level) && state?.sentencePresent === true,
+    hostResolved: state?.hostResolved === true,
+    areasSettled:
+      Array.isArray(state?.areas) &&
+      state.areas.length === 3 &&
+      state.areas.every((area) => area.state !== "loading"),
+    // A policy page is read as its own document, so a policy or terms area
+    // is judged from it.
+    ownDocumentRead:
+      !expectedPolicy ||
+      (Array.isArray(state?.areas) &&
+        state.areas.some((area) => ["policy", "terms"].includes(area.id) && area.state === "ready"))
   };
 }
 
 function verifyPopupTerminalClassifier(report) {
-  const common = {
-    mode: "page",
-    sourceResolved: true,
-    meterMin: "",
-    meterMax: "",
-    resultTextLength: 0
-  };
-  const notPolicy = popupChecks(
+  const settledAreas = [
+    { id: "behavior", state: "ready" },
+    { id: "policy", state: "ready" },
+    { id: "terms", state: "not_found" }
+  ];
+  const completedPolicy = popupChecks(
+    { terminalKind: "completed", level: "medium", sentencePresent: true, hostResolved: true, areas: settledAreas },
+    true
+  );
+  assert.ok(Object.values(completedPolicy).every(Boolean), "a judged policy page must remain valid");
+  const ordinary = popupChecks(
     {
-      ...common,
-      score: null,
-      terminalKind: "not_policy",
-      statusError: true,
-      resultChildCount: 0,
-      level: "unknown"
+      terminalKind: "completed",
+      level: "low",
+      sentencePresent: true,
+      hostResolved: true,
+      areas: [{ id: "behavior", state: "ready" }, { id: "policy", state: "unreadable" }, { id: "terms", state: "not_found" }]
     },
     false
   );
-  assert.ok(Object.values(notPolicy).every(Boolean), "not-policy must be a valid ordinary result");
+  assert.ok(Object.values(ordinary).every(Boolean), "an ordinary page verdict must remain valid");
   const actualError = popupChecks(
-    {
-      ...common,
-      score: null,
-      terminalKind: "error",
-      statusError: true,
-      resultChildCount: 0,
-      level: "unknown"
-    },
+    { terminalKind: "error", level: "unknown", sentencePresent: false, hostResolved: true, areas: [] },
     false
   );
   assert.ok(
     Object.values(actualError).some((value) => value !== true),
-    "a popup analysis error must never pass as not-policy"
+    "a popup analysis error must never pass as a verdict"
   );
-  const completedPolicy = popupChecks(
+  const unreadPolicyPage = popupChecks(
     {
-      ...common,
-      score: 50,
       terminalKind: "completed",
-      statusError: false,
-      resultChildCount: 1,
-      resultTextLength: 101,
-      level: "medium",
-      meterMin: "0",
-      meterMax: "100"
+      level: "low",
+      sentencePresent: true,
+      hostResolved: true,
+      areas: [{ id: "behavior", state: "ready" }, { id: "policy", state: "unreadable" }, { id: "terms", state: "not_found" }]
     },
     true
   );
-  assert.ok(Object.values(completedPolicy).every(Boolean), "a scored policy must remain valid");
+  assert.equal(unreadPolicyPage.ownDocumentRead, false, "a policy page must be read as its own document");
   report.safety.popupTerminalClassifierVerified = true;
 }
 
-async function waitForMatchingBadge(worker, tabId, score, level) {
+async function waitForMatchingBadge(worker, tabId, level) {
   return waitFor(
     async () => {
       const state = await badgeState(worker, tabId);
-      return Object.values(badgeChecks(state, score, level)).every(Boolean) ? state : null;
+      return Object.values(badgeChecks(state, level)).every(Boolean) ? state : null;
     },
-    { label: `badge matching popup score on tab ${tabId}` }
+    { label: `badge matching the popup verdict on tab ${tabId}` }
   );
 }
 
@@ -1163,14 +1130,13 @@ function summarizeOutcome(record) {
     record.observation?.ok === true,
     record.observation?.observationEnabled === true,
     record.observation?.sessionMatchesActiveDocument === true,
-    record.popup?.mode === record.expectedMode,
     ...Object.values(record.popup?.checks || {}),
-    record.popup?.scroll?.scrollable === true,
-    record.popup?.scroll?.scrolled === true,
+    record.popup?.scroll?.horizontalOverflow === false,
+    record.popup?.scroll?.scrollable !== true || record.popup?.scroll?.scrolled === true,
     record.overlay?.navigationFresh === true,
     ...Object.values(record.overlay?.checks || {}),
     ...Object.values(record.badge?.checks || {}),
-    ...Object.values(record.modePersistence?.checks || {}),
+    ...Object.values(record.restart?.checks || {}),
     record.requestSafety?.interceptionErrors === 0,
     record.requestSafety?.blockedTopLevelOrigins?.length === 0,
     record.requestSafety?.unexpectedNonExtensionTargetTypes?.length === 0,
@@ -1178,8 +1144,7 @@ function summarizeOutcome(record) {
   ];
   if (record.error) return "fail";
   if (hardChecks.some((value) => value !== true)) return "fail";
-  if (record.expectedPolicy && record.popup?.mode === "page" && record.popup?.score === null) return "fail";
-  if (!record.expectedPolicy && record.popup?.mode === "page" && record.popup?.score !== null) return "warn";
+  if (record.expectedPolicy && record.popup?.score === null) return "fail";
   return "pass";
 }
 
@@ -1226,7 +1191,10 @@ async function run() {
       loginActions: 0,
       storedRawPageText: false,
       storedCookieValues: false,
-      storedRequestUrls: false
+      storedRequestUrls: false,
+      // Opening the popup may GET the site's own linked privacy policy and
+      // terms pages from the extension (https, no cookies, no redirects).
+      extensionMayFetchLinkedSiteDocuments: true
     },
     targets: [],
     fatalError: null,
@@ -1273,11 +1241,11 @@ async function run() {
     report.extensionVersion = extension.version;
     let workerContext = await extensionWorker(browser, extensionId);
 
-    const optionsTarget = await browser.waitForTarget(
-      (target) => target.url() === `chrome-extension://${extensionId}/src/options.html`,
+    const welcomeTarget = await browser.waitForTarget(
+      (target) => target.url() === `chrome-extension://${extensionId}/src/welcome.html`,
       { timeout: DEFAULT_TIMEOUT_MS }
     );
-    const optionsPage = await optionsTarget.asPage();
+    await enableOverlayFromSettings(await welcomeTarget.asPage(), extensionId);
 
     const page = await browser.newPage();
     await installPublicPageApiGuards(page);
@@ -1380,8 +1348,7 @@ async function run() {
     );
     report.safety.unexpectedTargetPreflightVerified = true;
 
-    let overlayEnabled = false;
-    const modeScenarioEnabled = targets.length >= 2;
+    const restartScenarioEnabled = targets.length >= 2;
 
     for (const [targetIndex, target] of targets.entries()) {
       const startedAt = Date.now();
@@ -1390,12 +1357,7 @@ async function run() {
         requestedOrigin,
         ...(target.allowedTopLevelOrigins || [])
       ]);
-      const scenarioRole =
-        modeScenarioEnabled && targetIndex === 0
-          ? "arm-cookie-mode"
-          : modeScenarioEnabled && targetIndex === 1
-            ? "restore-cookie-then-page"
-            : "page-analysis";
+      const restartScenario = restartScenarioEnabled && targetIndex === 1;
       const record = {
         id: target.id,
         category: target.category,
@@ -1404,7 +1366,6 @@ async function run() {
         finalOrigin: "",
         httpStatus: 0,
         durationMs: 0,
-        expectedMode: "page",
         requestSafety: {
           allowedRequestCount: 0,
           allowedByType: {},
@@ -1421,23 +1382,7 @@ async function run() {
         popup: null,
         overlay: null,
         badge: null,
-        modePersistence: {
-          scenarioRole,
-          checks: {
-            initialModeRestored: false,
-            ...(scenarioRole === "arm-cookie-mode"
-              ? { immediateCloseWriteVerified: false }
-              : {}),
-            ...(scenarioRole === "restore-cookie-then-page"
-              ? {
-                  immediateCloseWriteVerified: false,
-                  cookieModeRestoredOnNextPage: false,
-                  pageModeRestoredAfterClose: false,
-                  workerRestartVerified: false
-                }
-              : {})
-          }
-        },
+        restart: restartScenario ? { checks: { workerRestartVerified: false } } : null,
         outcome: "fail",
         error: null
       };
@@ -1473,92 +1418,40 @@ async function run() {
         const tab = await activatePageTab(workerContext.worker, page);
         record.receiver = await waitForContentReceiver(workerContext.worker, tab.id);
 
-        const beforePopupOverlay = overlayEnabled
-          ? await waitForFreshNavigationOverlay(workerContext.worker, tab.id)
-          : null;
-        let popup = await openPopup({ browser, extension, extensionId, page });
-        let popupClosed = false;
+        // The page badge was turned on in settings before the first site.
+        const beforePopupOverlay = await waitForFreshNavigationOverlay(workerContext.worker, tab.id);
+        const popup = await openPopup({ browser, extension, extensionId, page });
         try {
-          const initialExpectedMode = modeScenarioEnabled && targetIndex === 1 ? "cookies" : "page";
-          let analyzed = await waitForPopupAnalysis(popup, initialExpectedMode);
-          record.modePersistence.checks.initialModeRestored = analyzed.mode === initialExpectedMode;
-
-          if (modeScenarioEnabled && targetIndex === 1) {
-            const cookieOverlay = await waitForOverlayMatchingPopup(
-              workerContext.worker,
-              tab.id,
-              analyzed,
-              "cookies"
-            );
-            record.modePersistence.checks.cookieModeRestoredOnNextPage =
-              analyzed.mode === "cookies" &&
-              analyzed.statusError === false &&
-              Number.isFinite(analyzed.score) &&
-              cookieOverlay.snapshot?.source === "cookie-analysis" &&
-              cookieOverlay.snapshot?.score === analyzed.score;
-            await switchModeAndClose(popup, "page");
-            popupClosed = true;
-            await waitForStoredMode(optionsPage, "page");
-            record.modePersistence.checks.immediateCloseWriteVerified = true;
-            popup = await openPopup({ browser, extension, extensionId, page });
-            popupClosed = false;
-            analyzed = await waitForPopupAnalysis(popup, "page");
-            record.modePersistence.checks.pageModeRestoredAfterClose = analyzed.mode === "page";
-          }
-
-          if (!overlayEnabled) {
-            await enableOverlayFromPopup(popup);
-            overlayEnabled = true;
-          }
+          const analyzed = await waitForPopupAnalysis(popup);
           const scroll = await verifyPopupScrolling(popup);
           record.observation = await observationSummary(
             popup,
             tab.id,
             documentUrlFingerprint(page.url())
           );
-          const mounted = await waitForOverlayMatchingPopup(
-            workerContext.worker,
-            tab.id,
-            analyzed,
-            "page"
-          );
-          const badge = await waitForMatchingBadge(
-            workerContext.worker,
-            tab.id,
-            analyzed.score,
-            analyzed.level
-          );
+          const mounted = await waitForOverlayMatchingPopup(workerContext.worker, tab.id, analyzed);
+          const badge = await waitForMatchingBadge(workerContext.worker, tab.id, analyzed.level);
           record.popup = { ...analyzed, scroll, checks: popupChecks(analyzed, target.expectedPolicy) };
           record.overlay = {
             beforePopupSource: beforePopupOverlay?.snapshot?.source || "none",
             navigationFresh:
               !beforePopupOverlay ||
-              !["page-analysis", "cookie-analysis"].includes(beforePopupOverlay.snapshot?.source),
+              beforePopupOverlay.snapshot?.source !== "page-analysis",
             status: mounted.snapshot?.status || "unknown",
             score: mounted.snapshot?.score ?? null,
             source: mounted.snapshot?.source || "none",
             color: mounted.snapshot?.color || "",
-            checks: overlayChecks(mounted, analyzed, "page")
+            checks: overlayChecks(mounted, analyzed)
           };
           record.badge = {
             ...badge,
-            checks: badgeChecks(badge, analyzed.score, analyzed.level)
+            checks: badgeChecks(badge, analyzed.level)
           };
-
-          if (modeScenarioEnabled && targetIndex === 0) {
-            await switchModeAndClose(popup, "cookies");
-            popupClosed = true;
-            await waitForStoredMode(optionsPage, "cookies");
-            record.modePersistence.checks.immediateCloseWriteVerified = true;
-          } else {
-            await closePopup(popup);
-            popupClosed = true;
-          }
         } finally {
-          if (!popupClosed) await closePopup(popup);
+          await closePopup(popup);
         }
 
-        if (modeScenarioEnabled && targetIndex === 1) {
+        if (restartScenario) {
           const beforeRestart = await overlayState(workerContext.worker, tab.id);
           const previousTarget = workerContext.target;
           await workerContext.worker.close();
@@ -1567,14 +1460,13 @@ async function run() {
           workerContext = await restartedWorker;
           const restoredPopup = await restoredPopupPromise;
           try {
-            const wake = await restoredPopup.evaluate(async (storageKey) => ({
-              runtime: await chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" }),
-              stored: (await chrome.storage.local.get(storageKey))?.[storageKey]
-            }), ANALYSIS_MODE_PREFERENCE_KEY);
+            const wake = await restoredPopup.evaluate(async () =>
+              chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
+            );
             assert.deepEqual(
               wake,
-              { runtime: { ok: true, mode: "page" }, stored: "page" },
-              "a real action popup must wake the worker with the saved page-analysis mode"
+              { ok: true, enabled: true },
+              "a real action popup must wake the worker with the saved page-badge preference"
             );
             const recovered = await waitFor(
               async () => {
@@ -1588,9 +1480,9 @@ async function run() {
               },
               { label: "overlay state recovery after service-worker restart" }
             );
-            const restoredAnalysis = await waitForPopupAnalysis(restoredPopup, "page");
-            record.modePersistence.checks.workerRestartVerified =
-              recovered.ownedHostCount === 1 && restoredAnalysis.mode === "page";
+            const restoredAnalysis = await waitForPopupAnalysis(restoredPopup);
+            record.restart.checks.workerRestartVerified =
+              recovered.ownedHostCount === 1 && restoredAnalysis.terminalKind === "completed";
           } finally {
             await closePopup(restoredPopup);
           }
@@ -1618,7 +1510,7 @@ async function run() {
                 : "✗";
         process.stdout.write(
           `${outcomeMarker} ` +
-            `${record.id} mode=${record.popup?.mode || record.expectedMode} ` +
+            `${record.id} level=${record.popup?.level || "none"} ` +
             `status=${record.httpStatus || "network-error"} score=${record.popup?.score ?? "unknown"}\n`
         );
       }

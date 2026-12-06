@@ -53,12 +53,20 @@ test("builds a reproducible allowlisted extension ZIP", () => {
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "icons/icon.png",
+    "icons/icon-16.png",
+    "icons/icon-32.png",
+    "icons/icon-48.png",
     "_locales/ko/messages.json",
     "_locales/en/messages.json",
-    "src/analysisModePreference.js",
     "src/background.js",
     "src/content.js",
-    "src/popup.html"
+    "src/documentLinks.js",
+    "src/popup.html",
+    // The welcome page opened on first install (background.js opens it by
+    // URL, so the reference check cannot find it).
+    "src/welcome.html",
+    "src/welcome.css",
+    "src/welcome.js"
   ]) {
     assert.ok(entries.has(required), `missing packaged file ${required}`);
   }

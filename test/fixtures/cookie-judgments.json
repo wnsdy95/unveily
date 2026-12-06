@@ -1,0 +1,17 @@
+{
+  "_rubric": "Pre-choice state on first visit. low = no third-party advertising/cross-site tracking before a choice (own CDNs, first-party analytics, CMP only); medium = third-party analytics and up to 3 ad/attribution/replay vendors, disclosed in the policy, in an opt-out jurisdiction (KR/US); high = 4+ distinct ad/attribution/session-replay vendors or RTB cookie-sync before any choice, or EU-facing ad tracking before consent, or tracking after rejection.",
+  "naver": {"level": "low", "why": "only first-party logger (cologger.shopping.naver.com POST /collect) and Naver's own CDN pstatic.net; no third-party ad trackers"},
+  "11st": {"level": "medium", "why": "GA + Google Ads/DoubleClick, Kakao and SK Planet ID sync (3 ad vendors); no banner, which Korean law does not require; disclosed in policy"},
+  "musinsa": {"level": "high", "why": "Meta, X, Pinterest, Daangn pixels, Google Ads, Hotjar session replay on first load, no choice"},
+  "kurly": {"level": "high", "why": "Meta, X, Daangn pixels, AppsFlyer, Microsoft Clarity replay, Amplitude on first load"},
+  "yes24": {"level": "high", "why": "RTB/cookie-sync (cm.g.doubleclick, rubiconproject, toast cm-exchange, creativecdn, moloco) plus Meta/X/Kakao on first load"},
+  "daangn": {"level": "medium", "why": "Meta + TikTok pixels, Clarity replay, GA (3 ad/replay vendors)"},
+  "slowand": {"level": "high", "why": "small Cafe24 shop but Google Ads/DoubleClick, Meta, X, Datarize behavioural marketing, Naver on first load"},
+  "koreakr": {"level": "high", "why": "government portal loading Meta pixel, googlesyndication, Dable, Beusable heatmap + GA without notice banner"},
+  "bbc": {"level": "high", "why": "pre-choice requests to securepubads.g.doubleclick.net, googlesyndication, ID5 identity sync, Permutive, Piano; third-party cookies from scorecardresearch/tinypass (visited from outside the UK)"},
+  "guardian": {"level": "low", "why": "no third-party trackers before choice; only own guim.co.uk CDN and first-party Sourcepoint/Ophan"},
+  "spiegel": {"level": "low", "why": "consent wall; only Adobe tag loader and own hosts before choice"},
+  "nytimes": {"level": "n/a", "why": "403 DataDome captcha interstitial served to automated Chrome; not measured"},
+  "wikipedia": {"level": "low", "why": "no trackers; only wikimedia.org sister domains"},
+  "duckduckgo": {"level": "low", "why": "no trackers expected"}
+}

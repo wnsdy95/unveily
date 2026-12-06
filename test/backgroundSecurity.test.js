@@ -12,6 +12,7 @@ import {
   isRequestEventInSession,
   mapPolicyChecksWithConcurrency,
   minimizeDynamicIdentifier,
+  minimizePathname,
   reconcileCookieRecords,
   sanitizeCookieRecord,
   sanitizeFieldKeys,
@@ -43,6 +44,139 @@ test("route shaping redacts ordinary user identifiers while retaining static end
   assert.equal(profile.url, "https://example.com/users/:segment/profile");
   assert.equal(tracker.url, "https://metrics.example.com/v2/events/:id");
   assert.doesNotMatch(JSON.stringify(profile), /john|smith/);
+});
+
+// Ruling R40: the background reduces an address that is already reduced
+// (a request's address becomes the visit's key, a saved key is read back
+// after a restart). A second reduction must give the same key, or the same
+// page is taken for another one and its visit is dropped.
+const REDUCTION_CASES = Object.freeze([
+  { url: "https://shop.example.com/products/12345", reduced: "https://shop.example.com/:segment/:id", secret: /12345/ },
+  { url: "https://news.example.com/2026/12/05/story?utm_source=feed#comments", reduced: "https://news.example.com/:id/:id/:id", secret: /2026|story|feed|comments/ },
+  {
+    url: "https://app.example.com/orders/123e4567-e89b-42d3-a456-426614174000/receipt",
+    reduced: "https://app.example.com/:segment/:redacted/:segment",
+    secret: /123e4567|426614174000|receipt|orders/
+  },
+  {
+    url: "https://blog.example.com/posts/how-we-rebuilt-our-checkout-flow-for-much-faster-mobile-payments",
+    reduced: "https://blog.example.com/:segment/:redacted",
+    secret: /rebuilt|mobile|posts/
+  },
+  { url: "https://mail.example.com/u/jane.doe@example.org/inbox", reduced: "https://mail.example.com/:segment/:redacted/:segment", secret: /jane|doe|example\.org/ },
+  { url: "https://mail.example.com/u/jane.doe%40example.org/inbox", reduced: "https://mail.example.com/:segment/:redacted/:segment", secret: /jane|doe|example\.org|%40/ },
+  { url: "https://example.com/caf%C3%A9/men%C3%BC/42", reduced: "https://example.com/:segment/:segment/:id", secret: /caf|%C3/i },
+  { url: "https://example.com/Privacy%20Policy", reduced: "https://example.com/privacy-policy", secret: /%20/ },
+  // Route words folded from spaces and capitals can be as long as a token:
+  // they are redacted at once, as a second reduction would redact them.
+  { url: "https://example.com/Privacy%20Policy%20Terms%20Cookies%20Consent", reduced: "https://example.com/:redacted", secret: /privacy|consent/i },
+  { url: "https://example.com/%3Aid/%3Asegment/%3Aredacted", reduced: "https://example.com/:id/:segment/:redacted", secret: /%3A/i },
+  { url: "https://example.com/:id/:redacted/:segment", reduced: "https://example.com/:id/:redacted/:segment", secret: /^$/ },
+  { url: "https://example.com/:file.js/:file.html/:ID", reduced: "https://example.com/:file.js/:file.html/:segment", secret: /:ID/ },
+  { url: "https://cdn.example.com/static/app.min.js?v=99", reduced: "https://cdn.example.com/static/:file.js", secret: /app\.min|99/ },
+  { url: "https://cdn.example.com/assets/Logo.PNG", reduced: "https://cdn.example.com/assets/:file.png", secret: /logo/i },
+  { url: "https://metrics.example.com/v2/events/847293", reduced: "https://metrics.example.com/v2/events/:id", secret: /847293/ },
+  { url: "https://example.com/en-US/privacy", reduced: "https://example.com/en-us/privacy", secret: /^$/ },
+  { url: "https://example.com/reset/eyJhbGciOiJIUzI1NiJ9abcdefgh", reduced: "https://example.com/reset/:redacted", secret: /eyJ/ },
+  { url: "https://example.com/session/0123456789abcdef0123456789abcdef", reduced: "https://example.com/:segment/:redacted", secret: /0123456789/ },
+  { url: "https://example.com/a/b/c/d/e/f", reduced: "https://example.com/:segment/:segment/:segment", secret: /\/[def](?:\/|$)/ },
+  { url: "https://example.com/%20/x/12", reduced: "https://example.com/:segment/:id", secret: /%20/ },
+  { url: "https://example.com/%E0%A4%A/1.5", reduced: "https://example.com/:segment/:segment", secret: /%E0/ },
+  { url: "https://example.com:8443/api/42/", reduced: "https://example.com:8443/api/:id", secret: /^$/ },
+  { url: "https://bücher.example/123", reduced: "https://xn--bcher-kva.example/:id", secret: /123/ },
+  { url: "https://example.com/", reduced: "https://example.com/", secret: /^$/ }
+]);
+
+test("an address reduced twice gives the same key as one reduced once, and keeps nothing it should not", () => {
+  for (const { url, reduced, secret } of REDUCTION_CASES) {
+    const once = sanitizeNetworkUrl(url);
+    assert.equal(once.url, reduced, url);
+    const twice = sanitizeNetworkUrl(once.url);
+    assert.equal(twice.url, once.url, `reduce(reduce(${url}))`);
+    assert.equal(twice.path, once.path, url);
+    assert.equal(twice.origin, once.origin, url);
+    assert.equal(sanitizeNetworkUrl(twice.url).url, once.url, url);
+    assert.equal(minimizePathname(once.path), once.path, url);
+    if (secret.source !== "^$") assert.doesNotMatch(once.url, secret, url);
+    const request = sanitizeRequestDetails({ tabId: 1, type: "main_frame", method: "GET", url });
+    assert.equal(sanitizeRequestDetails({ ...request, tabId: 1 }).url, request.url, url);
+  }
+});
+
+test("path reduction is idempotent for every segment shape and every caller's limits", () => {
+  // A seeded generator: segments mixing route words, numbers, ids, encoded
+  // and unicode text, placeholders and file names, under the limits the
+  // background, cookies and reports each use.
+  let seed = 0x5eed;
+  const random = (limit) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    return seed % limit;
+  };
+  const pick = (items) => items[random(items.length)];
+  const words = ["privacy", "policy", "terms", "cookies", "consent", "analytics", "api", "static", "user", "account", "products", "story", "Shoes", "en", "us", "v2", "ad"];
+  const pieces = [
+    () => pick(words),
+    () => String(random(10 ** (1 + random(9)))),
+    () => "123e4567-e89b-42d3-a456-426614174000",
+    () => "0123456789abcdef".repeat(1 + random(3)),
+    () => `${pick(words)}@example.org`,
+    () => encodeURIComponent(`${pick(words)} ${pick(words)}`),
+    () => `caf\u00e9-${random(99)}`,
+    () => pick([":id", ":redacted", ":segment", ":file.js", ":file.png", "%3Aid"]),
+    () => `${pick(words)}.${pick(["js", "png", "html", "map", "JSON", "pdf", "12345678", "jsmith", "a1b2c3d4"])}`,
+    () => Array.from({ length: 2 + random(8) }, () => pick(words)).join(pick(["-", "_", ".", "%20", " "])),
+    () => "x".repeat(40 + random(20)),
+    () => pick(["%E0%A4%A", "%20", "~", "-", "..", "%2e"])
+  ];
+  const limits = [{}, { maxSegments: 4, maxLength: 180 }, { maxSegments: 6, maxLength: 240 }, { maxSegments: 6, maxLength: 40 }];
+  for (let sample = 0; sample < 3_000; sample += 1) {
+    const path = `/${Array.from({ length: 1 + random(8) }, () => pick(pieces)()).join("/")}`;
+    for (const options of limits) {
+      const once = minimizePathname(path, options);
+      assert.equal(minimizePathname(once, options), once, `${path} ${JSON.stringify(options)}`);
+      assert.ok(once.length <= (options.maxLength || 180), path);
+      assert.doesNotMatch(once, /@|123e4567|0123456789abcdef|caf/, path);
+    }
+    const url = sanitizeNetworkUrl(`https://example.com${path}?q=${sample}`);
+    if (url) assert.equal(sanitizeNetworkUrl(url.url).url, url.url, path);
+  }
+});
+
+test("a route word with a suffix keeps the suffix only when it is a real file extension", () => {
+  const reducedOnly = [
+    ["/user.12345678", /12345678/],
+    ["/profile.jsmith", /jsmith/],
+    ["/privacy.jane", /jane/],
+    ["/user.a1b2c3d4", /a1b2c3d4/],
+    ["/policy.pdf", /pdf/]
+  ];
+  for (const [path, secret] of reducedOnly) {
+    const once = minimizePathname(path);
+    assert.doesNotMatch(once, secret, path);
+    assert.match(once, /^\/:(?:segment|id|redacted)$/, path);
+    assert.equal(minimizePathname(once), once, `reduce(reduce(${path}))`);
+  }
+  for (const path of ["/privacy.html", "/privacy.htm", "/terms.txt", "/user.json"]) {
+    assert.equal(minimizePathname(path), path);
+    assert.equal(minimizePathname(minimizePathname(path)), path);
+  }
+  for (const [path, kept] of [["/app.js", "/:file.js"], ["/logo.png", "/:file.png"], ["/static/app.min.js", "/static/:file.js"]]) {
+    assert.equal(minimizePathname(path), kept, path);
+    assert.equal(minimizePathname(kept), kept, kept);
+  }
+});
+
+test("a reduced path segment keeps its placeholder: ids, redactions and segments are not rewritten again", () => {
+  assert.equal(minimizePathname("/:id/:redacted/:segment"), "/:id/:redacted/:segment");
+  assert.equal(minimizePathname("/products/:id"), "/:segment/:id");
+  assert.equal(minimizePathname("/static/:file.js"), "/static/:file.js");
+  // A long route of known words is cut at a whole segment, so a cut segment
+  // is never reduced a second time into something else.
+  const longRoute = Array.from({ length: 6 }, () => "privacy.policy.terms.cookies.consent.analytics").join("/");
+  const report = minimizePathname(`/${longRoute}`, { maxSegments: 6, maxLength: 240 });
+  assert.ok(report.length <= 240);
+  assert.match(report, /^(?:\/privacy\.policy\.terms\.cookies\.consent\.analytics)+$/);
+  assert.equal(minimizePathname(report, { maxSegments: 6, maxLength: 240 }), report);
 });
 
 test("document identity separates query navigations without retaining the URL", () => {
@@ -687,6 +821,60 @@ test("request sequence remains authoritative while document IDs reject prior-pag
   );
 });
 
+test("the settings page, an extension page in a tab, may send only the messages that act on no tab", () => {
+  const runtimeId = "extension-id";
+  // Chrome reports a tab for an extension page opened in a tab, as it does
+  // for a content script; the sender's address tells them apart.
+  const settingsSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 12 },
+    url: `chrome-extension://${runtimeId}/src/options.html`
+  };
+  const tablessMessages = [
+    { type: "CHECK_SAVED_POLICIES_NOW" },
+    { type: "GET_COMPANION_OVERLAY_PREFERENCE" },
+    { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true }
+  ];
+  // Only the extension's own pages, in the tab's top frame (ruling R33).
+  for (const path of ["/src/options.html", "/src/welcome.html", "/src/popup.html"]) {
+    for (const message of tablessMessages) {
+      const sender = { ...settingsSender, url: `chrome-extension://${runtimeId}${path}` };
+      assert.equal(validateRuntimeMessage(message, sender, runtimeId).ok, true, `${path} ${message.type}`);
+    }
+  }
+  // Messages about a tab stay with the popup.
+  assert.equal(validateRuntimeMessage({ type: "GET_NETWORK_ACTIVITY", tabId: 9 }, settingsSender, runtimeId).ok, false);
+  assert.equal(
+    validateRuntimeMessage({ type: "FETCH_SITE_DOCUMENT", tabId: 9, documentId: "d", url: "https://example.com/privacy" }, settingsSender, runtimeId).ok,
+    false
+  );
+  // A web page's content script, another extension's page, or a page with
+  // credentials in its address is not the settings page.
+  // Nor is any other file of this extension in a tab, an extension page in
+  // a subframe, or a sender without a frame id.
+  for (const sender of [
+    { ...settingsSender, url: "https://example.com/options.html" },
+    { ...settingsSender, url: "chrome-extension://another-extension/src/options.html" },
+    { ...settingsSender, url: `chrome-extension://user:pass@${runtimeId}/src/options.html` },
+    { ...settingsSender, id: "another-extension" },
+    { ...settingsSender, url: `chrome-extension://${runtimeId}/icons/icon.png` },
+    { ...settingsSender, url: `chrome-extension://${runtimeId}/src/options.html/extra` },
+    { ...settingsSender, url: `chrome-extension://${runtimeId}/src/report.js` },
+    { ...settingsSender, frameId: 2 },
+    { ...settingsSender, frameId: undefined }
+  ]) {
+    for (const message of tablessMessages) {
+      assert.equal(validateRuntimeMessage(message, sender, runtimeId).ok, false, `${sender.url} frame ${sender.frameId} ${message.type}`);
+    }
+  }
+  // The popup has no tab and is unaffected.
+  assert.equal(
+    validateRuntimeMessage({ type: "CHECK_SAVED_POLICIES_NOW" }, { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` }, runtimeId).ok,
+    true
+  );
+});
+
 test("runtime message validation separates content and extension-page authority", () => {
   const runtimeId = "extension-id";
   const contentSender = {
@@ -904,18 +1092,6 @@ test("companion overlay messages derive document authority from the top-level co
     ).ok,
     true
   );
-  assert.equal(
-    validateRuntimeMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" }, popupSender, runtimeId).ok,
-    true
-  );
-  assert.equal(
-    validateRuntimeMessage(
-      { type: "SET_ANALYSIS_MODE_PREFERENCE", mode: "cookies" },
-      popupSender,
-      runtimeId
-    ).ok,
-    true
-  );
   for (const message of [
     { type: "GET_COMPANION_OVERLAY_PREFERENCE", extra: true },
     { type: "SET_COMPANION_OVERLAY_PREFERENCE" },
@@ -923,26 +1099,6 @@ test("companion overlay messages derive document authority from the top-level co
     { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true, tabId: 9 }
   ]) {
     assert.equal(validateRuntimeMessage(message, popupSender, runtimeId).ok, false);
-  }
-  for (const message of [
-    { type: "GET_ANALYSIS_MODE_PREFERENCE", extra: true },
-    { type: "SET_ANALYSIS_MODE_PREFERENCE" },
-    { type: "SET_ANALYSIS_MODE_PREFERENCE", mode: "paste" },
-    { type: "SET_ANALYSIS_MODE_PREFERENCE", mode: "COOKIES" },
-    { type: "SET_ANALYSIS_MODE_PREFERENCE", mode: "page", extra: true }
-  ]) {
-    assert.equal(validateRuntimeMessage(message, popupSender, runtimeId).ok, false);
-  }
-  for (const sender of [
-    { id: runtimeId },
-    { id: runtimeId, url: "https://example.com/popup.html" },
-    { id: runtimeId, url: "chrome-extension://other-extension/src/popup.html" },
-    validSender
-  ]) {
-    assert.equal(
-      validateRuntimeMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" }, sender, runtimeId).ok,
-      false
-    );
   }
 });
 
@@ -988,6 +1144,180 @@ test("policy fetching omits credentials, rejects redirects, and enforces content
           new Response("too large", { headers: { "content-type": "text/plain" } })
       }),
     /size limit/
+  );
+});
+
+test("site-document fetch requests come only from extension pages with an exact shape", () => {
+  const runtimeId = "extension-id";
+  const popupSender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const request = {
+    type: "FETCH_SITE_DOCUMENT",
+    tabId: 9,
+    documentId: "current-document",
+    url: "https://www.example.com/privacy"
+  };
+  assert.deepEqual(validateRuntimeMessage(request, popupSender, runtimeId), {
+    ok: true,
+    type: "FETCH_SITE_DOCUMENT",
+    source: "extension-page",
+    tabId: 9
+  });
+  // An http or otherwise unfetchable address is a well-formed request; the
+  // background answers it with INVALID_URL.
+  assert.equal(
+    validateRuntimeMessage({ ...request, url: "http://www.example.com/privacy" }, popupSender, runtimeId).ok,
+    true
+  );
+
+  const contentSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 9, url: "https://www.example.com/" },
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://www.example.com/"
+  };
+  for (const sender of [
+    contentSender,
+    { id: runtimeId },
+    { id: runtimeId, url: "https://www.example.com/popup.html" },
+    { id: runtimeId, url: "chrome-extension://other-extension/src/popup.html" },
+    { id: "other-extension", url: "chrome-extension://other-extension/src/popup.html" }
+  ]) {
+    assert.equal(validateRuntimeMessage(request, sender, runtimeId).ok, false);
+  }
+
+  for (const invalid of [
+    { ...request, tabId: -1 },
+    { ...request, tabId: "9" },
+    { ...request, documentId: "" },
+    { ...request, documentId: "x".repeat(129) },
+    { ...request, url: "" },
+    { ...request, url: 42 },
+    { ...request, url: `https://www.example.com/${"a".repeat(2_048)}` },
+    { ...request, text: "page text must not be accepted" },
+    { type: "FETCH_SITE_DOCUMENT", tabId: 9, documentId: "current-document" }
+  ]) {
+    assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+  }
+});
+
+function redirectedResponse(finalUrl, body = "<main>Privacy policy</main>", headers = {}) {
+  const response = new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/html; charset=utf-8", ...headers }
+  });
+  Object.defineProperty(response, "url", { value: finalUrl });
+  Object.defineProperty(response, "redirected", { value: true });
+  return response;
+}
+
+// Ruling R24: a followed redirect would make the browser request every hop,
+// private-network addresses included, before the final address could be
+// checked. Redirects are never followed. The site-document fetch asks for
+// `redirect: "manual"` only so a redirect is reported (code REDIRECTED)
+// instead of surfacing as an anonymous network error; the next hop is never
+// requested. Policy monitoring keeps `redirect: "error"`.
+function opaqueRedirectResponse() {
+  return { type: "opaqueredirect", status: 0, ok: false, url: "", body: null, headers: new Headers() };
+}
+
+test("site-document fetches report redirects and never follow them", async () => {
+  const calls = [];
+  const plain = await fetchPolicyDocument("https://example.com/privacy#top", {
+    reportRedirects: true,
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options });
+      return new Response("<main>Privacy policy</main>", { headers: { "content-type": "text/html" } });
+    }
+  });
+  assert.equal(plain.url, "https://example.com/privacy");
+  assert.equal(calls[0].url, "https://example.com/privacy");
+  assert.equal(calls[0].options.redirect, "manual");
+  assert.equal(calls[0].options.credentials, "omit");
+  assert.equal(calls[0].options.cache, "no-store");
+
+  const cancelled = [];
+  const withCancel = (response, label) => {
+    if (response.body) {
+      const original = response.body.cancel.bind(response.body);
+      response.body.cancel = (...args) => {
+        cancelled.push(label);
+        return original(...args);
+      };
+    }
+    return response;
+  };
+  const redirects = [
+    ["opaque redirect (what Chrome returns)", () => opaqueRedirectResponse(), /redirects are not allowed/],
+    [
+      "3xx response",
+      () => new Response(null, { status: 302, headers: { location: "https://www.example.com/privacy" } }),
+      /redirects are not allowed/
+    ],
+    ["same-site final address", () => redirectedResponse("https://www.example.com/privacy"), /Unexpected policy redirect/],
+    ["cross-site final address", () => redirectedResponse("https://other.example.net/privacy"), /Unexpected policy redirect/],
+    ["http final address", () => redirectedResponse("http://example.com/privacy"), /HTTPS/],
+    ["private final address", () => redirectedResponse("https://127.0.0.1/privacy"), /Private/]
+  ];
+  for (const [label, respond, message] of redirects) {
+    await assert.rejects(
+      () =>
+        fetchPolicyDocument("https://example.com/privacy", {
+          reportRedirects: true,
+          fetchImpl: async () => withCancel(respond(), label)
+        }),
+      (error) => {
+        assert.match(error.message, message, label);
+        assert.equal(error.code, "REDIRECTED", label);
+        return true;
+      }
+    );
+  }
+  assert.deepEqual(cancelled, [
+    "same-site final address",
+    "cross-site final address",
+    "http final address",
+    "private final address"
+  ]);
+
+  // Other failures are not redirects.
+  for (const respond of [
+    () => new Response("down", { status: 503 }),
+    () => new Response("%PDF", { headers: { "content-type": "application/pdf" } })
+  ]) {
+    await assert.rejects(
+      () => fetchPolicyDocument("https://example.com/privacy", { reportRedirects: true, fetchImpl: async () => respond() }),
+      (error) => {
+        assert.notEqual(error.code, "REDIRECTED");
+        return true;
+      }
+    );
+  }
+});
+
+test("policy monitoring keeps rejecting every redirect with redirect: error", async () => {
+  const modes = [];
+  for (const options of [{}, { followSameSiteRedirects: true }, { reportRedirects: "yes" }]) {
+    await assert.rejects(
+      () =>
+        fetchPolicyDocument("https://example.com/privacy", {
+          ...options,
+          fetchImpl: async (url, fetchOptions) => {
+            modes.push(fetchOptions.redirect);
+            return redirectedResponse("https://www.example.com/privacy");
+          }
+        }),
+      /Unexpected policy redirect/
+    );
+  }
+  assert.deepEqual(modes, ["error", "error", "error"]);
+  await assert.rejects(
+    () =>
+      fetchPolicyDocument("https://example.com/privacy", {
+        fetchImpl: async () => redirectedResponse("http://example.com/privacy")
+      }),
+    /HTTPS policy URLs are required/
   );
 });
 
@@ -1094,15 +1424,21 @@ test("background policy checks preserve plain-text angle brackets and enforce sa
 
   assert.match(plainText, /<privacy@example\.com>/);
   assert.match(backgroundSource, /mimeType === "text\/plain"[\s\S]*normalizePolicyText\(document\.text\)/);
-  assert.match(backgroundSource, /extractFetchedPolicyText\(document\)/);
+  // One definition and two callers (saving and the periodic check).
+  assert.equal((backgroundSource.match(/extractFetchedPolicyDocument\(document\)/g) || []).length, 3);
   assert.match(
     backgroundSource,
     /function boundedFetchedPolicyAnalysisText\(text\)[\s\S]*slice\(0, MAX_POLICY_ANALYSIS_CHARS\)/
   );
-  assert.equal(
-    (backgroundSource.match(/analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\)\)/g) || []).length,
-    2
+  assert.match(
+    backgroundSource,
+    /function analyzeFetchedPolicyText\(text, title = "", kind = ""\) \{\s*return analyzePolicy\(boundedFetchedPolicyAnalysisText\(text\), \{\s*title: boundedDocumentTitle\(title\),\s*truncated: String\(text \|\| ""\)\.length > MAX_POLICY_ANALYSIS_CHARS,\s*kind\s*\}\);\s*\}/
   );
+  // Saving and the periodic check both pass the document's name (ruling R14);
+  // the check also passes the kind the document was saved as (ruling R39).
+  assert.equal((backgroundSource.match(/analyzeFetchedPolicyText\(\s*text,\s*boundedDocumentTitle\(extracted\.title, /g) || []).length, 2);
+  assert.match(backgroundSource, /boundedDocumentTitle\(extracted\.title, previousSnapshot\.title\),\s*previousSnapshot\.kind\s*\)/);
+  assert.equal((backgroundSource.match(/analyzePolicy\(boundedFetchedPolicyAnalysisText/g) || []).length, 1);
   assert.match(backgroundSource, /if \(!policyAnalysis\?\.ok\)/);
   assert.match(
     backgroundSource,
@@ -1118,4 +1454,37 @@ test("background policy checks preserve plain-text angle brackets and enforce sa
   assert.match(backgroundSource, /applyObservationSettings\(\{ enabled: false \}\)/);
   assert.match(backgroundSource, /title: ""/);
   assert.doesNotMatch(backgroundSource, /event\.timeStamp \+ 1_000/);
+});
+
+test("consent-record cookie names are fixed vendor names and are kept as they are", () => {
+  for (const name of ["euconsent-v2", "OptanonAlertBoxClosed", "CookieConsent", "didomi_token", "notice_gdpr_prefs", "notice_preferences"]) {
+    assert.equal(minimizeDynamicIdentifier(name), name);
+  }
+  assert.equal(minimizeDynamicIdentifier("euconsent-v2_alice"), "consent__identifier__");
+});
+
+// Letter case could carry bits of an identifier, so a fixed name is stored in
+// its one canonical spelling.
+test("a fixed cookie name in another letter case is stored in its canonical spelling", () => {
+  assert.equal(minimizeDynamicIdentifier("COOKIECONSENT"), "CookieConsent");
+  assert.equal(minimizeDynamicIdentifier("optanonAlertBoxClosed"), "OptanonAlertBoxClosed");
+  assert.equal(minimizeDynamicIdentifier("_GA"), "_ga");
+  assert.equal(minimizeDynamicIdentifier("jsessionid"), "JSESSIONID");
+  assert.equal(minimizeDynamicIdentifier("__Host-PhpSessId"), "__Host-PHPSESSID");
+});
+
+test("a saved observation state names its label by key, never by stored text", () => {
+  const runtimeId = "extension-id";
+  const sender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const context = {
+    type: "SAVE_OBSERVATION_SNAPSHOT",
+    tabId: 9,
+    documentId: "current-document",
+    documentFingerprint: documentUrlFingerprint("https://example.com/privacy")
+  };
+  assert.equal(validateRuntimeMessage({ ...context, labelKey: "snapshotLabelUser" }, sender, runtimeId).ok, true);
+  assert.equal(validateRuntimeMessage({ ...context, labelKey: "snapshotLabelBaseline" }, sender, runtimeId).ok, true);
+  for (const labelKey of ["사용자 기준", "statusBaselineSaved", "", 7, null]) {
+    assert.equal(validateRuntimeMessage({ ...context, labelKey }, sender, runtimeId).ok, false, String(labelKey));
+  }
 });

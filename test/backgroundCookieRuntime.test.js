@@ -685,3 +685,83 @@ test("background cookie batching preserves attribution and document-session boun
   assert.doesNotMatch(serializedStorage, /1234567890|9876543210|123e4567/);
   assert.doesNotMatch(serializedStorage, /pathFingerprint/);
 });
+
+// Ruling R21d: a cookie the site sets or changes during this observation
+// session carries a value-free changedThisSession flag. It must survive the
+// inventory refresh every GET_NETWORK_ACTIVITY runs (which rewrites cause to
+// "inventory"), must not appear on cookies only seen in the inventory, and is
+// cleared when a new top-level observation session starts.
+test("cookies changed during the observation session keep a changedThisSession flag through inventory refreshes", async () => {
+  const mock = createChromeMock();
+  globalThis.chrome = mock.chrome;
+  const background = await import(`../src/background.js?cookie-session-flag-test=${Date.now()}`);
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  const beforeRequest = mock.channels.beforeRequest.listeners[0];
+  const cookieChanged = mock.channels.cookieChanged.listeners[0];
+  const onMessage = mock.channels.message.listeners[0];
+  const byName = (cookies, name) => cookies.find((cookie) => cookie.name === name);
+
+  const writtenThisVisit = {
+    name: "euconsent-v2",
+    value: "tcf-secret-value",
+    domain: ".unique.test",
+    hostOnly: false,
+    path: "/",
+    secure: true,
+    sameSite: "lax",
+    storeId: "0"
+  };
+  const fromEarlierVisit = {
+    name: "OptanonAlertBoxClosed",
+    value: "earlier-secret-value",
+    domain: ".unique.test",
+    hostOnly: false,
+    path: "/",
+    secure: true,
+    sameSite: "lax",
+    storeId: "0"
+  };
+  mock.cookieInventory.set("https://unique.test", [writtenThisVisit, fromEarlierVisit]);
+  cookieChanged({ removed: false, cause: "explicit", cookie: writtenThisVisit });
+  await settleCookieBatch();
+
+  for (let refresh = 0; refresh < 2; refresh += 1) {
+    const response = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId: 3 });
+    assert.equal(response.cookies.length, 2);
+    const written = byName(response.cookies, "euconsent-v2");
+    assert.equal(written.cause, "inventory", "the record went through the inventory reconcile");
+    assert.equal(written.changedThisSession, true);
+    assert.equal("changedThisSession" in byName(response.cookies, "OptanonAlertBoxClosed"), false);
+    assert.doesNotMatch(JSON.stringify(response), /tcf-secret-value|earlier-secret-value/);
+  }
+  const persisted = background.buildPersistedObservationState();
+  assert.equal(byName(persisted.tabs["3"].cookies, "euconsent-v2").changedThisSession, true);
+  assert.equal("changedThisSession" in byName(persisted.tabs["3"].cookies, "OptanonAlertBoxClosed"), false);
+
+  // A new top-level document starts a new observation session without flags.
+  mock.tabs.get(3).url = "https://unique.test/next";
+  mock.frames.set(3, [
+    {
+      frameId: 0,
+      parentFrameId: -1,
+      documentId: "document-3-next",
+      documentLifecycle: "active",
+      url: "https://unique.test/next"
+    }
+  ]);
+  beforeRequest({
+    tabId: 3,
+    frameId: 0,
+    documentId: "document-3-next",
+    documentLifecycle: "active",
+    type: "main_frame",
+    method: "GET",
+    url: "https://unique.test/next"
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const next = await sendRuntimeMessage(onMessage, { type: "GET_NETWORK_ACTIVITY", tabId: 3 });
+  assert.equal(next.session.documentId, "document-3-next");
+  assert.equal(next.cookies.length, 2);
+  for (const cookie of next.cookies) assert.equal("changedThisSession" in cookie, false, cookie.name);
+});

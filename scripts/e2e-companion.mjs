@@ -15,14 +15,44 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 const HIDDEN_SCAN_WAIT_MS = 16_000;
 const COMPANION_OVERLAY_GENERATION_KEY = "companionOverlayWorkerGenerationV1";
 const COMPANION_OVERLAY_ENABLED_KEY = "companionOverlayEnabled";
-const ANALYSIS_MODE_PREFERENCE_KEY = "analysisModePreferenceV1";
-const EXPECTED_COLORS = new Map([
-  [0, { hex: "#039855", rgba: [3, 152, 85, 255] }],
-  [25, { hex: "#70802C", rgba: [112, 128, 44, 255] }],
-  [50, { hex: "#DC6803", rgba: [220, 104, 3, 255] }],
-  [75, { hex: "#DB4B12", rgba: [219, 75, 18, 255] }],
-  [100, { hex: "#D92D20", rgba: [217, 45, 32, 255] }]
+// The popup's verdict levels, their canonical scores (verdict.js levelScore)
+// and the toolbar badge each one shows (background.js BADGE_BY_LEVEL).
+const LEVEL_SCORES = Object.freeze({ low: 15, medium: 50, high: 85, unknown: null });
+const BADGES = Object.freeze({
+  low: { text: "OK", rgba: [3, 152, 85, 255] },
+  medium: { text: "!", rgba: [220, 104, 3, 255] },
+  high: { text: "!!", rgba: [217, 45, 32, 255] }
+});
+// The on-page badge shows the same word and colour as the toolbar badge and
+// never a number (ruling R29).
+const PAGE_BADGES = Object.freeze({
+  low: { text: "OK", hex: "#039855" },
+  medium: { text: "!", hex: "#dc6803" },
+  high: { text: "!!", hex: "#d92d20" }
+});
+const SYNTHETIC_SCORES = Object.freeze([0, 25, 50, 75, 100]);
+// A tracker host the product-page fixture loads. Chrome is told it does not
+// resolve, so the request is seen by the extension and never leaves the machine.
+const TRACKER_SCRIPT_URL = "https://www.google-analytics.com/analytics.js";
+const TRACKER_HOST = new URL(TRACKER_SCRIPT_URL).hostname;
+const SITE_AUDIT_URLS = Object.freeze([
+  "https://unveily-audit-trial.onrender.com/",
+  "https://unveily-audit-trial.onrender.com/?hl=en"
 ]);
+
+function levelForScore(score) {
+  return score >= 67 ? "high" : score >= 34 ? "medium" : "low";
+}
+
+function assertPageBadgeLevel(snapshot, level) {
+  assert.equal(snapshot?.status, "ready");
+  assert.equal(snapshot?.level, level);
+  assert.equal(snapshot?.text, PAGE_BADGES[level].text);
+  assert.equal(snapshot?.color, PAGE_BADGES[level].hex);
+  assert.equal(snapshot?.role, "status");
+  assert.ok((snapshot?.ariaLabel || "").includes("unveily"), JSON.stringify(snapshot));
+  assert.doesNotMatch(snapshot?.ariaLabel || "", /\d/, "the badge speaks no score");
+}
 
 const SAFE_POLICY_TEXT = [
   "Privacy Policy. This notice explains how personal information is handled when an account is created and used.",
@@ -98,7 +128,9 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
-async function waitFor(check, { timeoutMs = DEFAULT_TIMEOUT_MS, intervalMs = 100, label } = {}) {
+// `stopOn(error)` ends the wait at once for an error that waiting cannot
+// cure (a page whose frame Chrome detached), so the caller can re-acquire it.
+async function waitFor(check, { timeoutMs = DEFAULT_TIMEOUT_MS, intervalMs = 100, label, stopOn = null } = {}) {
   const deadline = Date.now() + timeoutMs;
   let lastError = null;
   while (Date.now() < deadline) {
@@ -106,6 +138,7 @@ async function waitFor(check, { timeoutMs = DEFAULT_TIMEOUT_MS, intervalMs = 100
       const value = await check();
       if (value) return value;
     } catch (error) {
+      if (stopOn?.(error)) throw error;
       lastError = error;
     }
     await delay(intervalMs);
@@ -151,14 +184,16 @@ function resolveChrome() {
   return { executablePath, majorVersion, versionText };
 }
 
-function fixtureHtml({ title, heading, text }) {
+function fixtureHtml({ title, heading, text, scriptUrl = "" }) {
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>${escapeHtml(title)}</title>
-    <style>body { min-height: 1100px; margin: 0; font: 16px/1.6 system-ui, sans-serif; } main { max-width: 760px; margin: 40px auto; padding: 24px; }</style>
+    <style>body { min-height: 1100px; margin: 0; font: 16px/1.6 system-ui, sans-serif; } main { max-width: 760px; margin: 40px auto; padding: 24px; }</style>${
+      scriptUrl ? `\n    <script async src="${escapeHtml(scriptUrl)}"></script>` : ""
+    }
   </head>
   <body>
     <main id="fixture">
@@ -188,9 +223,17 @@ async function startFixtureServer() {
 
     const policyFixture = path === "/idle-policy";
     const strictCspFixture = path === "/strict-csp";
+    const productFixture = path.startsWith("/products/");
     const body = fixtureHtml(
       policyFixture
         ? { title: "E2E Privacy Policy", heading: "Privacy Policy", text: SAFE_POLICY_TEXT }
+        : productFixture
+          ? {
+              title: "E2E Product",
+              heading: "Product",
+              text: "This controlled product page loads one analytics script.",
+              scriptUrl: TRACKER_SCRIPT_URL
+            }
         : strictCspFixture
           ? {
               title: "E2E Strict CSP",
@@ -229,17 +272,166 @@ async function startFixtureServer() {
   };
 }
 
-async function extensionWorker(browser, extensionId, excludedTarget = null) {
-  const target = await browser.waitForTarget(
-    (candidate) =>
-      candidate !== excludedTarget &&
-      candidate.type() === "service_worker" &&
-      candidate.url() === `chrome-extension://${extensionId}/src/background.js`,
-    { timeout: DEFAULT_TIMEOUT_MS }
+// Names the wait in the error, so a CI timeout says which step stalled.
+async function labeledWait(promise, label) {
+  try {
+    return await promise;
+  } catch (error) {
+    if (error?.name === "TimeoutError") throw new Error(`Timed out waiting for ${label}`, { cause: error });
+    throw error;
+  }
+}
+
+const WORKER_URL_PATH = "/src/background.js";
+const WORKER_GENERATION_KEY = "__unveilyE2eWorkerGeneration";
+const FORCED_STOP_AFTER_MS = 3_000;
+
+function settleWithin(promise, ms) {
+  let timer;
+  return Promise.race([
+    promise,
+    new Promise((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("no answer")), ms);
+    })
+  ]).finally(() => clearTimeout(timer));
+}
+
+// Errors that mean the page or worker instance behind a handle is gone
+// (Chrome closed, replaced or detached it), not that a condition is unmet.
+function isDetachedError(error) {
+  return /\bdetached\b|Target closed|Session closed|No target with given id|Execution context was destroyed|Cannot find context/i.test(
+    String(error?.message || error || "")
   );
-  const worker = await target.worker();
-  assert.ok(worker, "extension service worker target must expose a worker");
-  return { target, worker };
+}
+
+async function openWorkerSession(target) {
+  const session = await target.createCDPSession();
+  const { targetInfo } = await session.send("Target.getTargetInfo");
+  // A worker that Chrome starts while a debugger is attached waits for it;
+  // this is a no-op for a running worker.
+  await session.send("Runtime.runIfWaitingForDebugger").catch(() => {});
+  return { session, targetInfo };
+}
+
+async function evaluateInSession(session, fn, args) {
+  const { result, exceptionDetails } = await session.send("Runtime.evaluate", {
+    expression: `(${fn.toString()})(...${JSON.stringify(args)})`,
+    awaitPromise: true,
+    returnByValue: true
+  });
+  if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+  return result.value;
+}
+
+// A handle to the extension service worker over its own CDP session.
+// Chrome can restart an MV3 worker under the same target id; Puppeteer's
+// cached Target.worker() session then points at the stopped instance, while a
+// new session reaches the new one. Only evaluate() and close() are needed.
+// With `reacquire` (the browser and extension id), an evaluate whose session
+// Chrome closed under a restart is sent once more to the running worker,
+// looked up again; a restart the test makes itself uses a plain handle.
+async function attachServiceWorker(target, reacquire = null) {
+  let current = await openWorkerSession(target);
+  const handle = {
+    target,
+    async evaluate(fn, ...args) {
+      try {
+        return await evaluateInSession(current.session, fn, args);
+      } catch (error) {
+        if (!reacquire || !isDetachedError(error)) throw error;
+        const live = reacquire.browser.targets().find((candidate) => isExtensionWorker(candidate, reacquire.extensionId));
+        if (!live) throw error;
+        await current.session.detach().catch(() => {});
+        current = await openWorkerSession(live);
+        handle.target = live;
+        return evaluateInSession(current.session, fn, args);
+      }
+    },
+    // Same as Puppeteer's WebWorker.close() for service workers: close the
+    // target, then detach so the worker is allowed to stop.
+    async close() {
+      await current.session.connection()?.send("Target.closeTarget", { targetId: current.targetInfo.targetId });
+      await current.session.detach().catch(() => {});
+    },
+    detach: () => current.session.detach().catch(() => {})
+  };
+  return handle;
+}
+
+const isExtensionWorker = (target, extensionId) =>
+  target.type() === "service_worker" && target.url() === `chrome-extension://${extensionId}${WORKER_URL_PATH}`;
+
+async function extensionWorker(browser, extensionId) {
+  const target = await labeledWait(
+    browser.waitForTarget((candidate) => isExtensionWorker(candidate, extensionId), { timeout: DEFAULT_TIMEOUT_MS }),
+    "the extension service worker"
+  );
+  return { target, worker: await attachServiceWorker(target, { browser, extensionId }) };
+}
+
+// Stops the extension service worker and returns a promise for its next
+// instance. The next instance is recognized by a fresh global scope (the
+// marker set here is gone), not by target identity, because Chrome may bring
+// the worker back under the same target. If the old instance still answers
+// after a few seconds, it is stopped through the DevTools ServiceWorker domain
+// and woken again with a read-only message from the extension's options page.
+async function stopExtensionWorker({ browser, extensionId, worker, extensionPage }) {
+  const token = `restart-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await worker.evaluate(
+    (key, value) => {
+      globalThis[key] = value;
+    },
+    WORKER_GENERATION_KEY,
+    token
+  );
+  await worker.close().catch(() => {});
+  return { restarted: nextExtensionWorker({ browser, extensionId, token, extensionPage }) };
+}
+
+async function nextExtensionWorker({ browser, extensionId, token, extensionPage }) {
+  const started = Date.now();
+  let forced = false;
+  let seen = "none";
+  while (Date.now() - started < DEFAULT_TIMEOUT_MS) {
+    const states = [];
+    let previousStillRunning = false;
+    for (const target of browser.targets().filter((candidate) => isExtensionWorker(candidate, extensionId))) {
+      let candidate = null;
+      try {
+        candidate = await settleWithin(attachServiceWorker(target), 2_000);
+        const isPrevious = await settleWithin(
+          candidate.evaluate((key, value) => globalThis[key] === value, WORKER_GENERATION_KEY, token),
+          2_000
+        );
+        if (!isPrevious) {
+          await candidate.detach();
+          return { target, worker: await attachServiceWorker(target, { browser, extensionId }) };
+        }
+        previousStillRunning = true;
+        states.push("previous instance still running");
+      } catch {
+        states.push("not answering");
+      }
+      await candidate?.detach();
+    }
+    seen = states.join(", ") || "none";
+    if (previousStillRunning && !forced && Date.now() - started > FORCED_STOP_AFTER_MS) {
+      forced = true;
+      const session = await extensionPage.createCDPSession();
+      try {
+        await session.send("ServiceWorker.enable");
+        await session.send("ServiceWorker.stopAllWorkers");
+      } finally {
+        await session.detach().catch(() => {});
+      }
+      await settleWithin(
+        extensionPage.evaluate(() => chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })),
+        5_000
+      ).catch(() => {});
+    }
+    await delay(100);
+  }
+  throw new Error(`Timed out waiting for the restarted extension service worker; service workers: ${seen}${forced ? " (after a forced stop)" : ""}`);
 }
 
 async function tabForUrl(worker, url) {
@@ -385,119 +577,191 @@ async function contentMessageTrace(worker) {
 
 async function openPopup({ browser, extension, extensionId, page }) {
   const existingTargets = new Set(browser.targets());
-  const popupTargetPromise = browser.waitForTarget(
-    (target) =>
-      !existingTargets.has(target) &&
-      target.url() === `chrome-extension://${extensionId}/src/popup.html`,
-    { timeout: DEFAULT_TIMEOUT_MS }
+  const popupTargetPromise = labeledWait(
+    browser.waitForTarget(
+      (target) =>
+        !existingTargets.has(target) &&
+        target.url() === `chrome-extension://${extensionId}/src/popup.html`,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    ),
+    "the extension popup target"
   );
   await withTimeout(page.triggerExtensionAction(extension), "extension action trigger", 5_000);
   const target = await popupTargetPromise;
   const popup = await target.asPage();
-  await popup.waitForSelector("#companionOverlayToggleButton", { timeout: DEFAULT_TIMEOUT_MS });
+  await labeledWait(
+    popup.waitForSelector("#verdict .verdict-card", { timeout: DEFAULT_TIMEOUT_MS }),
+    "the popup's verdict card"
+  );
   return popup;
 }
 
-async function waitForPopupToggle(popup, enabled) {
+async function openMoreMenu(popup) {
+  if (await popup.$eval("#moreMenu", (menu) => menu.hidden)) await popup.click("#moreMenuButton");
   await popup.waitForFunction(
+    () => !document.querySelector("#moreMenu").hidden &&
+      document.querySelector("#moreMenuButton").getAttribute("aria-expanded") === "true",
+    { timeout: DEFAULT_TIMEOUT_MS }
+  );
+}
+
+// The page-badge switch lives on the settings page.
+async function waitForSettingsBadgeSwitch(optionsPage, enabled) {
+  await optionsPage.waitForFunction(
     (expected) => {
-      const button = document.querySelector("#companionOverlayToggleButton");
-      return button && !button.disabled && button.getAttribute("aria-pressed") === String(expected);
+      const toggle = document.querySelector("#companionOverlayEnabled");
+      return toggle instanceof HTMLInputElement && !toggle.disabled && toggle.checked === expected;
     },
     { timeout: DEFAULT_TIMEOUT_MS },
     enabled
   );
 }
 
-async function toggleOverlayFromPopup(popup, enabled) {
-  await waitForPopupToggle(popup, !enabled);
-  await popup.click("#companionOverlayToggleButton");
-  await waitForPopupToggle(popup, enabled);
+// The page-badge preference as the worker answers it to the settings page:
+// what the switch must show.
+async function savedBadgePreference(optionsPage) {
+  return optionsPage.evaluate(async () => chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" }));
 }
 
-async function popupAnalysisState(popup) {
-  return popup.evaluate(() => {
-    const result = document.querySelector("#result");
-    const meter = result?.querySelector(".score-card meter") || null;
-    const score = meter && Number.isFinite(Number(meter.value)) ? Number(meter.value) : null;
-    const activeModes = Array.from(document.querySelectorAll(".mode-button"))
-      .filter((button) => button.getAttribute("aria-pressed") === "true")
-      .map((button) => button.dataset.mode || "");
+async function settingsBadgeSwitchState(optionsPage) {
+  return optionsPage.evaluate(() => {
+    const toggle = document.querySelector("#companionOverlayEnabled");
     return {
-      status: document.querySelector("#status")?.textContent?.trim() || "",
-      source: document.querySelector("#sourceLabel")?.textContent?.trim() || "",
-      resultText: result?.textContent?.replace(/\s+/g, " ").trim() || "",
-      resultChildCount: result?.childElementCount || 0,
-      score,
-      meterMin: meter?.getAttribute("min") || "",
-      meterMax: meter?.getAttribute("max") || "",
-      activeModes
+      present: toggle instanceof HTMLInputElement,
+      checked: toggle?.checked === true,
+      disabled: toggle?.disabled !== false,
+      status: document.querySelector("#status")?.textContent?.trim() || ""
     };
   });
 }
 
-async function waitForCompletedPopupAnalysis(popup) {
-  return waitFor(async () => {
-    const state = await popupAnalysisState(popup);
-    return state.activeModes.length === 1 &&
-      state.activeModes[0] === "page" &&
-      /분석 완료|Analysis complete/i.test(state.status) &&
-      state.resultChildCount > 0 &&
-      state.resultText.length > 100 &&
-      state.score !== null
-      ? state
-      : null;
-  }, { label: "completed current-page analysis in the real popup" });
-}
-
-async function waitForCompletedCookieAnalysis(popup) {
-  return waitFor(async () => {
-    const state = await popupAnalysisState(popup);
-    return state.activeModes.length === 1 &&
-      state.activeModes[0] === "cookies" &&
-      /쿠키 분석 완료|Cookie analysis complete/i.test(state.status) &&
-      /쿠키 위험도|Cookie risk/i.test(state.resultText) &&
-      state.resultChildCount > 0 &&
-      state.score !== null
-      ? state
-      : null;
-  }, { label: "completed cookie analysis restored in the real popup" });
-}
-
-async function dispatchPopupAnalysisModes(popup, modes) {
-  return popup.evaluate((requestedModes) => {
-    for (const mode of requestedModes) {
-      const button = document.querySelector(`.mode-button[data-mode="${mode}"]`);
-      if (!(button instanceof HTMLButtonElement)) {
-        throw new Error(`Analysis mode button is unavailable: ${mode}`);
-      }
-      button.click();
+// Clicked in place: bringing the settings tab forward would hide the page
+// under test, whose scans idle while hidden. Each wait is on the real
+// condition: first the worker's saved preference is the opposite of the
+// target, and the switch shows it and can be used; the settings page reads
+// the preference once when it loads, so if that read failed (the switch stays
+// disabled) or the page shows another state, the page is reloaded to read it
+// again. After the click, the worker must answer the new preference and the
+// switch must show it; a failed save fails the step with the page's status.
+async function toggleOverlayFromSettings(optionsPage, enabled) {
+  await waitFor(async () => {
+    const saved = await savedBadgePreference(optionsPage);
+    return saved?.ok === true && saved.enabled === !enabled;
+  }, { label: `the saved page-badge preference ${enabled ? "OFF" : "ON"} before the click` });
+  const shows = (state, expected) => state.present && !state.disabled && state.checked === expected;
+  let state = await settingsBadgeSwitchState(optionsPage);
+  if (!shows(state, !enabled)) {
+    try {
+      state = await waitFor(async () => {
+        const current = await settingsBadgeSwitchState(optionsPage);
+        return shows(current, !enabled) ? current : null;
+      }, { timeoutMs: 2_000, label: "the settings switch to show the saved preference" });
+    } catch {
+      process.stdout.write(`↻ the settings switch showed ${JSON.stringify(state)} while the saved preference is ${enabled ? "OFF" : "ON"}; reloading settings to read it again\n`);
+      await optionsPage.reload({ waitUntil: "domcontentloaded" });
+      await waitForSettingsBadgeSwitch(optionsPage, !enabled);
     }
-    return Array.from(document.querySelectorAll(".mode-button"))
-      .filter((button) => button.getAttribute("aria-pressed") === "true")
-      .map((button) => button.dataset.mode || "");
-  }, modes);
+  }
+  await optionsPage.$eval("#companionOverlayEnabled", (toggle) => toggle.click());
+  let latest = null;
+  try {
+    await waitFor(async () => {
+      latest = { saved: await savedBadgePreference(optionsPage), page: await settingsBadgeSwitchState(optionsPage) };
+      return latest.saved?.ok === true && latest.saved.enabled === enabled && shows(latest.page, enabled);
+    }, { label: `the page badge ${enabled ? "ON" : "OFF"} saved and shown in settings` });
+  } catch (error) {
+    throw new Error(`${error.message} Last state: ${JSON.stringify(latest)}`);
+  }
 }
 
-async function waitForStoredAnalysisMode(worker, mode) {
-  return waitFor(
-    () =>
-      worker.evaluate(async ({ storageKey, expectedMode }) => {
-        const stored = await chrome.storage.local.get(storageKey);
-        return stored?.[storageKey] === expectedMode ? expectedMode : false;
-      }, { storageKey: ANALYSIS_MODE_PREFERENCE_KEY, expectedMode: mode }),
-    { label: `persisted analysis mode ${mode}` }
-  );
-}
-
-async function triggerPopupPageAnalysis(popup) {
-  const status = await popup.evaluate(() => {
-    const button = document.querySelector("#analyzePageButton");
-    if (!(button instanceof HTMLButtonElement)) throw new Error("Analyze-page button is unavailable");
-    button.click();
-    return document.querySelector("#status")?.textContent?.trim() || "";
+async function popupAnalysisState(popup) {
+  return popup.evaluate(() => {
+    const card = document.querySelector("#verdict .verdict-card");
+    return {
+      level: card?.dataset.level || "",
+      sentence: card?.querySelector(".verdict-sentence")?.textContent?.trim() || "",
+      host: document.querySelector("#siteHost")?.textContent?.trim() || "",
+      status: document.querySelector("#status")?.textContent?.trim() || "",
+      areas: Array.from(document.querySelectorAll("#areas > li[data-area]"), (area) => ({
+        id: area.dataset.area,
+        state: area.dataset.state
+      })),
+      shownText: ["#verdict", "#areas", "#actions"]
+        .map((selector) => document.querySelector(selector)?.textContent || "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim(),
+      oldControls: document.querySelectorAll(
+        "#analyzePageButton, #analyzeCookiesButton, #analyzePasteButton, .mode-button, #menuToggleButton"
+      ).length
+    };
   });
-  assert.match(status, /읽는 중|Reading page text/i, `unexpected analysis start status: ${status}`);
+}
+
+// The popup analyses the page as soon as it opens; done means a verdict
+// level, a sentence, and three areas none of which is still loading.
+async function waitForCompletedPopupAnalysis(popup) {
+  let latest = null;
+  try {
+    const state = await waitFor(async () => {
+      latest = await popupAnalysisState(popup);
+      return Object.hasOwn(LEVEL_SCORES, latest.level) &&
+        latest.sentence.length > 0 &&
+        latest.areas.length === 3 &&
+        latest.areas.every((area) => area.state !== "loading")
+        ? latest
+        : null;
+    }, { label: "a completed verdict in the real popup", stopOn: isDetachedError });
+    return { ...state, score: LEVEL_SCORES[state.level] };
+  } catch (error) {
+    if (isDetachedError(error)) throw error;
+    throw new Error(`${error.message} Last popup state: ${JSON.stringify(latest)}`);
+  }
+}
+
+// Across an MV3 worker restart Chrome can detach the popup's frame while the
+// popup is still open (its page is re-created), or close it. The popup is
+// then found again by its target, or opened again for the same page, and the
+// same step runs on it: no condition or assertion is skipped. Only frame
+// loss is recovered, once per step; any other error fails the run.
+async function reacquirePopup({ browser, extension, extensionId, page, previous }) {
+  const popupUrl = `chrome-extension://${extensionId}/src/popup.html`;
+  for (const target of browser.targets().filter((candidate) => candidate.url() === popupUrl)) {
+    const candidate = await target.asPage().catch(() => null);
+    if (!candidate || candidate === previous || candidate.isClosed()) continue;
+    const live = await candidate
+      .waitForSelector("#verdict .verdict-card", { timeout: 2_000 })
+      .then(() => true, () => false);
+    if (live) return candidate;
+  }
+  if (previous && !previous.isClosed()) await previous.close().catch(() => {});
+  return openPopup({ browser, extension, extensionId, page });
+}
+
+async function inLivePopup(context, popup, label, action) {
+  try {
+    return { popup, value: await action(popup) };
+  } catch (error) {
+    if (!isDetachedError(error) && !popup.isClosed()) throw error;
+    process.stdout.write(`↻ ${label}: Chrome detached the popup (${String(error?.message || error).split("\n")[0]}); found it again\n`);
+    const reacquired = await reacquirePopup({ ...context, previous: popup });
+    return { popup: reacquired, value: await action(reacquired) };
+  }
+}
+
+async function openPopupAcrossRestart(context) {
+  try {
+    return await openPopup(context);
+  } catch (error) {
+    if (!isDetachedError(error)) throw error;
+    process.stdout.write(`↻ popup opened during the worker restart lost its frame (${String(error?.message || error).split("\n")[0]}); opening it again\n`);
+    return reacquirePopup({ ...context, previous: null });
+  }
+}
+
+async function setPopupLanguage(popup, value) {
+  await openMoreMenu(popup);
+  await popup.select("#uiLanguageSelect", value);
 }
 
 async function verifyPopupScrolling(popup) {
@@ -666,7 +930,9 @@ async function waitForOverlayScore(worker, tabId, score) {
   );
 }
 
-async function waitForUnknownOverlayAfterStamp(worker, tabId, previousStamp) {
+// The overlay shows the popup's final verdict (not its "analyzing" state)
+// published after `previousStamp`.
+async function waitForVerdictOverlayAfterStamp(worker, tabId, previousStamp, score) {
   return waitForOverlay(
     worker,
     tabId,
@@ -674,7 +940,8 @@ async function waitForUnknownOverlayAfterStamp(worker, tabId, previousStamp) {
       const snapshot = state.snapshot;
       if (
         state.ownedHostCount !== 1 ||
-        snapshot?.status !== "unknown" ||
+        snapshot?.status !== (score === null ? "unknown" : "ready") ||
+        snapshot?.score !== score ||
         !Number.isSafeInteger(snapshot.generation) ||
         !Number.isSafeInteger(snapshot.revision)
       ) {
@@ -685,7 +952,7 @@ async function waitForUnknownOverlayAfterStamp(worker, tabId, previousStamp) {
         previousStamp
       ) > 0;
     },
-    `terminal unknown popup result on tab ${tabId}`
+    `terminal popup verdict on tab ${tabId}`
   );
 }
 
@@ -743,7 +1010,8 @@ async function run() {
         "--no-default-browser-check",
         "--disable-component-update",
         "--disable-sync",
-        "--metrics-recording-only"
+        "--metrics-recording-only",
+        `--host-resolver-rules=MAP ${TRACKER_HOST} ~NOTFOUND`
       ]
     });
 
@@ -756,13 +1024,39 @@ async function run() {
     let worker = initialWorker.worker;
     step(`loaded unpacked extension ${extensionId} in ${chrome.versionText}`);
 
-    const optionsTarget = await browser.waitForTarget(
-      (target) => target.url() === `chrome-extension://${extensionId}/src/options.html`,
+    // A first install opens the welcome page, not settings; its button
+    // opens settings.
+    const optionsUrl = `chrome-extension://${extensionId}/src/options.html`;
+    const welcomeTarget = await browser.waitForTarget(
+      (target) => target.url() === `chrome-extension://${extensionId}/src/welcome.html`,
       { timeout: DEFAULT_TIMEOUT_MS }
     );
-    const extensionPage = await optionsTarget.asPage();
+    const welcomePage = await welcomeTarget.asPage();
+    assert.match(await welcomePage.title(), /unveily/i);
+    assert.equal(browser.targets().some((target) => target.url() === optionsUrl), false, "settings do not open on install");
+    await welcomePage.waitForFunction(
+      () => document.querySelector("#uiLanguageSelect")?.disabled === false &&
+        document.querySelectorAll("#steps > li").length === 3 &&
+        document.querySelectorAll("#badgeLegend .toolbar-badge").length === 4,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    );
+    const optionsTargetPromise = browser.waitForTarget((target) => target.url() === optionsUrl, {
+      timeout: DEFAULT_TIMEOUT_MS
+    });
+    await welcomePage.click("#openSettingsButton");
+    const extensionPage = await (await optionsTargetPromise).asPage();
     assert.match(await extensionPage.title(), /unveily/i);
-    step("verified first-install extension page in a clean temporary profile");
+    await waitForSettingsBadgeSwitch(extensionPage, false);
+    const auditLink = await extensionPage.$eval("#siteAuditLink", (link) => ({
+      href: link.getAttribute("href"),
+      rel: link.getAttribute("rel"),
+      target: link.getAttribute("target")
+    }));
+    assert.ok(SITE_AUDIT_URLS.includes(auditLink.href), JSON.stringify(auditLink));
+    assert.deepEqual([auditLink.rel, auditLink.target], ["noopener noreferrer", "_blank"]);
+    assert.equal(await extensionPage.$eval("#advancedSettings", (details) => details.open), false);
+    await closeTransientPage(welcomePage, "welcome page close");
+    step("verified a clean install opens the welcome page (not settings), whose button opens settings with the badge off");
 
     const policyUrl = `${fixture.baseUrl}/idle-policy`;
     const policyPage = await browser.newPage();
@@ -782,7 +1076,7 @@ async function run() {
     assert.equal(defaultOverlay.host, null);
     step("verified a clean profile does not inject an overlay host by default");
 
-    await waitForBadge(worker, policyTab.id, "L");
+    await waitForBadge(worker, policyTab.id, BADGES.low.text);
     const hiddenPageUrl = `${fixture.baseUrl}/ordinary-hidden`;
     const hiddenTab = await createTab(worker, {
       windowId: policyTab.windowId,
@@ -820,24 +1114,51 @@ async function run() {
       return (activity?.requests || []).some((request) => request?.url === hiddenProbeUrl);
     }, { label: "the exact value-free network probe in a hidden tab" });
     await delay(HIDDEN_SCAN_WAIT_MS);
-    assert.equal((await badgeState(worker, policyTab.id)).text, "L", "hidden policy scan must remain idle");
+    assert.equal((await badgeState(worker, policyTab.id)).text, BADGES.low.text, "hidden policy scan must remain idle");
     await closeTransientPage(hiddenPopup, "hidden-tab popup close");
     await activateTab(worker, policyTab.id);
     await waitFor(
       () => policyPage.evaluate(() => document.visibilityState === "visible"),
       { label: "policy tab to become visible" }
     );
-    await waitForBadge(worker, policyTab.id, "H", 8_000);
+    await waitForBadge(worker, policyTab.id, BADGES.high.text, 8_000);
     step("verified hidden-tab DOM scans idle/resume while value-free network observation continues");
 
     const popup = await openPopup({ browser, extension, extensionId, page: policyPage });
-    await waitForPopupToggle(popup, false);
-    await triggerPopupPageAnalysis(popup);
+    assert.equal(await popup.$("#companionOverlayToggleButton, [data-action='overlay']"), null, "the badge switch is not in the popup");
     const completedAnalysis = await waitForCompletedPopupAnalysis(popup);
-    assert.ok(completedAnalysis.score >= 0 && completedAnalysis.score <= 100);
-    assert.equal(completedAnalysis.meterMin, "0");
-    assert.equal(completedAnalysis.meterMax, "100");
-    assert.ok(completedAnalysis.source.length > 0);
+    assert.equal(completedAnalysis.oldControls, 0, "the mode buttons and menu toggle are gone");
+    assert.equal(completedAnalysis.host, "127.0.0.1");
+    assert.deepEqual(completedAnalysis.areas.map((area) => area.id), ["behavior", "policy", "terms"]);
+    assert.equal(
+      completedAnalysis.areas.find((area) => area.id === "policy")?.state,
+      "ready",
+      "the open policy page is used as the privacy policy"
+    );
+    assert.ok(completedAnalysis.score !== null, JSON.stringify(completedAnalysis));
+    const verdictBadge = await waitForBadge(worker, policyTab.id, BADGES[completedAnalysis.level].text);
+    assert.deepEqual(verdictBadge.color, BADGES[completedAnalysis.level].rgba);
+    step(`rendered the verdict on open (${completedAnalysis.level}: ${completedAnalysis.sentence}) and set the ${BADGES[completedAnalysis.level].text} badge`);
+
+    // Review Focus 1 in real Chrome: the results already on screen follow a
+    // language switch made in the ⋯ menu.
+    await setPopupLanguage(popup, "ko");
+    await waitFor(async () => /[가-힣]/.test((await popupAnalysisState(popup)).shownText), { label: "Korean results" });
+    await setPopupLanguage(popup, "en");
+    await waitFor(async () => {
+      const shown = (await popupAnalysisState(popup)).shownText;
+      return shown.length > 0 && !/[가-힣]/.test(shown);
+    }, { label: "the same results re-rendered in English" });
+    await setPopupLanguage(popup, "auto");
+    await popup.click("#moreMenuButton");
+    step("switched the popup language and re-rendered the results already on screen");
+
+    await popup.click('[data-action="toggle-area"][data-area="policy"]');
+    await popup.waitForFunction(
+      () => document.querySelector('[data-action="toggle-area"][data-area="policy"]')?.getAttribute("aria-expanded") === "true" &&
+        !document.querySelector("#area-policy-details").hidden,
+      { timeout: DEFAULT_TIMEOUT_MS }
+    );
     const scroll = await verifyPopupScrolling(popup);
     assert.ok(
       scroll.documentScrollHeight > scroll.documentClientHeight,
@@ -845,18 +1166,37 @@ async function run() {
     );
     assert.ok(scroll.scrollHeight > scroll.clientHeight, `popup must expose a scroll range: ${JSON.stringify(scroll)}`);
     assert.ok(scroll.after > scroll.before, `popup scrollTop must change: ${JSON.stringify(scroll)}`);
-    step("completed a real current-page analysis, rendered result content, and scrolled the popup");
+    step("expanded the policy area in place and scrolled the popup");
 
-    await toggleOverlayFromPopup(popup, true);
+    await toggleOverlayFromSettings(extensionPage, true);
     const mountedOverlay = await waitForOverlayScore(worker, policyTab.id, completedAnalysis.score);
     assertMountedOverlayLayout(mountedOverlay);
-    assert.equal(mountedOverlay.snapshot?.role, "meter");
-    assert.equal(mountedOverlay.snapshot?.ariaValueNow, String(completedAnalysis.score));
-    assert.match(mountedOverlay.snapshot?.ariaValueText || "", new RegExp(`${completedAnalysis.score}/100`));
-    step("enabled the overlay in the real popup and reflected analysis in one closed 56px bottom-left host");
+    assertPageBadgeLevel(mountedOverlay.snapshot, completedAnalysis.level);
+    step(`turned the page badge on in settings; it shows the verdict as ${PAGE_BADGES[completedAnalysis.level].text} in one closed 56px bottom-left host`);
+
+    // The page badge speaks the language chosen in unveily, whatever Chrome's
+    // own language is: the worker sends its words on every language switch.
+    for (const [locale, korean] of [["en", false], ["ko", true]]) {
+      await setPopupLanguage(popup, locale);
+      const spoken = await waitForOverlay(
+        worker,
+        policyTab.id,
+        (state) => {
+          const text = state.snapshot?.ariaLabel || "";
+          return state.ownedHostCount === 1 &&
+            state.snapshot?.score === completedAnalysis.score &&
+            text.includes("unveily") &&
+            /[가-힣]/.test(text) === korean;
+        },
+        `the page badge in ${locale}`
+      );
+      assertPageBadgeLevel(spoken.snapshot, completedAnalysis.level);
+    }
+    await setPopupLanguage(popup, "auto");
+    step("switched the language and the page badge followed (English, then Korean)");
 
     let previousColorStamp = overlayStamp(mountedOverlay.snapshot);
-    for (const [score, expected] of EXPECTED_COLORS) {
+    for (const score of SYNTHETIC_SCORES) {
       const response = await publishSyntheticRisk(popup, policyUrl, score);
       assert.equal(response?.ok, true, JSON.stringify(response));
       const state = await waitForOverlayScore(worker, policyTab.id, score);
@@ -866,18 +1206,17 @@ async function run() {
         `overlay stamp must advance: ${JSON.stringify(previousColorStamp)} -> ${JSON.stringify(stamp)}`
       );
       previousColorStamp = stamp;
-      assert.equal(state.snapshot?.color, expected.hex);
-      assert.equal(state.snapshot?.text, String(score));
-      assert.equal(state.snapshot?.role, "meter");
-      assert.equal(state.snapshot?.ariaValueNow, String(score));
-      assert.match(state.snapshot?.ariaValueText || "", new RegExp(`${score}/100`));
+      assertPageBadgeLevel(state.snapshot, levelForScore(score));
       assertMountedOverlayLayout(state);
       const badge = await badgeState(worker, policyTab.id);
-      assert.deepEqual(badge.color, expected.rgba);
+      const expectedBadge = BADGES[levelForScore(score)];
+      assert.equal(badge.text, expectedBadge.text);
+      assert.equal(badge.text, state.snapshot.text, "page badge and toolbar badge say the same");
+      assert.deepEqual(badge.color, expectedBadge.rgba);
     }
-    step("verified actual overlay colors and ARIA for 0/25/50/75/100 in the isolated extension world");
+    step("verified the page badge shows OK/!/!! in the toolbar's colours, with no number, for 0/25/50/75/100, matching the toolbar badge");
 
-    await toggleOverlayFromPopup(popup, false);
+    await toggleOverlayFromSettings(extensionPage, false);
     const removedOverlay = await waitForOverlay(
       worker,
       policyTab.id,
@@ -889,43 +1228,38 @@ async function run() {
     assert.equal(whileDisabledResponse?.ok, true, JSON.stringify(whileDisabledResponse));
     await delay(200);
     assert.equal((await overlayState(worker, policyTab.id)).ownedHostCount, 0);
-    await toggleOverlayFromPopup(popup, true);
+    await toggleOverlayFromSettings(extensionPage, true);
     const restoredOverlay = await waitForOverlayScore(worker, policyTab.id, 75);
     assertMountedOverlayLayout(restoredOverlay);
     step("verified OFF removes the host and ON restores the latest tab score");
 
-    assert.deepEqual(await dispatchPopupAnalysisModes(popup, ["cookies"]), ["cookies"]);
-    await closeTransientPage(popup, "cookie selection immediate popup close");
-    const modeDestinationUrl = `${fixture.baseUrl}/ordinary-mode-persistence`;
+    await closeTransientPage(popup, "policy popup close");
+    const reopenUrl = `${fixture.baseUrl}/ordinary-reopen`;
     await activateTab(worker, hiddenTab.id);
     await hiddenPage.bringToFront();
-    await hiddenPage.goto(modeDestinationUrl, { waitUntil: "domcontentloaded" });
-    const restoredCookiePopup = await openPopup({
+    await hiddenPage.goto(reopenUrl, { waitUntil: "domcontentloaded" });
+    const reopenedPopup = await openPopup({
       browser,
       extension,
       extensionId,
       page: hiddenPage
     });
-    const restoredCookieAnalysis = await waitForCompletedCookieAnalysis(restoredCookiePopup);
-    assert.equal(restoredCookieAnalysis.source, "E2E Ordinary Page");
-    assert.deepEqual(
-      await restoredCookiePopup.evaluate(async () =>
-        chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" })
-      ),
-      { ok: true, mode: "cookies" }
-    );
-    const restoredCookieOverlay = await waitForOverlay(
+    const reopenedAnalysis = await waitForCompletedPopupAnalysis(reopenedPopup);
+    assert.equal(reopenedAnalysis.host, "127.0.0.1");
+    assert.equal(reopenedAnalysis.areas.find((area) => area.id === "policy")?.state, "not_found");
+    assert.equal(reopenedAnalysis.oldControls, 0);
+    const reopenedOverlay = await waitForOverlay(
       worker,
       hiddenTab.id,
       (state) =>
         state.ownedHostCount === 1 &&
-        state.snapshot?.source === "cookie-analysis" &&
-        state.snapshot?.score === restoredCookieAnalysis.score,
-      "cookie-source overlay after navigation and popup reopen"
+        state.snapshot?.source === "page-analysis" &&
+        state.snapshot?.score === reopenedAnalysis.score,
+      "page-analysis overlay after navigation and popup reopen"
     );
-    assertMountedOverlayLayout(restoredCookieOverlay);
-    await closeTransientPage(restoredCookiePopup, "restored cookie popup close");
-    step("restored cookie analysis and its allowlisted cookie-analysis source after a popup close, tab switch, and navigation");
+    assertMountedOverlayLayout(reopenedOverlay);
+    await closeTransientPage(reopenedPopup, "reopened popup close");
+    step("analysed a newly opened page as soon as the popup opened, with no remembered mode, and reflected it in the overlay");
 
     await activateTab(worker, policyTab.id);
     await policyPage.bringToFront();
@@ -1045,8 +1379,8 @@ async function run() {
     assertMountedOverlayLayout(ordinaryInitial);
     const ordinaryInitialStamp = overlayStamp(ordinaryInitial.snapshot);
     const ordinaryPopup = await openPopup({ browser, extension, extensionId, page: ordinaryPage });
-    await triggerPopupPageAnalysis(ordinaryPopup);
-    await waitForUnknownOverlayAfterStamp(worker, ordinaryTab.id, ordinaryInitialStamp);
+    const ordinaryAnalysis = await waitForCompletedPopupAnalysis(ordinaryPopup);
+    await waitForVerdictOverlayAfterStamp(worker, ordinaryTab.id, ordinaryInitialStamp, ordinaryAnalysis.score);
     const restoredPolicyResponse = await publishSyntheticRisk(ordinaryPopup, policyUrl, 75);
     assert.equal(restoredPolicyResponse?.ok, true, JSON.stringify(restoredPolicyResponse));
     await waitForOverlayScore(worker, policyTab.id, 75);
@@ -1093,8 +1427,8 @@ async function run() {
     }
     const staleInitialStamp = overlayStamp(staleInitial.snapshot);
     const staleSourcePopup = await openPopup({ browser, extension, extensionId, page: stalePage });
-    await triggerPopupPageAnalysis(staleSourcePopup);
-    await waitForUnknownOverlayAfterStamp(worker, staleTab.id, staleInitialStamp);
+    const staleSourceAnalysis = await waitForCompletedPopupAnalysis(staleSourcePopup);
+    await waitForVerdictOverlayAfterStamp(worker, staleTab.id, staleInitialStamp, staleSourceAnalysis.score);
     const staleContext = await riskContextForUrl(staleSourcePopup, staleSourceUrl);
     const currentResponse = await publishSyntheticRiskForContext(staleSourcePopup, staleContext, 50);
     assert.equal(currentResponse?.ok, true, JSON.stringify(currentResponse));
@@ -1109,13 +1443,18 @@ async function run() {
     );
     const staleDestinationInitialStamp = overlayStamp(staleDestinationInitial.snapshot);
     const staleDestinationPopup = await openPopup({ browser, extension, extensionId, page: stalePage });
-    await triggerPopupPageAnalysis(staleDestinationPopup);
-    await waitForUnknownOverlayAfterStamp(worker, staleTab.id, staleDestinationInitialStamp);
+    const staleDestinationAnalysis = await waitForCompletedPopupAnalysis(staleDestinationPopup);
+    await waitForVerdictOverlayAfterStamp(
+      worker,
+      staleTab.id,
+      staleDestinationInitialStamp,
+      staleDestinationAnalysis.score
+    );
     const rejectedStaleResponse = await publishSyntheticRiskForContext(staleDestinationPopup, staleContext, 100);
     assert.equal(rejectedStaleResponse?.ok, false);
     assert.equal(rejectedStaleResponse?.error, "Stale page context");
     await delay(300);
-    assert.equal((await overlayState(worker, staleTab.id)).snapshot?.score, null);
+    assert.equal((await overlayState(worker, staleTab.id)).snapshot?.score, staleDestinationAnalysis.score);
     assert.equal((await overlayState(worker, policyTab.id)).snapshot?.score, 100);
     step("verified stale-document results are rejected without contaminating another tab");
 
@@ -1136,8 +1475,7 @@ async function run() {
     const strictResponse = await publishSyntheticRisk(staleDestinationPopup, strictCspUrl, 50);
     assert.equal(strictResponse?.ok, true, JSON.stringify(strictResponse));
     const strictReady = await waitForOverlayScore(worker, strictCspTab.id, 50);
-    assert.equal(strictReady.snapshot?.color, EXPECTED_COLORS.get(50).hex);
-    assert.equal(strictReady.snapshot?.role, "meter");
+    assertPageBadgeLevel(strictReady.snapshot, "medium");
     step("verified the isolated overlay lifecycle on a strict-CSP page");
 
     await waitForPersistedRisk(worker, {
@@ -1152,13 +1490,40 @@ async function run() {
       score: 50,
       source: "popup-page"
     });
-    assert.deepEqual(
-      await dispatchPopupAnalysisModes(staleDestinationPopup, ["cookies", "page"]),
-      ["page"]
+    await closeTransientPage(staleDestinationPopup, "stale-destination popup close");
+
+    // Ruling R40 in real Chrome: a page whose address carries a product id
+    // keeps its own request and the tracker it loads through the commit and
+    // the popup's look at the tab, so what the page did is judged. The tab
+    // stays open; its record is checked again after the worker restart.
+    const productUrl = `${fixture.baseUrl}/products/12345`;
+    const productKey = `${fixture.baseUrl}/:segment/:id`;
+    const productTab = await createTab(worker, { windowId: policyTab.windowId, url: productUrl, active: true });
+    const productPage = await (await browser.waitForTarget((target) => target.url() === productUrl, {
+      timeout: DEFAULT_TIMEOUT_MS
+    })).asPage();
+    await productPage.waitForFunction(() => document.readyState === "complete", { timeout: DEFAULT_TIMEOUT_MS });
+    const productPopup = await openPopup({ browser, extension, extensionId, page: productPage });
+    const productAnalysis = await waitForCompletedPopupAnalysis(productPopup);
+    const productActivity = await networkActivity(productPopup, productTab.id);
+    const productRequests = (productActivity?.requests || []).map((request) => [request.type, request.url]);
+    assert.equal(
+      productAnalysis.areas.find((area) => area.id === "behavior")?.state,
+      "ready",
+      `the behavior area is judged, not "not enough information": ${JSON.stringify({ areas: productAnalysis.areas, productRequests })}`
     );
-    await closeTransientPage(staleDestinationPopup, "rapid cookie-to-page selection immediate popup close");
-    assert.equal(await waitForStoredAnalysisMode(worker, "page"), "page");
-    step("committed the last rapid cookies-to-page intent after the selecting popup closed");
+    assert.equal(productActivity?.session?.navigationKey, productKey);
+    assert.ok(
+      productRequests.some(([type, url]) => type === "main_frame" && url === productKey),
+      `the page's own request is kept: ${JSON.stringify({ session: productActivity?.session, productRequests })}`
+    );
+    assert.ok(
+      (productActivity?.requests || []).some((request) => request.type === "script" && request.host === TRACKER_HOST),
+      JSON.stringify(productRequests)
+    );
+    assert.doesNotMatch((productActivity?.requests || []).map((request) => request.url).join(" "), /12345/);
+    await closeTransientPage(productPopup, "product page popup close");
+    step(`judged the behavior of a /products/12345 page from its own request and its tracker (${productAnalysis.level})`);
 
     const restartModeUrl = `${fixture.baseUrl}/idle-policy?mode-restart=1`;
     await hiddenPage.goto(restartModeUrl, { waitUntil: "domcontentloaded" });
@@ -1168,24 +1533,31 @@ async function run() {
     const beforeRestartStrict = await overlayState(worker, strictCspTab.id);
     const beforeRestartStamp = overlayStamp(beforeRestart.snapshot);
     const beforeRestartStrictStamp = overlayStamp(beforeRestartStrict.snapshot);
-    const previousWorkerTarget = workerTarget;
-    await worker.close();
-    const restartedWorkerPromise = extensionWorker(browser, extensionId, previousWorkerTarget);
-    const restoredPagePopupPromise = openPopup({
-      browser,
-      extension,
-      extensionId,
-      page: hiddenPage
-    });
+    // The product page's visit is saved, as the worker saves it, before it stops.
+    await waitFor(
+      () =>
+        worker.evaluate(async ({ storageKey, key, trackerHost }) => {
+          const stored = (await chrome.storage.session.get(storageKey))[storageKey];
+          return stored?.session?.navigationKey === key &&
+            (stored.requests || []).some((request) => request.type === "main_frame") &&
+            (stored.requests || []).some((request) => request.host === trackerHost);
+        }, { storageKey: `observationSessionTabV4:${productTab.id}`, key: productKey, trackerHost: TRACKER_HOST }),
+      { label: "the product page's saved visit" }
+    );
+    const { restarted: restartedWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
+    const restartPopupContext = { browser, extension, extensionId, page: hiddenPage };
+    const restoredPagePopupPromise = openPopupAcrossRestart(restartPopupContext);
     const restarted = await restartedWorkerPromise;
     workerTarget = restarted.target;
     worker = restarted.worker;
-    const restoredPagePopup = await restoredPagePopupPromise;
-    const wakeResponse = await restoredPagePopup.evaluate(async () => ({
-      analysisMode: await chrome.runtime.sendMessage({ type: "GET_ANALYSIS_MODE_PREFERENCE" }),
-      companion: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
-    }));
-    assert.deepEqual(wakeResponse?.analysisMode, { ok: true, mode: "page" });
+    let restoredPagePopup = await restoredPagePopupPromise;
+    const wake = await inLivePopup(restartPopupContext, restoredPagePopup, "waking the restarted worker from the popup", (livePopup) =>
+      livePopup.evaluate(async () => ({
+        companion: await chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
+      }))
+    );
+    restoredPagePopup = wake.popup;
+    const wakeResponse = wake.value;
     assert.deepEqual(wakeResponse?.companion, { ok: true, enabled: true });
     const startupPolicyState = await waitForOverlay(
       worker,
@@ -1212,9 +1584,16 @@ async function run() {
     assert.equal(startupPolicyState.snapshot.score, 100);
     assert.equal(startupStrictState.snapshot.score, 50);
 
-    const restoredPageAnalysis = await waitForCompletedPopupAnalysis(restoredPagePopup);
-    assert.deepEqual(restoredPageAnalysis.activeModes, ["page"]);
-    assert.equal(restoredPageAnalysis.source, "E2E Privacy Policy");
+    const restoredAnalysis = await inLivePopup(
+      restartPopupContext,
+      restoredPagePopup,
+      "the verdict in the popup opened across the restart",
+      waitForCompletedPopupAnalysis
+    );
+    restoredPagePopup = restoredAnalysis.popup;
+    const restoredPageAnalysis = restoredAnalysis.value;
+    assert.equal(restoredPageAnalysis.host, "127.0.0.1");
+    assert.equal(restoredPageAnalysis.areas.find((area) => area.id === "policy")?.state, "ready");
     const restoredPageOverlay = await waitForOverlay(
       worker,
       hiddenTab.id,
@@ -1225,7 +1604,38 @@ async function run() {
       "page-source overlay after worker restart and popup reopen"
     );
     assertMountedOverlayLayout(restoredPageOverlay);
-    step("restored current-page analysis and its allowlisted page-analysis source after an MV3 worker restart");
+    step("rendered the verdict and its allowlisted page-analysis source on a popup opened across an MV3 worker restart");
+
+    // The restarted worker resumes the product page's visit from what it saved.
+    const productRestore = await inLivePopup(
+      restartPopupContext,
+      restoredPagePopup,
+      "the product page's record after the restart",
+      (livePopup) => networkActivity(livePopup, productTab.id)
+    );
+    restoredPagePopup = productRestore.popup;
+    const productAfterRestart = productRestore.value;
+    const productRequestsAfterRestart = (productAfterRestart?.requests || []).map((request) => [request.type, request.url]);
+    assert.deepEqual(
+      {
+        generation: productAfterRestart?.session?.generation,
+        navigationKey: productAfterRestart?.session?.navigationKey,
+        documentId: productAfterRestart?.session?.documentId
+      },
+      {
+        generation: productActivity.session.generation,
+        navigationKey: productKey,
+        documentId: productActivity.session.documentId
+      },
+      `the same visit after the restart: ${JSON.stringify({ productAfterRestart, productRequestsAfterRestart })}`
+    );
+    for (const request of productRequests) {
+      assert.ok(
+        productRequestsAfterRestart.some(([type, url]) => type === request[0] && url === request[1]),
+        `kept across the restart: ${JSON.stringify({ request, productRequestsAfterRestart })}`
+      );
+    }
+    step("resumed the /products/12345 visit, its own request and its tracker, after the MV3 worker restart");
 
     const postRestartResponse = await publishSyntheticRisk(restoredPagePopup, policyUrl, 0);
     assert.equal(postRestartResponse?.ok, true, JSON.stringify(postRestartResponse));
@@ -1235,7 +1645,7 @@ async function run() {
       compareOverlayStamps(afterRestartStamp, startupPolicyStamp) > 0,
       `overlay stamp must advance after restart: ${JSON.stringify(startupPolicyStamp)} -> ${JSON.stringify(afterRestartStamp)}`
     );
-    assert.equal(afterRestart.snapshot.color, EXPECTED_COLORS.get(0).hex);
+    assertPageBadgeLevel(afterRestart.snapshot, "low");
     step("verified startup broadcasts and lexicographically monotonic stamps after MV3 worker restart");
     await closeTransientPage(restoredPagePopup, "restored page-mode popup close");
 
@@ -1253,21 +1663,19 @@ async function run() {
     );
 
     const failClosedPopup = await openPopup({ browser, extension, extensionId, page: policyPage });
-    await triggerPopupPageAnalysis(failClosedPopup);
     await waitForCompletedPopupAnalysis(failClosedPopup);
     await worker.evaluate(async (storageKey) => {
       await chrome.storage.session.set({ [storageKey]: Number.MAX_SAFE_INTEGER });
     }, COMPANION_OVERLAY_GENERATION_KEY);
-    const normalWorkerTarget = workerTarget;
-    await worker.close();
-    const failedGenerationWorkerPromise = extensionWorker(browser, extensionId, normalWorkerTarget);
-    const failClosedWakePromise = failClosedPopup.evaluate(async () =>
-      chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" })
+    const { restarted: failedGenerationWorkerPromise } = await stopExtensionWorker({ browser, extensionId, worker, extensionPage });
+    const failClosedContext = { browser, extension, extensionId, page: policyPage };
+    const failClosedWakePromise = inLivePopup(failClosedContext, failClosedPopup, "waking the worker after the failed reservation", (livePopup) =>
+      livePopup.evaluate(async () => chrome.runtime.sendMessage({ type: "GET_COMPANION_OVERLAY_PREFERENCE" }))
     );
     const failedGenerationWorker = await failedGenerationWorkerPromise;
     workerTarget = failedGenerationWorker.target;
     worker = failedGenerationWorker.worker;
-    const failClosedWake = await failClosedWakePromise;
+    const failClosedWake = (await failClosedWakePromise).value;
     assert.equal(failClosedWake?.ok, true, JSON.stringify(failClosedWake));
     assert.equal(failClosedWake?.enabled, true, "the saved preference remains enabled during protocol failure");
     const failClosedPolicy = await waitForOverlay(
@@ -1294,7 +1702,7 @@ async function run() {
 
     await worker.evaluate(async (tabIds) => {
       await chrome.tabs.remove(tabIds.filter(Number.isInteger)).catch(() => {});
-    }, [hiddenTab.id, ordinaryTab.id, staleTab.id, strictCspTab.id]).catch(() => {});
+    }, [hiddenTab.id, ordinaryTab.id, staleTab.id, strictCspTab.id, productTab.id]).catch(() => {});
   } finally {
     if (browser) await browser.close().catch(() => {});
     await fixture.close().catch(() => {});

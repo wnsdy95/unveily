@@ -1,0 +1,231 @@
+{
+  "_rubric": "Reviewer level for the captured text. Privacy: low = processing limited to service delivery, provision only by consent/law with named recipients, processors and retention itemised, no cross-context ad profiling; medium = behavioural/personalised advertising or cross-service profiling, broad affiliate/partner sharing, location or credit data, disclosed with opt-out; high = unusual or user-hostile practice (sale/sharing for cross-context ads at scale, biometric/keystroke collection, vague transfers or indefinite retention). Terms: low = statute-tracking consumer terms (KFTC standard clauses, notice periods, liability excluded only for force majeure/user fault, courts under civil procedure); medium = broad liability caps/disclaimers, broad content licence, unilateral change with notice only; high = mandatory binding arbitration + class-action waiver, change without notice, termination at will with forfeiture.",
+  "naver-privacy": {
+    "level": "medium",
+    "why": "large ad platform; personalised ads and cross-service combination, itemised and opt-out"
+  },
+  "naver-terms": {
+    "level": "low",
+    "why": "statute-tracking portal terms, prior notice of changes"
+  },
+  "kakao-privacy": {
+    "level": "medium",
+    "why": "behavioural data + member data for recommendations/ads, consent-based overseas provision"
+  },
+  "kakao-terms": {
+    "level": "low",
+    "why": "standard platform terms; explicitly says no third-party provision without consent/law"
+  },
+  "11st-privacy": {
+    "level": "medium",
+    "why": "marketplace: order data to sellers (necessary), third-party behavioural-data collection disclosed with opt-out"
+  },
+  "11st-terms": {
+    "level": "low",
+    "why": "KFTC e-commerce standard clauses, 15/30-day change notice"
+  },
+  "toss-privacy": {
+    "level": "medium",
+    "why": "fintech: credit/financial data, many affiliate provisions; regulated and itemised"
+  },
+  "toss-terms": {
+    "level": "n/a",
+    "why": "index page of term links, not a terms document"
+  },
+  "toss-terms2": {
+    "level": "n/a",
+    "why": "403 for headless Chrome"
+  },
+  "baemin-privacy": {
+    "level": "medium",
+    "why": "location data, personalised ads, consent-based overseas transfer"
+  },
+  "baemin-terms": {
+    "level": "n/a",
+    "why": "URL returned an empty shell"
+  },
+  "yes24-privacy": {
+    "level": "low",
+    "why": "ordinary retail; processors and overseas processing itemised"
+  },
+  "yes24-terms": {
+    "level": "low",
+    "why": "KFTC e-commerce standard clauses"
+  },
+  "musinsa-privacy": {
+    "level": "medium",
+    "why": "plain-language summary page; first-party personalised ads with opt-out, 5-day deletion"
+  },
+  "musinsa-terms": {
+    "level": "low",
+    "why": "KFTC e-commerce standard clauses"
+  },
+  "daangn-privacy": {
+    "level": "medium",
+    "why": "location/neighbourhood data, personalised ads, AI training use"
+  },
+  "daangn-terms": {
+    "level": "low",
+    "why": "7-day change notice, statute-tracking"
+  },
+  "kurly-privacy": {
+    "level": "medium",
+    "why": "third-party behavioural-data tools disclosed with opt-out"
+  },
+  "kurly-terms": {
+    "level": "low",
+    "why": "KFTC standard; jurisdiction clause is the consumer-protective one (user's domicile court)"
+  },
+  "kakaobank-privacy": {
+    "level": "low",
+    "why": "bank plain-language summary page"
+  },
+  "kakaobank-privacy-full": {
+    "level": "n/a",
+    "why": "redirected to the same summary page as kakaobank-privacy (duplicate)"
+  },
+  "kakaobank-terms": {
+    "level": "low",
+    "why": "FSC-regulated e-banking terms"
+  },
+  "kbbank-privacy": {
+    "level": "n/a",
+    "why": "landing/menu page linking to policy versions; ideally not_policy"
+  },
+  "koreakr-privacy": {
+    "level": "low",
+    "why": "government portal, statutory files only"
+  },
+  "pipc-privacy": {
+    "level": "low",
+    "why": "the privacy regulator's own policy; statutory provision to public bodies only"
+  },
+  "samsung-privacy": {
+    "level": "medium",
+    "why": "marketing/behavioural data via Samsung account with opt-out, overseas provision itemised"
+  },
+  "samsung-terms": {
+    "level": "low",
+    "why": "KFTC-style site terms"
+  },
+  "slowand-privacy": {
+    "level": "low",
+    "why": "small Cafe24 shop template; one marketing-analytics processor named"
+  },
+  "slowand-terms": {
+    "level": "low",
+    "why": "KFTC standard e-commerce template"
+  },
+  "coor-privacy": {
+    "level": "low",
+    "why": "small shop template; states no third-party provision except consent/law"
+  },
+  "coor-terms": {
+    "level": "low",
+    "why": "KFTC standard e-commerce template"
+  },
+  "matinkim-privacy": {
+    "level": "low",
+    "why": "shop template"
+  },
+  "google-privacy": {
+    "level": "medium",
+    "why": "personalised ads and cross-service combination; strong controls"
+  },
+  "google-terms": {
+    "level": "low",
+    "why": "30-day notice of material changes, no arbitration; standard disclaimers"
+  },
+  "apple-privacy": {
+    "level": "low",
+    "why": "only the accordion headings were visible to the extension; full policy is low-risk"
+  },
+  "apple-terms": {
+    "level": "medium",
+    "why": "may modify agreement at any time; broad as-is disclaimers; no arbitration"
+  },
+  "wikimedia-privacy": {
+    "level": "low",
+    "why": "collects very little, never sells or shares for marketing"
+  },
+  "wikimedia-terms": {
+    "level": "low",
+    "why": "nonprofit community terms; mediation/arbitration only for paid-editing marketing companies"
+  },
+  "mozilla-privacy": {
+    "level": "low",
+    "why": "telemetry with opt-out; ad partners receive only aggregated/de-identified data"
+  },
+  "mozilla-terms": {
+    "level": "low",
+    "why": "standard disclaimers"
+  },
+  "duckduckgo-privacy": {
+    "level": "low",
+    "why": "no tracking, never sold personal information"
+  },
+  "duckduckgo-terms": {
+    "level": "low",
+    "why": "standard disclaimers"
+  },
+  "signal-legal": {
+    "level": "low",
+    "why": "does not sell/monetise data; terms allow suspension for violations"
+  },
+  "nytimes-privacy": {
+    "level": "high",
+    "why": "borderline: shares with ad-tech vendors and social platforms, builds audiences for third-party advertisers (CCPA sale/share), opt-out offered"
+  },
+  "nytimes-terms": {
+    "level": "high",
+    "why": "binding arbitration + class-action and jury waiver"
+  },
+  "amazon-privacy": {
+    "level": "medium",
+    "why": "interest-based ads, broad first-party profiling; opt-out"
+  },
+  "amazon-terms": {
+    "level": "high",
+    "why": "binding arbitration clause"
+  },
+  "proton-privacy": {
+    "level": "low",
+    "why": "no targeted advertising or profiling; payment processors only"
+  },
+  "proton-terms": {
+    "level": "high",
+    "why": "binding arbitration + class-action waiver (US users)"
+  },
+  "tiktok-privacy": {
+    "level": "n/a",
+    "why": "US URL returned TikTok 404 page"
+  },
+  "tiktok-privacy-row": {
+    "level": "high",
+    "why": "extensive collection incl. keystroke patterns/device data, broad group-company sharing and transfers"
+  },
+  "tiktok-terms": {
+    "level": "medium",
+    "why": "ban/suspend at any time without notice at sole discretion; no arbitration in captured US terms"
+  },
+  "spotify-privacy": {
+    "level": "medium",
+    "why": "targeted advertising (CCPA sharing) with opt-out"
+  },
+  "spotify-terms": {
+    "level": "high",
+    "why": "mandatory individual arbitration, class-action and jury waiver"
+  },
+  "reddit-privacy": {
+    "level": "n/a",
+    "why": "403 for headless Chrome"
+  },
+  "netflix-terms": {
+    "level": "low",
+    "why": "Korean localisation; no arbitration; standard disclaimers"
+  },
+  "netflix-privacy": {
+    "level": "medium",
+    "why": "Korean localisation; ad-supported tier with ad partners"
+  }
+}
