@@ -102,7 +102,7 @@
 - Consumes: `consentChoiceKind(control, context)` (content.js:938), `getConsentSnapshot`, `recordConsentChoice`'s `consentChoice` slot.
 - Produces (content messages, accepted only from this extension, top frame):
   - `GET_CONSENT_OPTIONS {}` → `{ ok: true, source: "banner"|"settings_link"|"none", options: [{ id, kind, label }], settingsLink: { id, label } | null, current: "none"|"rejected"|"necessary_only"|"accepted"|"earlier"|"unknown", knownPlatformIds: string[] }`.
-  - `APPLY_CONSENT_CHOICE { optionId }` → `{ ok: true, kind }` | `{ ok: false, code: "STALE"|"NOT_FOUND" }`.
+  - `APPLY_CONSENT_CHOICE { optionId, kind }` → `{ ok: true, kind }` | `{ ok: false, code: "STALE"|"NOT_FOUND" }`.
   - `OPEN_COOKIE_SETTINGS { linkId }` → `{ ok: true }` | `{ ok: false, code }`.
   - `RECORD_CONSENT_CHOICE { kind, via: "unveily" }` → `{ ok: true }`. Used by the popup after a platform call.
   - `consentChoiceKind` can now return `"necessary_only"` (필수만, 필수 쿠키만, necessary only, essential only, only necessary, accept necessary). `"reject_all"` keeps the rest. The popup fallback injector's copy of the classifier is updated the same way.

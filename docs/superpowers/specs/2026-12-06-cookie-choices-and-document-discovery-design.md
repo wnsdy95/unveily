@@ -117,7 +117,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
   - Didomi `#didomi-notice-disagree-button` / `#didomi-notice-agree-button`.
 - Then the existing classifier runs on visible controls inside the detected consent container.
 - The content script remembers the located elements for the current page in a map keyed by option id, rebuilt on each `GET_CONSENT_OPTIONS`.
-- `APPLY_CONSENT_CHOICE { optionId }` presses that element, after re-checking that it is still connected and visible. It answers `{ ok, kind }` or `{ ok: false, code: "STALE"|"NOT_FOUND" }`.
+- `APPLY_CONSENT_CHOICE { optionId, kind }` presses that element, after re-checking that it is still connected and visible. It answers `{ ok, kind }` or `{ ok: false, code: "STALE"|"NOT_FOUND" }`.
 
 **Settings link.**
 - A visible or footer control whose compact label names cookie settings counts: 쿠키 설정, 쿠키 설정 변경, 쿠키 관리, 개인정보 선택, cookie settings, cookie preferences, manage cookies, privacy choices, your privacy choices, do not sell or share.
