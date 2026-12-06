@@ -493,6 +493,13 @@ ul {
   margin-top: 1px;
 }
 
+.area-source {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
 .level-pill {
   border-radius: 999px;
   background: var(--unknown-tint);

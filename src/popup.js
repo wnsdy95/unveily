@@ -129,13 +129,22 @@ function mascotSettled(state) {
 
 function analyzeDocument(entry, areaKind) {
   if (!entry) return { state: "not_found" };
-  if (entry.state !== "ready") return { state: entry.state, url: entry.url, code: entry.code };
+  if (entry.state !== "ready") {
+    return {
+      state: entry.state,
+      url: entry.url,
+      code: entry.code,
+      ...(entry.discovering ? { discovering: true } : {}),
+      ...(entry.searched ? { searched: true } : {})
+    };
+  }
   // Ruling R14: the document's own title helps tell terms from a privacy policy;
   // a document that names neither kind is read as the area it was placed in.
   // The address goes along so the area can offer to open the document.
   return {
     ...analyzePolicy(entry.text, { title: entry.title, truncated: entry.truncated === true, kindHint: areaKind }),
-    url: entry.url
+    url: entry.url,
+    ...(entry.via ? { via: entry.via } : {})
   };
 }
 
@@ -303,7 +312,8 @@ async function loadSiteDocument(kind, generation) {
           url: safeDocumentUrl(response.finalUrl) || safeDocumentUrl(response.url) || entry.url,
           title: String(response.title || "").slice(0, MAX_DOCUMENT_TITLE_LENGTH),
           text: response.text,
-          truncated: response.truncated === true
+          truncated: response.truncated === true,
+          ...(entry.via ? { via: entry.via } : {})
         }
       : {
           state: "unreadable",
@@ -313,6 +323,50 @@ async function loadSiteDocument(kind, generation) {
   );
   if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
   renderAndPublish(generation);
+}
+
+const DISCOVERY_VIA = new Set(["home", "main_site", "known_address"]);
+
+// No link on the page led to these documents: the service worker looks on
+// the site (home page, main site, well-known addresses). Whatever it finds is
+// loaded like a link from the page, with the place it was found kept on the
+// entry; a kind it does not find stays "not found", marked as searched.
+async function discoverSiteDocuments(kinds, generation) {
+  const inputs = lastInputs;
+  if (!inputs || !isCurrentAnalysis(generation) || kinds.length === 0) return;
+  const language = typeof inputs.page.lang === "string" ? inputs.page.lang.slice(0, 35) : "";
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "DISCOVER_SITE_DOCUMENTS",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId,
+      kinds,
+      ...(language ? { language } : {})
+    });
+  } catch {
+    response = { ok: false };
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  const loading = [];
+  for (const kind of kinds) {
+    if (inputs.documents[kind]?.discovering !== true) continue;
+    const found = response?.ok === true ? response.found?.[kind] : null;
+    const url = safeDocumentUrl(found?.url);
+    if (url && isSameSiteFamily(inputs.documentUrl, url)) {
+      inputs.documents[kind] = {
+        state: "loading",
+        url,
+        ...(DISCOVERY_VIA.has(found.via) ? { via: found.via } : {})
+      };
+      loading.push(kind);
+    } else {
+      inputs.documents[kind] = { state: "not_found", searched: true };
+    }
+  }
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  renderAndPublish(generation);
+  for (const kind of loading) void loadSiteDocument(kind, generation);
 }
 
 // Ruling R28: a link leads to whatever document it leads to. A document goes
@@ -1412,6 +1466,7 @@ async function analyzeCurrentPage() {
     const links = response.documentLinks || {};
     const documents = {};
     const pending = [];
+    const discovering = [];
     for (const kind of DOCUMENT_KINDS) {
       if (kind === ownKind) {
         documents[kind] = pageDocument;
@@ -1423,8 +1478,9 @@ async function analyzeCurrentPage() {
         documents[kind] = { state: "unreadable", url, code: "OTHER_SITE" };
         continue;
       }
-      documents[kind] = url ? { state: "loading", url } : { state: "not_found" };
+      documents[kind] = url ? { state: "loading", url } : { state: "loading", discovering: true };
       if (url) pending.push(kind);
+      else discovering.push(kind);
     }
 
     const normalizedPolicyUrl = ownKind ? normalizePolicyUrl(documentUrl) : "";
@@ -1459,6 +1515,7 @@ async function analyzeCurrentPage() {
     };
     renderAndPublish(generation);
     for (const kind of pending) void loadSiteDocument(kind, generation);
+    void discoverSiteDocuments(discovering, generation);
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     if (!tab) {

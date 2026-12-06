@@ -1,0 +1,180 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  createDocumentDiscovery,
+  discoveryCandidates,
+  extractLinkCandidatesFromHtml
+} from "../src/documentDiscovery.js";
+
+const PAGE = "https://studio.tripo3d.ai/ko";
+
+function redirected() {
+  return Object.assign(new Error("redirected"), { code: "REDIRECTED" });
+}
+
+test("link candidates carry the footer flag and a resolved, decoded address", () => {
+  assert.deepEqual(
+    extractLinkCandidatesFromHtml(
+      '<footer><a href="/privacy">개인정보처리방침</a></footer><a href="/x">x</a>',
+      "https://a.example/"
+    ),
+    [
+      { href: "https://a.example/privacy", text: "개인정보처리방침", inFooter: true },
+      { href: "https://a.example/x", text: "x", inFooter: false }
+    ]
+  );
+  const [decoded] = extractLinkCandidatesFromHtml('<a href="/p?a=1&amp;b=2"><span>Privacy</span> Policy</a>', "https://a.example/");
+  assert.deepEqual(decoded, { href: "https://a.example/p?a=1&b=2", text: "Privacy Policy", inFooter: false });
+  // Scripts, comments and non-web links give nothing.
+  assert.deepEqual(
+    extractLinkCandidatesFromHtml(
+      '<script>var a="<a href=\'/s\'>s</a>"</script><!-- <a href="/c">c</a> --><a href="javascript:void(0)">j</a><a href="mailto:a@b.c">m</a>',
+      "https://a.example/"
+    ),
+    []
+  );
+});
+
+test("unclosed anchors cannot stall the scanner or exceed the candidate cap", () => {
+  const started = performance.now();
+  assert.ok(extractLinkCandidatesFromHtml("<a ".repeat(5_000), "https://a.example/").length <= 200);
+  assert.ok(extractLinkCandidatesFromHtml('<a href="/p">'.repeat(5_000), "https://a.example/").length <= 200);
+  assert.ok(extractLinkCandidatesFromHtml('<a href="/p" x="'.repeat(5_000), "https://a.example/").length <= 200);
+  assert.ok(performance.now() - started < 50 * 3);
+});
+
+test("candidate places: home pages, then well-known addresses with Korean builders first", () => {
+  const ko = discoveryCandidates(PAGE, { language: "ko-KR" });
+  assert.deepEqual(ko.homes, ["https://studio.tripo3d.ai/", "https://tripo3d.ai/", "https://www.tripo3d.ai/"]);
+  assert.ok(
+    ko.addresses.privacy.indexOf("https://studio.tripo3d.ai/member/privacy.html") <
+      ko.addresses.privacy.indexOf("https://studio.tripo3d.ai/privacy")
+  );
+  assert.ok(
+    ko.addresses.terms.indexOf("https://studio.tripo3d.ai/service/agreement.php") <
+      ko.addresses.terms.indexOf("https://studio.tripo3d.ai/terms")
+  );
+  const en = discoveryCandidates(PAGE, { language: "en" });
+  assert.equal(en.addresses.privacy[0], "https://studio.tripo3d.ai/privacy");
+  assert.equal(en.addresses.privacy.length, 8);
+  assert.equal(en.addresses.terms.length, 9);
+
+  assert.deepEqual(discoveryCandidates("https://www.tripo3d.ai/", {}).homes, ["https://tripo3d.ai/"]);
+  assert.deepEqual(discoveryCandidates("https://tripo3d.ai/?x=1", {}).homes, [
+    "https://tripo3d.ai/",
+    "https://www.tripo3d.ai/"
+  ]);
+  assert.deepEqual(discoveryCandidates("https://tripo3d.ai/app", {}).homes, [
+    "https://tripo3d.ai/",
+    "https://www.tripo3d.ai/"
+  ]);
+  assert.deepEqual(discoveryCandidates("chrome://extensions", {}).homes, []);
+});
+
+function stubs({ pages = {}, documents = {} } = {}) {
+  const calls = { html: [], docs: [] };
+  return {
+    calls,
+    fetchHtml: async (url) => {
+      calls.html.push(url);
+      if (!(url in pages)) throw new Error("offline");
+      if (pages[url] instanceof Error) throw pages[url];
+      return pages[url];
+    },
+    fetchDocument: async (url) => {
+      calls.docs.push(url);
+      return documents[url] || { ok: false, code: "FETCH_FAILED" };
+    }
+  };
+}
+
+test("a redirected apex is skipped and www's footer link is found as main_site", async () => {
+  const s = stubs({
+    pages: {
+      "https://studio.tripo3d.ai/": "<main>app</main>",
+      "https://tripo3d.ai/": redirected(),
+      "https://www.tripo3d.ai/": '<footer><a href="/legal/privacy">Privacy Policy</a></footer>'
+    },
+    documents: { "https://www.tripo3d.ai/legal/privacy": { ok: true, kind: "privacy" } }
+  });
+  const discovery = createDocumentDiscovery(s);
+  assert.deepEqual(await discovery.discover(PAGE, ["privacy"], { language: "en" }), {
+    privacy: { url: "https://www.tripo3d.ai/legal/privacy", via: "main_site" }
+  });
+  assert.deepEqual(s.calls.html, [
+    "https://studio.tripo3d.ai/",
+    "https://tripo3d.ai/",
+    "https://www.tripo3d.ai/"
+  ]);
+});
+
+test("the page's own home page names its links with via home; another site's link is not fetched", async () => {
+  const s = stubs({
+    pages: {
+      "https://studio.tripo3d.ai/": '<a href="https://evil.example/privacy">Privacy</a><a href="/terms">Terms of Service</a>'
+    },
+    documents: { "https://studio.tripo3d.ai/terms": { ok: true, kind: "terms" } }
+  });
+  const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {});
+  assert.deepEqual(found.terms, { url: "https://studio.tripo3d.ai/terms", via: "home" });
+  assert.ok(!s.calls.docs.includes("https://evil.example/privacy"));
+});
+
+test("a well-known address is found as known_address, and stops the search", async () => {
+  const s = stubs({ documents: { "https://studio.tripo3d.ai/member/privacy.html": { ok: true, kind: "" } } });
+  const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "ko" });
+  assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/member/privacy.html", via: "known_address" } });
+  assert.deepEqual(s.calls.docs, ["https://studio.tripo3d.ai/member/privacy.html"]);
+});
+
+test("the budget holds when nothing is found", async () => {
+  const s = stubs();
+  assert.deepEqual(await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {}), {});
+  assert.ok(s.calls.html.length <= 3);
+  for (const part of ["privacy", "terms", "agreement"]) {
+    assert.ok(s.calls.docs.filter((url) => url.includes(part)).length <= 4, part);
+  }
+  assert.ok(s.calls.docs.length <= 8);
+});
+
+test("the result, a miss included, is remembered for 30 minutes per site family", async () => {
+  let at = 1_000;
+  const s = stubs({ documents: { "https://studio.tripo3d.ai/privacy": { ok: true, kind: "privacy" } } });
+  const discovery = createDocumentDiscovery({ ...s, now: () => at });
+  const first = await discovery.discover(PAGE, ["privacy", "terms"], {});
+  const calls = s.calls.html.length + s.calls.docs.length;
+  assert.ok(calls > 0);
+  at += 29 * 60 * 1000;
+  assert.deepEqual(await discovery.discover("https://www.tripo3d.ai/app", ["privacy", "terms"], {}), first);
+  assert.equal(s.calls.html.length + s.calls.docs.length, calls);
+  at += 2 * 60 * 1000;
+  await discovery.discover(PAGE, ["privacy", "terms"], {});
+  assert.ok(s.calls.html.length + s.calls.docs.length > calls);
+});
+
+test("a document of the other kind is not accepted", async () => {
+  const s = stubs({
+    documents: Object.fromEntries(
+      ["/terms", "/terms-of-service", "/terms-of-use", "/policies/terms-of-service", "/legal/terms"].map((path) => [
+        `https://studio.tripo3d.ai${path}`,
+        { ok: true, kind: "privacy" }
+      ])
+    )
+  });
+  const found = await createDocumentDiscovery(s).discover(PAGE, ["terms"], { language: "en" });
+  assert.deepEqual(found, {});
+});
+
+test("a changed page ends the search and is not remembered", async () => {
+  const s = stubs();
+  s.fetchDocument = async (url) => {
+    s.calls.docs.push(url);
+    return { ok: false, code: "STALE_PAGE" };
+  };
+  const discovery = createDocumentDiscovery(s);
+  assert.deepEqual(await discovery.discover(PAGE, ["privacy"], {}), {});
+  assert.equal(s.calls.docs.length, 1);
+  await discovery.discover(PAGE, ["privacy"], {});
+  assert.equal(s.calls.docs.length, 2);
+});

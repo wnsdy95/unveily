@@ -24,6 +24,7 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
   "FETCH_SITE_DOCUMENT",
+  "DISCOVER_SITE_DOCUMENTS",
   "GET_MASCOT_IMAGE"
 ]);
 
@@ -36,7 +37,8 @@ const POPUP_MESSAGE_TYPES = new Set([
   "SET_COMPANION_OVERLAY_PREFERENCE",
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
-  "FETCH_SITE_DOCUMENT"
+  "FETCH_SITE_DOCUMENT",
+  "DISCOVER_SITE_DOCUMENTS"
 ]);
 
 const CONTENT_MESSAGE_TYPES = new Set([
@@ -1118,6 +1120,36 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         !validUrl
       ) {
         return { ok: false, error: "Invalid site document request" };
+      }
+    }
+    if (message.type === "DISCOVER_SITE_DOCUMENTS") {
+      // The popup found no link to a document on the page and asks the
+      // service worker to look on the site. `language` (the page's own
+      // <html lang>) is optional and only orders the addresses tried.
+      const validDocumentId =
+        typeof message.documentId === "string" &&
+        message.documentId.length > 0 &&
+        message.documentId.length <= 128;
+      const validKinds =
+        Array.isArray(message.kinds) &&
+        message.kinds.length >= 1 &&
+        message.kinds.length <= 2 &&
+        new Set(message.kinds).size === message.kinds.length &&
+        message.kinds.every((kind) => kind === "privacy" || kind === "terms");
+      const withLanguage = Object.prototype.hasOwnProperty.call(message, "language");
+      const validShape = hasExactKeys(
+        message,
+        withLanguage ? ["type", "tabId", "documentId", "kinds", "language"] : ["type", "tabId", "documentId", "kinds"]
+      );
+      const validLanguage = !withLanguage || (typeof message.language === "string" && message.language.length <= 35);
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !validShape ||
+        !validDocumentId ||
+        !validKinds ||
+        !validLanguage
+      ) {
+        return { ok: false, error: "Invalid site document discovery request" };
       }
     }
     if (message.type === "SET_RISK_INDICATOR") {

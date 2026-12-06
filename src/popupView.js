@@ -10,6 +10,7 @@ const LEVELS = new Set(["low", "medium", "high", "unknown"]);
 const AREA_IDS = new Set(["behavior", "policy", "terms"]);
 const DOCUMENT_AREA_IDS = new Set(["policy", "terms"]);
 const AREA_STATES = new Set(["ready", "not_found", "unreadable", "loading", "not_policy"]);
+const DISCOVERY_VIA = new Set(["home", "main_site", "known_address"]);
 const SEVERITY_RANK = Object.freeze({ high: 3, medium: 2, low: 1 });
 const BEHAVIOR_FINDING_IDS = new Set([
   "tracking_after_reject",
@@ -295,7 +296,9 @@ function areaDetails(area, { t, tA }) {
     .map((item) => String(item?.title || ""))
     .filter(Boolean);
   const url = DOCUMENT_AREA_IDS.has(area.id) ? safeDocumentUrl(area.url) : "";
+  const source = DOCUMENT_AREA_IDS.has(area.id) ? sourceLine(area, t) : "";
   return [
+    source ? `<p class="area-source">${escapeHtml(source)}</p>` : "",
     findings,
     positives.length
       ? `<h3 class="details-title">${escapeHtml(t("positivesTitle"))}</h3><ul class="positives">${positives.map((title) => `<li>${escapeHtml(title)}</li>`).join("")}</ul>`
@@ -315,7 +318,33 @@ function stateText(area, t) {
     if (area.observationOff) return t("verdictState_observation_off");
     return t("verdictBehavior_noActivity");
   }
+  if (area.state === "loading" && area.discovering === true) return t("documentSearching");
   return t(`verdictState_${area.state}`);
+}
+
+// The extra line under a document area's state: why it could not be read, or
+// that the site's home page and common addresses were checked as well.
+function stateNote(area, state, t) {
+  if (state === "unreadable") {
+    const code = typeof area.code === "string" ? area.code : "";
+    return t(UNREADABLE_REASONS.has(code) ? `verdictUnreadable_${code}` : "verdictUnreadable_other");
+  }
+  return state === "not_found" && area.searched === true && DOCUMENT_AREA_IDS.has(area.id)
+    ? t("documentNotFoundSearched")
+    : "";
+}
+
+// Where a document found by searching the site was found: the source and host.
+function sourceLine(area, t) {
+  const via = typeof area.via === "string" ? area.via : "";
+  if (!DISCOVERY_VIA.has(via)) return "";
+  const url = safeDocumentUrl(area.url);
+  if (!url) return "";
+  try {
+    return t(`documentFoundVia_${via}`, [new URL(url).hostname.replace(/^www\./, "")]);
+  } catch {
+    return "";
+  }
 }
 
 export function renderArea(area, { t, tA, expanded = false } = {}) {
@@ -340,7 +369,7 @@ export function renderArea(area, { t, tA, expanded = false } = {}) {
 
   const unreadable = state === "unreadable";
   const code = typeof area.code === "string" ? area.code : "";
-  const reason = unreadable ? t(UNREADABLE_REASONS.has(code) ? `verdictUnreadable_${code}` : "verdictUnreadable_other") : "";
+  const reason = stateNote(area, state, t);
   const url = unreadable ? safeDocumentUrl(area.url) : "";
   const buttons = [
     url
@@ -407,8 +436,7 @@ function describeArea(area, { t, tA }) {
     title: t(`verdictArea_${area.id}`),
     state,
     stateLabel: ready ? "" : stateText({ ...area, state }, t),
-    reason:
-      state === "unreadable" ? t(UNREADABLE_REASONS.has(code) ? `verdictUnreadable_${code}` : "verdictUnreadable_other") : "",
+    reason: stateNote(area, state, t),
     level,
     levelLabel: levelWord(level, t),
     summary: ready ? (area.id === "behavior" ? behaviorSummary(area, t) : documentSummary(area, t)) : "",

@@ -1253,6 +1253,53 @@ test("site-document fetch requests come only from extension pages with an exact 
   }
 });
 
+test("site-document discovery requests come only from extension pages with an exact shape", () => {
+  const runtimeId = "extension-id";
+  const popupSender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const request = { type: "DISCOVER_SITE_DOCUMENTS", tabId: 9, documentId: "current-document", kinds: ["privacy", "terms"] };
+  assert.deepEqual(validateRuntimeMessage(request, popupSender, runtimeId), {
+    ok: true,
+    type: "DISCOVER_SITE_DOCUMENTS",
+    source: "extension-page",
+    tabId: 9
+  });
+  assert.equal(validateRuntimeMessage({ ...request, kinds: ["terms"], language: "ko-KR" }, popupSender, runtimeId).ok, true);
+
+  const contentSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 9, url: "https://www.example.com/" },
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://www.example.com/"
+  };
+  for (const sender of [
+    contentSender,
+    { id: runtimeId },
+    { id: runtimeId, url: "https://www.example.com/popup.html" },
+    { id: "other-extension", url: "chrome-extension://other-extension/src/popup.html" }
+  ]) {
+    assert.equal(validateRuntimeMessage(request, sender, runtimeId).ok, false);
+  }
+
+  for (const invalid of [
+    { ...request, tabId: -1 },
+    { ...request, documentId: "" },
+    { ...request, documentId: "x".repeat(129) },
+    { ...request, kinds: [] },
+    { ...request, kinds: "privacy" },
+    { ...request, kinds: ["cookies"] },
+    { ...request, kinds: ["privacy", "privacy"] },
+    { ...request, kinds: ["privacy", "terms", "terms"] },
+    { ...request, language: 42 },
+    { ...request, language: "x".repeat(36) },
+    { ...request, url: "https://www.example.com/" },
+    { type: "DISCOVER_SITE_DOCUMENTS", tabId: 9, documentId: "current-document" }
+  ]) {
+    assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+  }
+});
+
 function redirectedResponse(finalUrl, body = "<main>Privacy policy</main>", headers = {}) {
   const response = new Response(body, {
     status: 200,

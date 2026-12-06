@@ -1241,6 +1241,12 @@ const SITE_PRIVACY_POLICY_TEXT =
   "We use cookies to keep you signed in and to measure how the service is used. " +
   "Contact privacy@example.com with any question about this policy.";
 
+const SITE_TERMS_TEXT =
+  "By using the service you agree to these terms of service. You must be at least 14 years old to create an account. " +
+  "We may suspend or terminate your account if you violate these terms. The service is provided as is, without warranty, " +
+  "and our liability is limited to the extent permitted by law. We may change these terms by giving you notice. " +
+  "Disputes are governed by the laws of the Republic of Korea and decided by the competent court.";
+
 // FETCH_SITE_DOCUMENT through the real message listener, validation, tab
 // context and fetchPolicyDocument (with a fake network). It runs inside the
 // last runtime test's background instance so the coverage gate measures that
@@ -1337,6 +1343,38 @@ async function verifySiteDocumentFetching(mock, onMessage) {
     respond = () => assert.fail("a cached document must not be fetched again");
     assert.deepEqual(await request("https://example.com/privacy"), fetched);
     assert.equal(fetches.length, fetchCount);
+
+    // DISCOVER_SITE_DOCUMENTS: the page has no link, so the site's home page
+    // names the terms; only extension pages may ask, and a changed page is stale.
+    const discover = (documentId = "document-one", extra = {}) =>
+      sendRuntimeMessage(onMessage, {
+        type: "DISCOVER_SITE_DOCUMENTS",
+        tabId: 7,
+        documentId,
+        kinds: ["terms"],
+        ...extra
+      });
+    assert.deepEqual(await discover("document-zero"), { ok: false, code: "STALE_PAGE" });
+    const discoveryFetches = fetches.length;
+    respond = (url) =>
+      url === "https://example.com/"
+        ? htmlResponse('<footer><a href="/legal/terms-of-service">Terms of Service</a></footer>')
+        : htmlResponse(`<html><head><title>Terms of Service</title></head><body><main><h1>Terms of Service</h1><p>${SITE_TERMS_TEXT}</p></main></body></html>`);
+    const discovered = await discover("document-one", { language: "en" });
+    assert.deepEqual(discovered, {
+      ok: true,
+      found: { terms: { url: "https://example.com/legal/terms-of-service", via: "home" } }
+    });
+    assert.deepEqual(
+      fetches.slice(discoveryFetches).map((entry) => entry.url),
+      ["https://example.com/", "https://example.com/legal/terms-of-service"]
+    );
+    const discoverFromContent = sendUnkeptRuntimeMessage(
+      onMessage,
+      { type: "DISCOVER_SITE_DOCUMENTS", tabId: 7, documentId: "document-one", kinds: ["terms"] },
+      { id: "runtime-test-extension", tab: { id: 7, url: mock.tabs.get(7).url }, frameId: 0, documentId: "document-one", documentLifecycle: "active", url: mock.tabs.get(7).url }
+    );
+    assert.equal(discoverFromContent.response.ok, false);
   } finally {
     globalThis.fetch = originalFetch;
   }

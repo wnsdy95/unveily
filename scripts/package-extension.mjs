@@ -56,6 +56,7 @@ export const EXTENSION_FILES = Object.freeze([
   "src/companionSettings.js",
   "src/content.js",
   "src/customRulesStorage.js",
+  "src/documentDiscovery.js",
   "src/documentLinks.js",
   "src/domWorkLimits.js",
   "src/i18n.js",

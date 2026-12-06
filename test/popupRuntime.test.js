@@ -154,6 +154,7 @@ async function startPopup({
   page = {},
   network = {},
   fetchSiteDocument,
+  discoverSiteDocuments = () => ({ ok: true, found: {} }),
   clearNetwork = () => ({ ok: true }),
   pageTextGate = null,
   matchMedia
@@ -244,6 +245,8 @@ async function startPopup({
           case "FETCH_SITE_DOCUMENT":
             state.fetches.push(message.url);
             return fetchSiteDocument(message);
+          case "DISCOVER_SITE_DOCUMENTS":
+            return discoverSiteDocuments(message);
           case "GET_COMPANION_OVERLAY_PREFERENCE":
             return { ok: true, enabled: false };
           case "CLEAR_NETWORK_ACTIVITY":
@@ -398,6 +401,45 @@ test("a document fetch that rejects (worker gone) leaves that area unreadable an
   await popup.element("areas").dispatch("click", { target: control({ action: "retry-document", area: "policy" }) });
   await waitUntil(() => areaState(popup, "policy") === "ready", "the retried policy to render");
   assert.equal(privacyAttempts, 2);
+  await setLocalePreference("auto");
+});
+
+test("a page without links gets its documents from the site search and names where they were found", async () => {
+  const discoverMessages = [];
+  const popup = await startPopup({
+    locale: "en",
+    page: { url: "https://studio.tripo3d.ai/ko", documentLinkCandidates: [], lang: "ko" },
+    discoverSiteDocuments: async (message) => {
+      discoverMessages.push(message);
+      return { ok: true, found: { privacy: { url: "https://www.tripo3d.ai/legal/privacy", via: "main_site" } } };
+    },
+    fetchSiteDocument: async (message) =>
+      message.url === "https://www.tripo3d.ai/legal/privacy"
+        ? fetched(message.url, "privacy", PRIVACY_TEXT)
+        : { ok: false, code: "FETCH_FAILED" }
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready", "the discovered policy to render");
+  assert.deepEqual(JSON.parse(JSON.stringify(discoverMessages.map(({ kinds, language, tabId, documentId }) => ({ kinds, language, tabId, documentId })))), [
+    { kinds: ["privacy", "terms"], language: "ko", tabId: 7, documentId: "document-7" }
+  ]);
+  assert.match(areaHtml(popup, "policy"), /Found on the company(?:'|&#039;)s main site · tripo3d\.ai/);
+  assert.equal(areaState(popup, "terms"), "not_found");
+  assert.match(areaHtml(popup, "terms"), /also checked the site(?:'|&#039;)s home page and common addresses/);
+  assert.deepEqual(popup.state.fetches, ["https://www.tripo3d.ai/legal/privacy"]);
+  await setLocalePreference("auto");
+});
+
+test("while the site search runs, the document areas say they are looking", async () => {
+  const search = deferred();
+  const popup = await startPopup({
+    locale: "ko",
+    page: { documentLinkCandidates: [] },
+    discoverSiteDocuments: () => search.promise
+  });
+  await waitUntil(() => areaState(popup, "policy") === "loading", "the search to start");
+  assert.match(areaHtml(popup, "policy"), /문서를 찾는 중이에요/);
+  search.resolve({ ok: false, code: "STALE_PAGE" });
+  await waitUntil(() => areaState(popup, "policy") === "not_found", "the search to end");
   await setLocalePreference("auto");
 });
 

@@ -61,6 +61,7 @@ import { createToolbarIconController, toolbarIconTitle } from "./toolbarIcon.js"
 import { createMascotImageSource } from "./mascotImages.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
+import { createDocumentDiscovery } from "./documentDiscovery.js";
 
 const MAX_REQUESTS_PER_TAB = 300;
 const MAX_COOKIES_PER_TAB = 120;
@@ -124,6 +125,14 @@ const mascotImages = createMascotImageSource({
 // The site's own privacy policy and terms, fetched for the popup (design §5).
 const siteDocuments = createSiteDocumentFetcher({
   currentTopDocument: (tabId) => getCurrentTabDocument(tabId)
+});
+// Where a site keeps its privacy policy and terms when the page has no link
+// to them (design §1). Home pages are read like documents: https only, no
+// redirects, the page's own domain family.
+const siteDocumentDiscovery = createDocumentDiscovery({
+  fetchHtml: async (url) => (await fetchPolicyDocument(url, { reportRedirects: true })).text,
+  // Same cache, same-family check and page check as FETCH_SITE_DOCUMENT.
+  fetchDocument: (url, context) => siteDocuments.fetch(context.tabId, context.documentId, url)
 });
 const RISK_LEVELS = new Set(["unknown", "analyzing", "low", "medium", "high"]);
 let persistTimer = null;
@@ -3065,6 +3074,22 @@ async function handleRuntimeMessage(message, sender, validation) {
 
   if (message?.type === "FETCH_SITE_DOCUMENT") {
     return siteDocuments.fetch(validation.tabId, message.documentId, message.url);
+  }
+
+  if (message?.type === "DISCOVER_SITE_DOCUMENTS") {
+    const tabId = validation.tabId;
+    const current = await getCurrentTabDocument(tabId).catch(() => null);
+    const pageUrl = current?.tab?.url || "";
+    if (!current || current.documentId !== message.documentId || !/^https?:\/\//i.test(pageUrl)) {
+      return { ok: false, code: "STALE_PAGE" };
+    }
+    const found = await siteDocumentDiscovery.discover(pageUrl, message.kinds, {
+      language: message.language,
+      context: { tabId, documentId: message.documentId }
+    });
+    const after = await getCurrentTabDocument(tabId).catch(() => null);
+    if (!after || after.documentId !== message.documentId) return { ok: false, code: "STALE_PAGE" };
+    return { ok: true, found };
   }
 
   if (message?.type === "PAGE_RISK_SCAN") {

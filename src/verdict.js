@@ -160,6 +160,8 @@ function documentArea(id, input, extra) {
     const area = { ...base, state };
     if (input.url !== undefined) area.url = input.url;
     if (input.code !== undefined) area.code = input.code;
+    if (input.discovering === true) area.discovering = true;
+    if (input.searched === true) area.searched = true;
     return area;
   }
   const level = normalizeLevel(input.level);
@@ -182,6 +184,7 @@ function documentArea(id, input, extra) {
     facts: []
   };
   if (typeof input.url === "string" && input.url) area.url = input.url;
+  if (typeof input.via === "string" && input.via) area.via = input.via;
   const items = (input.dataCategories || []).filter((item) => item.matched !== false);
   if (items.length) {
     area.facts.push({
