@@ -170,7 +170,9 @@ const SHOP_TEXT = {
       ["beanie", "니트 비니", "12,900원", "4.6 · 리뷰 517"]
     ],
     footerLinks: ["회사소개", '<a href="/terms">이용약관</a>', '<a href="/privacy"><b>개인정보처리방침</b></a>', "고객센터"],
-    footerNote: "(주)예시몰 · 이 쇼핑몰은 화면 예시를 위한 가상 사이트예요."
+    footerNote: "(주)예시몰 · 이 쇼핑몰은 화면 예시를 위한 가상 사이트예요.",
+    cookieText: "예시몰은 쿠키를 사용해 광고와 방문 통계를 제공해요. 아래에서 선택할 수 있어요.",
+    cookieButtons: ["모두 거절", "필수만 허용", "모두 동의"]
   },
   en: {
     title: "Yesi Mall — Winter sale",
@@ -188,7 +190,9 @@ const SHOP_TEXT = {
       ["beanie", "Knit beanie", "$10.50", "4.6 · 517 reviews"]
     ],
     footerLinks: ["About us", '<a href="/terms">Terms of Service</a>', '<a href="/privacy"><b>Privacy Policy</b></a>', "Help"],
-    footerNote: "Yesi Mall · This shop is a fictional site made for demonstration."
+    footerNote: "Yesi Mall · This shop is a fictional site made for demonstration.",
+    cookieText: "Yesi Mall uses cookies for ads and visit statistics. You can choose below.",
+    cookieButtons: ["Reject all", "Necessary only", "Accept all"]
   }
 };
 
@@ -241,6 +245,12 @@ function shopHtml(lang) {
       .product .rating { color: #8a8f8c; font-size: 12px; }
       footer { margin-top: 48px; border-top: 1px solid #eee; padding: 22px 0 40px; color: #666; font-size: 13px; }
       footer .links { display: flex; gap: 18px; margin-bottom: 8px; color: #333; }
+      #cookie-banner { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #fff; border-top: 1px solid #ddd; box-shadow: 0 -4px 18px rgba(0,0,0,0.10); }
+      #cookie-banner .inner { max-width: 1120px; margin: 0 auto; padding: 16px 28px; display: flex; align-items: center; gap: 24px; }
+      #cookie-banner p { margin: 0; flex: 1; font-size: 14px; color: #333; }
+      #cookie-banner .choices { display: flex; gap: 10px; }
+      #cookie-banner button { font: inherit; font-size: 14px; font-weight: 700; border-radius: 8px; padding: 9px 16px; cursor: pointer; border: 1px solid #1d3b2f; background: #fff; color: #1d3b2f; }
+      #cookie-banner button.accept { background: #1d3b2f; color: #fff; }
     </style>
   </head>
   <body>
@@ -271,6 +281,16 @@ function shopHtml(lang) {
         <p>${text.footerNote}</p>
       </div>
     </footer>
+    <div id="cookie-banner" role="dialog" aria-label="Cookies">
+      <div class="inner">
+        <p>${text.cookieText}</p>
+        <div class="choices">
+          <button type="button" id="cookie-reject">${text.cookieButtons[0]}</button>
+          <button type="button" id="cookie-necessary">${text.cookieButtons[1]}</button>
+          <button type="button" id="cookie-accept" class="accept">${text.cookieButtons[2]}</button>
+        </div>
+      </div>
+    </div>
   </body>
 </html>`;
 }
@@ -666,7 +686,7 @@ function checkReport(report) {
 const COPY = {
   ko: {
     shots: [
-      { title: "열면 바로<br>답이 보여요", sub: "사이트가 하는 일, 개인정보 처리방침, 이용약관을 함께 보고 하나의 답으로 알려 줘요." },
+      { title: "열면 바로<br>답이 보여요", sub: "사이트가 하는 일, 개인정보 처리방침, 이용약관을 함께 보고 하나의 답으로 알려 줘요. 사이트의 쿠키 선택도 여기서 골라요." },
       { title: "어떤 회사로<br>방문 기록이 가는지", sub: "연결된 광고·통계 회사와, 내가 아무것도 고르기 전에 연결됐는지 보여 줘요." },
       { title: "처리방침의 눈여겨볼<br>조항을 쉬운 말로", sub: "눈여겨볼 문장과 그 뜻, 할 수 있는 일, 좋은 점까지 함께 보여 줘요." },
       { title: "모든 분석은<br>내 브라우저 안에서", sub: "살펴본 내용을 어디에도 보내지 않아요. 입력한 내용이나 쿠키 값은 보지 않아요." }
@@ -681,7 +701,7 @@ const COPY = {
   },
   en: {
     shots: [
-      { title: "The answer,<br>the moment<br>you open it", sub: "unveily checks what the site does, its privacy policy and its terms, and sums them up in one answer." },
+      { title: "The answer,<br>the moment<br>you open it", sub: "unveily checks what the site does, its privacy policy and its terms, and sums them up in one answer. You can make the site's cookie choice from the same place." },
       { title: "Which companies<br>get your visit", sub: "See the ad and analytics companies a site contacts, and whether that happened before you chose anything." },
       { title: "The clauses<br>that matter,<br>in plain words", sub: "See the sentence itself, what it means and what you can do, along with the good points." },
       { title: "Everything stays<br>in your browser", sub: "What unveily sees isn't sent anywhere. It never looks at what you type or what's inside cookies." }

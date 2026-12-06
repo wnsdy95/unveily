@@ -103,6 +103,8 @@ test("four steps: pin the icon from the puzzle-piece menu, click it on any site,
   assert.match(items[3], /data-i18n="welcomeStep4Title"/);
   assert.match(tagWithIdIn(items[3], "consentAutoReject"), /type="checkbox"/);
   assert.doesNotMatch(tagWithIdIn(items[3], "consentAutoReject"), /\bchecked\b/, "off by default");
+  assert.match(tagWithIdIn(items[3], "cookieBlockAuto"), /type="checkbox"/);
+  assert.doesNotMatch(tagWithIdIn(items[3], "cookieBlockAuto"), /\bchecked\b/, "off by default");
   // The four verdict words in their colours.
   for (const level of ["low", "medium", "high", "unknown"]) {
     assert.match(items[2], new RegExp(`class="level-pill level-${level}"[^>]*data-i18n="verdictLevel_${level}"`), level);
@@ -278,7 +280,7 @@ class FakeElement {
   }
 }
 
-async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage, matchMedia, saved = {} } = {}) {
+async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage, matchMedia, saved = {}, permission = false, grant = true } = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement(id));
@@ -289,7 +291,7 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage,
   const translated = new FakeElement("purpose");
   translated.dataset.i18n = "welcomePurpose";
   const storageData = { ...saved };
-  const state = { operations: [], openedOptions: 0 };
+  const state = { operations: [], openedOptions: 0, permissionRequests: [] };
   const fakeDocument = {
     documentElement: new FakeElement("html"),
     title: "",
@@ -319,6 +321,15 @@ async function openWelcome({ uiLanguage = "ko", trusted = true, openOptionsPage,
           state.operations.push("set");
           Object.assign(storageData, values);
         }
+      }
+    },
+    permissions: {
+      async contains() {
+        return permission;
+      },
+      request(request) {
+        state.permissionRequests.push(request);
+        return Promise.resolve(grant);
       }
     },
     runtime: {
@@ -390,12 +401,57 @@ test("the welcome page's cookie step reads and writes consentAutoReject, off unt
   }
 });
 
+test("the welcome page's automatic block switch asks Chrome for the permission first and goes back off when refused", async () => {
+  try {
+    const page = await openWelcome({ grant: true });
+    const toggle = page.element("cookieBlockAuto");
+    assert.equal(toggle.checked, false);
+    assert.equal(toggle.disabled, false);
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(JSON.stringify(page.state.permissionRequests), JSON.stringify([{ permissions: ["contentSettings"] }]));
+    assert.equal(page.storageData.cookieBlockAuto, true);
+    toggle.checked = false;
+    await toggle.dispatch("change");
+    assert.equal(page.state.permissionRequests.length, 1, "turning it off asks nothing");
+    assert.equal(page.storageData.cookieBlockAuto, false);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+  try {
+    const page = await openWelcome({ grant: false });
+    const toggle = page.element("cookieBlockAuto");
+    toggle.checked = true;
+    await toggle.dispatch("change");
+    assert.equal(toggle.checked, false);
+    assert.equal(page.storageData.cookieBlockAuto, undefined);
+    assert.equal(page.element("status").textContent, realT("cookieBlockNeedsPermission"));
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+  try {
+    assert.equal((await openWelcome({ saved: { cookieBlockAuto: true }, permission: true })).element("cookieBlockAuto").checked, true);
+    assert.equal((await openWelcome({ saved: { cookieBlockAuto: true }, permission: false })).element("cookieBlockAuto").checked, false);
+  } finally {
+    delete globalThis.document;
+    delete globalThis.chrome;
+    await setLocalePreference("auto");
+  }
+});
+
 test("without trusted storage the welcome page's cookie switch stays off and unusable", async () => {
   try {
     const page = await openWelcome({ trusted: false });
     assert.equal(page.element("consentAutoReject").checked, false);
     assert.equal(page.element("consentAutoReject").disabled, true);
     assert.equal(page.element("consentAutoReject").listeners.size, 0);
+    assert.equal(page.element("cookieBlockAuto").checked, false);
+    assert.equal(page.element("cookieBlockAuto").disabled, true);
+    assert.equal(page.element("cookieBlockAuto").listeners.size, 0);
   } finally {
     delete globalThis.document;
     delete globalThis.chrome;

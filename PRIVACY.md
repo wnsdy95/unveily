@@ -1,6 +1,8 @@
 # Privacy
 
-unveily is a local-first browser extension. It does not send analyzed content or browsing observations to an unveily server or a third-party analysis service. There is no unveily account, server or analytics. The only requests the extension makes on its own are described under [Network behavior](#network-behavior): it reads a site's own privacy policy and terms pages, and the policy pages you chose to watch.
+Last updated: 2026-12-06 (version 0.2.0).
+
+unveily is a local-first browser extension. It does not send analyzed content or browsing observations to an unveily server or a third-party analysis service. There is no unveily account, server or analytics. The only requests the extension makes on its own are described under [Network behavior](#network-behavior): it reads a site's own privacy policy and terms pages (and, when a page has no links to them, looks for those pages at the site's other addresses), and the policy pages you chose to watch. It can also apply a cookie choice on a site when you ask it to, or when you turn that on.
 
 ## What you see
 
@@ -38,6 +40,7 @@ The extension may read:
 - Visible form metadata such as field name, label, type, placeholder, and required state.
 - Browser storage key names.
 - Visible cookie consent text, buttons, toggles, and the timing of classified consent choices.
+- Which consent tool a page uses (OneTrust, Cookiebot or Didomi), by asking that tool's own page script for the options it offers. This happens on the page you have open, only when you open the popup there (and again when you press a choice), and the answer stays in the extension. Automatic refusal does not use this; it presses the site's own banner button.
 
 Automatic scans sample a bounded amount of visible text locally for the policy-likelihood gate. Text under `input`, `textarea`, `select`, `option`, inherited `contenteditable`, editable ARIA roles, whole-document design mode, and detected read-write editing surfaces is excluded; the same exclusion applies to explicit current-page text extraction, while value-free form metadata remains available separately. For ordinary pages the scanner sends only a bounded length/confidence assessment and no text to the background worker. A larger bounded policy-text excerpt is sent only after that local gate passes. Dynamic-page rescans are throttled, run only while the document is visible, ignore mutation batches confined to excluded input/editing areas, and share hard per-scan limits for DOM-node visits, computed-style reads, and elapsed time. When a tab becomes hidden, the content script clears automatic scan/consent timers and disconnects its policy/consent DOM mutation observers; it reconnects them and queues a bounded scan when the tab becomes visible. A prerendered document does not initialize automatic DOM observation until Chrome activates it as the visible document. A document entering BFCache stops that work and, on trusted browser restoration, remains stopped until it reloads the current global pause and exact-origin exclusion decision; stale settings responses cannot override a newer settings push. Activity before prerender activation is not attributed to a user-visible visit. This DOM idling does not pause the separate bounded, value-free request/cookie metadata observation needed for behavior comparison on an active document. Visibility and completed subtree text are cached only for that synchronous scan; if its budget is exhausted, automatic policy classification fails closed without sending page text. Page text used for analysis is not added to the observation history or sent to a remote analysis service.
 
@@ -62,6 +65,8 @@ The mark is the result of the most recent analysis of that page, not a continuou
 - Passive-observation enablement and exact-origin exclusions.
 - The explicit global page-badge enablement boolean (`companionOverlayEnabled`).
 - UI language preference.
+- Two off-by-default settings: automatic refusal on cookie banners (`consentAutoReject`) and automatic blocking of ad companies' cookies (`cookieBlockAuto`).
+- The list of sites where you blocked ad companies' cookies (`cookieBlockRules`): for each site, the ad-company domains blocked there, when, and whether you or the automatic setting did it. Alongside it, `cookieBlockAutoSkip` lists sites where you undid a block, so the automatic setting leaves them alone, plus a small mark used to re-apply the rules after a restart. These hold hostnames only, never cookie values or page content.
 - Whether the system asks for reduced motion (`prefersReducedMotion`, true or false). The popup, settings and welcome pages record it so the service worker, which cannot read that setting itself, can skip the toolbar icon's animation. It describes no website and is never sent anywhere.
 
 `chrome.storage.local` belongs to the local browser profile; it is not end-to-end encrypted or an encrypted vault. A person or program with sufficient access to that profile or the extension's DevTools may be able to inspect these settings, saved policy URLs, and policy excerpts.
@@ -71,6 +76,14 @@ Every extension entry point that uses `chrome.storage.local`—the service worke
 Analysis of the current page and of pasted text remains usable when trusted local storage is unavailable; it simply uses no saved local state.
 
 Only HTTPS policy URLs can be saved for automatic monitoring. Legacy HTTP snapshot entries are discarded during loading and must be re-saved from an HTTPS version if one exists. URLs containing credentials, fragments, campaign parameters, unknown query parameters, duplicated parameters, or unsafe parameter values are rejected so normalization cannot silently select a different document. Strictly validated locale keys (`hl`, `lang`, `locale`) and numeric version keys (`v`, `version`) are retained so policy variants do not collide. Because monitoring must fetch the same document again, the pathname of an explicitly saved policy URL is retained locally. At most 50 snapshots and 6 MiB of snapshot data are kept; each stored normalized-text excerpt is limited to 80,000 characters. Policy text/section integrity uses SHA-256 where Web Crypto is available. Users can delete rules and individual URL-keyed snapshots from the options page.
+
+## Cookie choices and ad-cookie blocking
+
+These features act on the page you have open and only on your request, or automatically if you turn that on in settings or on the welcome page. Both automatic settings start off.
+
+**Cookie choices.** The popup shows the consent options the site's own banner or consent tool offers (reject all, necessary only, allow all) and applies the one you press. For OneTrust, Cookiebot and Didomi it calls the tool's documented page API in the page itself; otherwise it presses the site's own banner button or opens the site's cookie settings. It then re-checks whether tracking stops. If automatic refusal is on, it presses the site's own clear refusal (reject all, otherwise necessary only) once per page load. It never presses an accept button on its own, and it does not act on cookie walls or on sites you left out of watching. Nothing about the choice is sent anywhere.
+
+**Ad-cookie blocking.** The popup's button blocks cookies of the ad companies observed on that site, on that site only, using Chrome's content-settings rules (`chrome.contentSettings.cookies`). This needs the optional `contentSettings` permission, which Chrome asks for when you press the button (or turn on the automatic setting); it is not requested at install, and adding it does not prompt people who already have the extension. Requests to those companies are not blocked. Domains used for login, payment and captchas are never blocked, and for Kakao and Naver only their dedicated ad hosts are. The rules and the list described under [Local storage](#local-storage) stay on the device; you can undo one site, or all of them, in the popup or in settings, and Chrome lets you withdraw the permission on its extensions page.
 
 ## Network behavior
 
@@ -85,6 +98,8 @@ The extension does not send observed page data, analysis results or browsing act
 - are limited in time and size: a response timeout, a content-type check, one MiB of input, bounded extracted text and bounded parser depth;
 - are cached in the worker's memory for 30 minutes (at most 50 entries, successes only), so reopening the popup does not fetch again. Nothing is written to disk, and a restarted worker simply fetches again;
 - apply only to links found on the page you are viewing, and only after you opened the popup. Browsing alone does not trigger them.
+
+**Document discovery (when the page has no such links).** If the page you are viewing has no privacy policy or terms links, the background worker looks for them at the same site's other addresses: the site's home page, the company's main site, and a short list of well-known paths such as `/privacy`, `/terms` and `/member/privacy.html`. The rules are the same as above: https only, no cookies or credentials, no redirects followed, the same registrable domain or listed sister domain only, bounded time and size, results cached in worker memory for 30 minutes. A request that fails or redirects simply finds nothing. The popup says where a found document came from. The site's server sees these requests as it would any visitor's, with your IP address and ordinary headers; nothing is sent to unveily or anyone else.
 
 Omitting cookies does not make these requests anonymous: the site's server still receives the requested address and ordinary network metadata such as your IP address, user-agent headers and the request time. The extension cannot inspect DNS resolution, so a public hostname that resolves to a private address (for example through a wildcard DNS service such as nip.io) is not recognized by hostname checks alone; HTTPS certificate validation is an additional boundary, and redirects, which could reach such addresses, are never followed.
 
@@ -105,7 +120,7 @@ Markdown and JSON reports (the popup's ⋯ menu) are generated locally and downl
 
 ## User controls
 
-Users can pause passive observation globally, maintain a validated exact-origin exclusion list of up to 100 sites, and explicitly enable or disable the display-only page badge in settings. Settings also list the documents being watched, where users can stop watching any of them (which deletes its saved snapshot), and, under Advanced, add or remove custom vendor rules. From the popup's ⋯ menu they can reset the active observation session and stop watching the document that is open. Invalid or over-limit exclusion input is rejected rather than silently broadened or truncated. Analysis of the current page's policy text remains available when passive observation is paused because it is initiated by the user.
+Users can pause passive observation globally, maintain a validated exact-origin exclusion list of up to 100 sites, and explicitly enable or disable the display-only page badge in settings. Settings also list the documents being watched, where users can stop watching any of them (which deletes its saved snapshot), and, under Advanced, add or remove custom vendor rules. The two cookie features above are controlled in the popup, in settings under "Cookie choices and blocking" (both automatic switches, the list of blocked sites, unblocking one site or all), and on the welcome page. From the popup's ⋯ menu they can reset the active observation session and stop watching the document that is open. Invalid or over-limit exclusion input is rejected rather than silently broadened or truncated. Analysis of the current page's policy text remains available when passive observation is paused because it is initiated by the user.
 
 ## Remote features
 
