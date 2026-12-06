@@ -347,7 +347,7 @@ async function loadSiteDocument(kind, generation) {
     response = { ok: false, code: "FETCH_FAILED" };
   }
   if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
-  storeSiteDocument(
+  const leftEmpty = storeSiteDocument(
     inputs.documents,
     kind,
     response?.ok === true && typeof response.text === "string"
@@ -368,7 +368,13 @@ async function loadSiteDocument(kind, generation) {
         }
   );
   if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  // The page's own link led to the other kind's document (ruling R28): this
+  // area is looked for on the site, as for a page with no link. A document
+  // found by that search is never searched for again.
+  const searchAgain = leftEmpty && !entry.via && response?.code !== "STALE_PAGE";
+  if (searchAgain) inputs.documents[kind] = { state: "loading", discovering: true };
   renderAndPublish(generation);
+  if (searchAgain) void discoverSiteDocuments([kind], generation);
 }
 
 const DISCOVERY_VIA = new Set(["home", "main_site", "known_address"]);
@@ -394,6 +400,9 @@ async function discoverSiteDocuments(kinds, generation) {
     response = { ok: false };
   }
   if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  // "Also checked" is said only of a search that ran to its end: not of a
+  // failed one, a changed page or one cut off by its deadline.
+  const searched = response?.ok === true && response.complete === true;
   const loading = [];
   for (const kind of kinds) {
     if (inputs.documents[kind]?.discovering !== true) continue;
@@ -407,7 +416,7 @@ async function discoverSiteDocuments(kinds, generation) {
       };
       loading.push(kind);
     } else {
-      inputs.documents[kind] = { state: "not_found", searched: true };
+      inputs.documents[kind] = searched ? { state: "not_found", searched: true } : { state: "not_found" };
     }
   }
   if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
@@ -419,22 +428,25 @@ async function discoverSiteDocuments(kinds, generation) {
 // to the area its detected kind names (a "terms" link that opens a privacy
 // policy fills the privacy area), the area whose link led elsewhere is left
 // without one, and a document already placed is never replaced by a failure
-// or by a copy of the other area's document.
+// or by a copy of the other area's document. True when the requested area
+// was left without a document that way.
 function storeSiteDocument(documents, requestedKind, document) {
   const otherKind = requestedKind === "privacy" ? "terms" : "privacy";
   if (document.state !== "ready") {
     if (documents[requestedKind]?.state !== "ready") documents[requestedKind] = document;
-    return;
+    return false;
   }
   const sameAsOther =
     documents[otherKind]?.state === "ready" && documents[otherKind].url === document.url;
   const kind = document.kind || (sameAsOther ? otherKind : requestedKind);
   if (kind === requestedKind) {
     documents[requestedKind] = document;
-    return;
+    return false;
   }
   if (documents[kind]?.state !== "ready") documents[kind] = document;
-  if (documents[requestedKind]?.state !== "ready") documents[requestedKind] = { state: "not_found" };
+  if (documents[requestedKind]?.state === "ready") return false;
+  documents[requestedKind] = { state: "not_found" };
+  return true;
 }
 
 function retrySiteDocument(areaId) {

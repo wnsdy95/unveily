@@ -469,7 +469,7 @@ test("a page without links gets its documents from the site search and names whe
     page: { url: "https://studio.tripo3d.ai/ko", documentLinkCandidates: [], lang: "ko" },
     discoverSiteDocuments: async (message) => {
       discoverMessages.push(message);
-      return { ok: true, found: { privacy: { url: "https://www.tripo3d.ai/legal/privacy", via: "main_site" } } };
+      return { ok: true, found: { privacy: { url: "https://www.tripo3d.ai/legal/privacy", via: "main_site" } }, complete: true };
     },
     fetchSiteDocument: async (message) =>
       message.url === "https://www.tripo3d.ai/legal/privacy"
@@ -498,6 +498,64 @@ test("while the site search runs, the document areas say they are looking", asyn
   assert.match(areaHtml(popup, "policy"), /문서를 찾는 중이에요/);
   search.resolve({ ok: false, code: "STALE_PAGE" });
   await waitUntil(() => areaState(popup, "policy") === "not_found", "the search to end");
+  // Nothing was checked to the end: no "also checked" note.
+  assert.doesNotMatch(areaHtml(popup, "policy"), /흔히 쓰는 주소도 살펴봤어요/);
+  await setLocalePreference("auto");
+});
+
+// Final review: "also checked" is said only of a search that ran to its end.
+test("the 'also checked' note shows only after a search that ran to its end", async () => {
+  for (const [answer, noted] of [
+    [{ ok: true, found: {}, complete: true }, true],
+    [{ ok: true, found: {}, complete: false }, false],
+    [{ ok: true, found: {} }, false],
+    [{ ok: false, code: "FETCH_FAILED" }, false]
+  ]) {
+    const popup = await startPopup({
+      locale: "en",
+      page: { documentLinkCandidates: [] },
+      discoverSiteDocuments: async () => answer
+    });
+    await waitUntil(() => areaState(popup, "policy") === "not_found" && areaState(popup, "terms") === "not_found", "the search to end");
+    for (const area of ["policy", "terms"]) {
+      assert.equal(/also checked the site(?:'|&#039;)s home page/.test(areaHtml(popup, area)), noted, `${JSON.stringify(answer)} ${area}`);
+    }
+  }
+  await setLocalePreference("auto");
+});
+
+// Ruling R28 leaves an area empty when the page's link opened the other
+// kind's document: that area is then searched for on the site.
+test("a privacy link that opens the terms starts the site search for the privacy policy", async () => {
+  const discoverMessages = [];
+  const FOUND_URL = "https://www.example.com/legal/privacy";
+  const popup = await startPopup({
+    locale: "en",
+    page: { documentLinkCandidates: [{ href: PRIVACY_URL, text: "Privacy Policy", inFooter: true }, { href: TERMS_URL, text: "Terms of Service", inFooter: true }] },
+    discoverSiteDocuments: async (message) => {
+      discoverMessages.push(message.kinds);
+      return { ok: true, found: { privacy: { url: FOUND_URL, via: "known_address" } }, complete: true };
+    },
+    fetchSiteDocument: async (message) =>
+      message.url === FOUND_URL ? fetched(FOUND_URL, "privacy", PRIVACY_TEXT) : fetched(message.url, "terms", TERMS_TEXT)
+  });
+  await waitUntil(() => areaState(popup, "policy") === "ready" && documentUrlShown(popup, "policy") === FOUND_URL, "the privacy policy the search found");
+  assert.deepEqual(JSON.parse(JSON.stringify(discoverMessages)), [["privacy"]]);
+  assert.equal(areaState(popup, "terms"), "ready");
+  // A document the search found is never searched for again, whatever it is.
+  const loops = [];
+  const again = await startPopup({
+    locale: "en",
+    page: { documentLinkCandidates: [{ href: TERMS_URL, text: "Terms of Service", inFooter: true }] },
+    discoverSiteDocuments: async (message) => {
+      loops.push(message.kinds);
+      return { ok: true, found: { privacy: { url: FOUND_URL, via: "known_address" } }, complete: true };
+    },
+    fetchSiteDocument: async (message) => fetched(message.url, "terms", TERMS_TEXT)
+  });
+  await waitUntil(() => areaState(again, "policy") === "not_found", "the found page turning out to be terms");
+  for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(JSON.parse(JSON.stringify(loops)), [["privacy"]]);
   await setLocalePreference("auto");
 });
 

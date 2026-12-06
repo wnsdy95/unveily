@@ -3330,13 +3330,15 @@ async function handleRuntimeMessage(message, sender, validation) {
     if (!current || current.documentId !== message.documentId || !/^https?:\/\//i.test(pageUrl)) {
       return { ok: false, code: "STALE_PAGE" };
     }
-    const found = await siteDocumentDiscovery.discover(pageUrl, message.kinds, {
+    const { found, complete } = await siteDocumentDiscovery.discover(pageUrl, message.kinds, {
       language: message.language,
       context: { tabId, documentId: message.documentId }
     });
     const after = await getCurrentTabDocument(tabId).catch(() => null);
     if (!after || after.documentId !== message.documentId) return { ok: false, code: "STALE_PAGE" };
-    return { ok: true, found };
+    // `complete`: every kind asked for was searched to the end, so a kind not
+    // found was looked for everywhere the search looks.
+    return { ok: true, found, complete };
   }
 
   if (message?.type === "BLOCK_AD_COOKIES") {

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  DISCOVERY_DEADLINE_MS,
+  SHARED_HOSTING_DOMAINS,
   createDocumentDiscovery,
   discoveryCandidates,
   extractLinkCandidatesFromHtml
@@ -100,7 +102,8 @@ test("a redirected apex is skipped and www's footer link is found as main_site",
   });
   const discovery = createDocumentDiscovery(s);
   assert.deepEqual(await discovery.discover(PAGE, ["privacy"], { language: "en" }), {
-    privacy: { url: "https://www.tripo3d.ai/legal/privacy", via: "main_site" }
+    found: { privacy: { url: "https://www.tripo3d.ai/legal/privacy", via: "main_site" } },
+    complete: true
   });
   assert.deepEqual(s.calls.html, [
     "https://studio.tripo3d.ai/",
@@ -116,21 +119,21 @@ test("the page's own home page names its links with via home; another site's lin
     },
     documents: { "https://studio.tripo3d.ai/terms": { ok: true, kind: "terms" } }
   });
-  const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {});
+  const { found } = await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {});
   assert.deepEqual(found.terms, { url: "https://studio.tripo3d.ai/terms", via: "home" });
   assert.ok(!s.calls.docs.includes("https://evil.example/privacy"));
 });
 
 test("a well-known address is found as known_address, and stops the search", async () => {
   const s = stubs({ documents: { "https://studio.tripo3d.ai/member/privacy.html": { ok: true, kind: "privacy" } } });
-  const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "ko" });
+  const { found } = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "ko" });
   assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/member/privacy.html", via: "known_address" } });
   assert.deepEqual(s.calls.docs, ["https://studio.tripo3d.ai/member/privacy.html"]);
 });
 
 test("the budget holds when nothing is found", async () => {
   const s = stubs();
-  assert.deepEqual(await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {}), {});
+  assert.deepEqual(await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {}), { found: {}, complete: true });
   assert.ok(s.calls.html.length <= 3);
   for (const part of ["privacy", "terms", "agreement"]) {
     assert.ok(s.calls.docs.filter((url) => url.includes(part)).length <= 4, part);
@@ -138,19 +141,26 @@ test("the budget holds when nothing is found", async () => {
   assert.ok(s.calls.docs.length <= 8);
 });
 
-test("the result, a miss included, is remembered for 30 minutes per site family", async () => {
+// Ruling R-FR2: one host's result is its own; another host of the same
+// family (or of one hosting platform) may have other documents.
+test("the result, a miss included, is remembered for 30 minutes per page host", async () => {
   let at = 1_000;
   const s = stubs({ documents: { "https://studio.tripo3d.ai/privacy": { ok: true, kind: "privacy" } } });
   const discovery = createDocumentDiscovery({ ...s, now: () => at });
   const first = await discovery.discover(PAGE, ["privacy", "terms"], {});
+  assert.equal(first.complete, true);
   const calls = s.calls.html.length + s.calls.docs.length;
   assert.ok(calls > 0);
   at += 29 * 60 * 1000;
-  assert.deepEqual(await discovery.discover("https://www.tripo3d.ai/app", ["privacy", "terms"], {}), first);
+  assert.deepEqual(await discovery.discover("https://studio.tripo3d.ai/en/app", ["privacy", "terms"], {}), first);
   assert.equal(s.calls.html.length + s.calls.docs.length, calls);
+  // Another host of the family searches for itself.
+  await discovery.discover("https://www.tripo3d.ai/app", ["privacy", "terms"], {});
+  const afterOtherHost = s.calls.html.length + s.calls.docs.length;
+  assert.ok(afterOtherHost > calls);
   at += 2 * 60 * 1000;
   await discovery.discover(PAGE, ["privacy", "terms"], {});
-  assert.ok(s.calls.html.length + s.calls.docs.length > calls);
+  assert.ok(s.calls.html.length + s.calls.docs.length > afterOtherHost);
 });
 
 test("a document of the other kind is not accepted", async () => {
@@ -162,7 +172,7 @@ test("a document of the other kind is not accepted", async () => {
       ])
     )
   });
-  const found = await createDocumentDiscovery(s).discover(PAGE, ["terms"], { language: "en" });
+  const { found } = await createDocumentDiscovery(s).discover(PAGE, ["terms"], { language: "en" });
   assert.deepEqual(found, {});
 });
 
@@ -173,7 +183,7 @@ test("a changed page ends the search and is not remembered", async () => {
     return { ok: false, code: "STALE_PAGE" };
   };
   const discovery = createDocumentDiscovery(s);
-  assert.deepEqual(await discovery.discover(PAGE, ["privacy"], {}), {});
+  assert.deepEqual(await discovery.discover(PAGE, ["privacy"], {}), { found: {}, complete: false });
   assert.equal(s.calls.docs.length, 1);
   await discovery.discover(PAGE, ["privacy"], {});
   assert.equal(s.calls.docs.length, 2);
@@ -181,12 +191,12 @@ test("a changed page ends the search and is not remembered", async () => {
 
 test("a kind-less probe is rejected, but a kind-less home link is accepted", async () => {
   const probe = stubs({ documents: { "https://studio.tripo3d.ai/privacy": { ok: true, kind: "" } } });
-  assert.deepEqual(await createDocumentDiscovery(probe).discover(PAGE, ["privacy"], { language: "en" }), {});
+  assert.deepEqual((await createDocumentDiscovery(probe).discover(PAGE, ["privacy"], { language: "en" })).found, {});
   const link = stubs({
     pages: { "https://studio.tripo3d.ai/": '<a href="/p">Privacy Policy</a>' },
     documents: { "https://studio.tripo3d.ai/p": { ok: true, kind: "" } }
   });
-  assert.deepEqual(await createDocumentDiscovery(link).discover(PAGE, ["privacy"], {}), {
+  assert.deepEqual((await createDocumentDiscovery(link).discover(PAGE, ["privacy"], {})).found, {
     privacy: { url: "https://studio.tripo3d.ai/p", via: "home" }
   });
 });
@@ -197,9 +207,59 @@ test("failed home-page links do not use up the address probes", async () => {
     pages: { "https://studio.tripo3d.ai/": links, "https://tripo3d.ai/": links, "https://www.tripo3d.ai/": links },
     documents: { "https://studio.tripo3d.ai/legal/privacy": { ok: true, kind: "privacy" } }
   });
-  const found = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "en" });
+  const { found } = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "en" });
   assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/legal/privacy", via: "known_address" } });
   const confirmations = s.calls.docs.filter((url) => /privacy-\d$/.test(url));
   assert.ok(confirmations.length <= 2, String(confirmations.length));
   assert.ok(s.calls.docs.length - confirmations.length <= 4);
+});
+
+// Ruling R-FR2: a shop or blog on a hosting platform the public suffix list
+// does not split is its own site; the platform's home page is not its main site.
+test("on a shared hosting platform the platform's own home page is never the main site", () => {
+  assert.deepEqual([...SHARED_HOSTING_DOMAINS], ["cafe24.com", "imweb.me", "tistory.com", "modoo.at"]);
+  for (const page of ["https://myshop.cafe24.com/product/1", "https://shop.imweb.me/goods", "https://someone.tistory.com/12", "https://store.modoo.at/menu"]) {
+    const { homes } = discoveryCandidates(page, {});
+    assert.deepEqual(homes, [`${new URL(page).origin}/`], page);
+  }
+  // wixsite.com and blogspot.com are suffixes already: their sites' own
+  // address is the registrable domain.
+  assert.deepEqual(discoveryCandidates("https://someone.blogspot.com/post", {}).homes, ["https://someone.blogspot.com/", "https://www.someone.blogspot.com/"]);
+});
+
+test("a search past its deadline stops asking, answers what it found, and is not remembered", async () => {
+  // The clock passes the deadline during the third request.
+  let at = 0;
+  const s = stubs({
+    pages: { "https://studio.tripo3d.ai/": '<a href="/terms">Terms of Service</a>' },
+    documents: { "https://studio.tripo3d.ai/terms": { ok: true, kind: "terms" } }
+  });
+  const fetchDocument = s.fetchDocument;
+  s.fetchDocument = async (url) => {
+    at += DISCOVERY_DEADLINE_MS / 2;
+    return fetchDocument(url);
+  };
+  const discovery = createDocumentDiscovery({ ...s, now: () => at });
+  const first = await discovery.discover(PAGE, ["privacy", "terms"], { language: "en" });
+  assert.deepEqual(first, { found: { terms: { url: "https://studio.tripo3d.ai/terms", via: "home" } }, complete: false });
+  assert.equal(s.calls.docs.length, 2, "no request after the deadline");
+  // Nothing was remembered: the next search asks again.
+  await discovery.discover(PAGE, ["privacy", "terms"], { language: "en" });
+  assert.ok(s.calls.docs.length > 2);
+});
+
+test("a request that never answers cannot hold the search past its deadline", async () => {
+  const timers = [];
+  const s = stubs({ pages: { "https://studio.tripo3d.ai/": "<main>app</main>" } });
+  s.fetchDocument = () => new Promise(() => {});
+  const discovery = createDocumentDiscovery({
+    ...s,
+    setTimer: (callback, delay) => timers.push({ callback, delay }),
+    clearTimer: () => {}
+  });
+  const pending = discovery.discover(PAGE, ["privacy"], {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(timers.map((timer) => timer.delay), [DISCOVERY_DEADLINE_MS]);
+  timers[0].callback();
+  assert.deepEqual(await pending, { found: {}, complete: false });
 });

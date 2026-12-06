@@ -1378,7 +1378,8 @@ async function verifySiteDocumentFetching(mock, onMessage) {
     const discovered = await discover("document-one", { language: "en" });
     assert.deepEqual(discovered, {
       ok: true,
-      found: { terms: { url: "https://example.com/legal/terms-of-service", via: "home" } }
+      found: { terms: { url: "https://example.com/legal/terms-of-service", via: "home" } },
+      complete: true
     });
     assert.deepEqual(
       fetches.slice(discoveryFetches).map((entry) => entry.url),

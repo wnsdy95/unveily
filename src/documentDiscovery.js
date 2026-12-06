@@ -7,15 +7,17 @@
 // document-fetch rules (R24, R37): https only, no cookies, no redirects, and
 // only the page's own registrable domain or a sister domain. At most 3
 // home-page fetches, 2 confirmations of ranked home-page links and 4 address
-// probes per missing kind per site (at most 3 + 2x2 + 4x2 requests); the
-// result, a miss included, is remembered per site family for 30 minutes.
+// probes per missing kind (at most 3 + 2x2 + 4x2 = 15 requests), one at a
+// time, within about 20 seconds; the result of a finished search, a miss
+// included, is remembered per page host for 30 minutes (ruling R-FR2: hosts
+// of one family, or of one hosting platform, may have different documents).
 //
 // Home pages are page-controlled text. They are scanned by index, never with
 // a regular expression over the whole document (ruling R17), and bounded.
 
 import { rankDocumentLinks, MAX_DOCUMENT_LINK_HREF_LENGTH, MAX_DOCUMENT_LINK_TEXT_LENGTH } from "./documentLinks.js";
 import { registrableDomain } from "./publicSuffixRules.js";
-import { isSameSiteFamily, siteFamilyOf } from "./siteFamilies.js";
+import { isSameSiteFamily } from "./siteFamilies.js";
 
 export const MAX_DISCOVERY_HTML_CHARS = 1024 * 1024;
 export const MAX_DISCOVERY_LINK_CANDIDATES = 200;
@@ -23,6 +25,13 @@ export const DISCOVERY_CACHE_TTL_MS = 30 * 60 * 1000;
 export const MAX_DISCOVERY_HOME_FETCHES = 3;
 export const MAX_DISCOVERY_LINK_CONFIRMATIONS_PER_KIND = 2;
 export const MAX_DISCOVERY_PROBES_PER_KIND = 4;
+// One search, from its first request to its answer.
+export const DISCOVERY_DEADLINE_MS = 20_000;
+// Hosting platforms the public suffix list does not split: each shop or blog
+// on them is its own site, and the platform's home page is not "the
+// company's main site" (ruling R-FR2). wixsite.com and blogspot.com are
+// already suffixes there.
+export const SHARED_HOSTING_DOMAINS = Object.freeze(["cafe24.com", "imweb.me", "tistory.com", "modoo.at"]);
 const MAX_DISCOVERY_CACHE_ENTRIES = 100;
 const MAX_FOOTER_DEPTH = 64;
 
@@ -263,7 +272,7 @@ export function discoveryCandidates(pageUrl, { language = "" } = {}) {
   const seen = new Set([ownHome]);
   if (!pageIsHome) homes.push(ownHome);
   const domain = registrableDomain(page.hostname);
-  if (domain) {
+  if (domain && !SHARED_HOSTING_DOMAINS.includes(domain)) {
     for (const host of [domain, `www.${domain}`]) {
       const home = `https://${host}/`;
       if (seen.has(home)) continue;
@@ -284,18 +293,24 @@ export function discoveryCandidates(pageUrl, { language = "" } = {}) {
   return { homes, addresses };
 }
 
-function familyKey(pageUrl) {
+// The page's own host: the search and its result belong to it.
+function hostKey(pageUrl) {
   const page = parsePageUrl(pageUrl);
-  if (!page) return "";
-  const domain = registrableDomain(page.hostname);
-  return siteFamilyOf(domain || page.hostname);
+  return page ? page.host.toLowerCase() : "";
 }
 
 // `fetchHtml(url)` resolves to a home page's HTML text and rejects on a
 // redirect or failure. `fetchDocument(url, context)` (the `context` given to
 // `discover`, for example the tab) resolves to the site-document
-// answer ({ ok, kind, code }). `now()` is the clock in ms.
-export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => Date.now() } = {}) {
+// answer ({ ok, kind, code }). `now()` is the clock in ms; `setTimer` and
+// `clearTimer` end a search that runs past its deadline.
+export function createDocumentDiscovery({
+  fetchHtml,
+  fetchDocument,
+  now = () => Date.now(),
+  setTimer = (callback, delay) => setTimeout(callback, delay),
+  clearTimer = (timer) => clearTimeout(timer)
+} = {}) {
   if (typeof fetchHtml !== "function") throw new TypeError("fetchHtml is required");
   if (typeof fetchDocument !== "function") throw new TypeError("fetchDocument is required");
   const cache = new Map();
@@ -319,18 +334,25 @@ export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => 
     while (cache.size > MAX_DISCOVERY_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   }
 
-  async function search(pageUrl, kinds, language, context) {
-    const found = {};
+  // `run.found` fills as documents are found; `run.expired` stops the search
+  // before its next request once the deadline has passed.
+  async function search(pageUrl, kinds, language, context, run) {
+    const found = run.found;
     const spent = { privacy: 0, terms: 0 };
     const probed = { privacy: 0, terms: 0 };
     const tried = { privacy: new Set(), terms: new Set() };
+    const deadline = now() + DISCOVERY_DEADLINE_MS;
     let stale = false;
     const missing = () => kinds.filter((kind) => !found[kind]);
+    const stopped = () => {
+      if (now() >= deadline) run.expired = true;
+      return stale || run.expired;
+    };
 
     // Fetches one candidate for `kind`; true when it is that kind's document.
     async function confirm(kind, url, via) {
       const probe = via === "known_address";
-      if (tried[kind].has(url)) return false;
+      if (stopped() || tried[kind].has(url)) return false;
       if (probe ? probed[kind] >= MAX_DISCOVERY_PROBES_PER_KIND : spent[kind] >= MAX_DISCOVERY_LINK_CONFIRMATIONS_PER_KIND) return false;
       tried[kind].add(url);
       if (probe) probed[kind] += 1;
@@ -354,7 +376,7 @@ export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => 
     const page = parsePageUrl(pageUrl);
     let homeFetches = 0;
     for (const home of homes) {
-      if (missing().length === 0 || stale || homeFetches >= MAX_DISCOVERY_HOME_FETCHES) break;
+      if (missing().length === 0 || stopped() || homeFetches >= MAX_DISCOVERY_HOME_FETCHES) break;
       homeFetches += 1;
       let html;
       try {
@@ -366,7 +388,7 @@ export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => 
       const via = new URL(home).host === page.host ? "home" : "main_site";
       for (const kind of missing()) {
         for (const url of ranked[kind]) {
-          if (stale) break;
+          if (stopped()) break;
           if (!isSameSiteFamily(pageUrl, url)) continue;
           if (await confirm(kind, url, via)) break;
         }
@@ -375,38 +397,54 @@ export function createDocumentDiscovery({ fetchHtml, fetchDocument, now = () => 
 
     for (const kind of missing()) {
       for (const url of addresses[kind]) {
-        if (stale) break;
+        if (stopped()) break;
         if (await confirm(kind, url, "known_address")) break;
       }
     }
-    return { found, stale };
+    return { found, complete: !stale && !run.expired };
   }
 
-  // -> { privacy?: { url, via }, terms?: { url, via } }
+  // The search, answered by its deadline at the latest: a request still out
+  // then is left to finish, unread, and nothing after it is asked.
+  function searchWithDeadline(pageUrl, kinds, language, context) {
+    const run = { found: {}, expired: false };
+    let timer = null;
+    const deadline = new Promise((resolve) => {
+      timer = setTimer(() => {
+        run.expired = true;
+        resolve({ found: { ...run.found }, complete: false });
+      }, DISCOVERY_DEADLINE_MS);
+    });
+    return Promise.race([search(pageUrl, kinds, language, context, run), deadline]).finally(() => clearTimer(timer));
+  }
+
+  // -> { found: { privacy?: { url, via }, terms?: { url, via } }, complete }.
+  // `complete` is false when the search for a kind was cut short (the page
+  // changed, or the deadline passed): its "not found" is no verdict.
   async function discover(pageUrl, kinds, { language = "", context } = {}) {
     const wanted = KINDS.filter((kind) => Array.isArray(kinds) && kinds.includes(kind));
-    const family = familyKey(pageUrl);
-    if (!family || wanted.length === 0) return {};
+    const host = hostKey(pageUrl);
+    if (!host || wanted.length === 0) return { found: {}, complete: false };
     const result = {};
     const toSearch = [];
     for (const kind of wanted) {
-      const cached = readCache(`${family}|${kind}`);
+      const cached = readCache(`${host}|${kind}`);
       if (cached === undefined) toSearch.push(kind);
       else if (cached) result[kind] = cached;
     }
-    if (toSearch.length === 0) return result;
+    if (toSearch.length === 0) return { found: result, complete: true };
 
-    const runKey = `${family}|${toSearch.join(",")}`;
+    const runKey = `${host}|${toSearch.join(",")}`;
     let run = running.get(runKey);
     if (!run) {
-      run = search(pageUrl, toSearch, language, context).finally(() => running.delete(runKey));
+      run = searchWithDeadline(pageUrl, toSearch, language, context).finally(() => running.delete(runKey));
       running.set(runKey, run);
     }
-    const { found, stale } = await run;
-    // A changed page is not a verdict about the site: nothing is remembered.
-    if (!stale) for (const kind of toSearch) remember(`${family}|${kind}`, found[kind] || null);
+    const { found, complete } = await run;
+    // A cut-short search is not a verdict about the site: nothing is remembered.
+    if (complete) for (const kind of toSearch) remember(`${host}|${kind}`, found[kind] || null);
     for (const kind of toSearch) if (found[kind]) result[kind] = found[kind];
-    return result;
+    return { found: result, complete };
   }
 
   return Object.freeze({ discover });
