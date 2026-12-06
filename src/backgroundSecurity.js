@@ -23,7 +23,8 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "PAGE_RISK_SCAN",
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
-  "FETCH_SITE_DOCUMENT"
+  "FETCH_SITE_DOCUMENT",
+  "GET_MASCOT_IMAGE"
 ]);
 
 const POPUP_MESSAGE_TYPES = new Set([
@@ -41,8 +42,12 @@ const POPUP_MESSAGE_TYPES = new Set([
 const CONTENT_MESSAGE_TYPES = new Set([
   "GET_OBSERVATION_SETTINGS",
   "GET_COMPANION_OVERLAY_STATE",
+  "GET_MASCOT_IMAGE",
   "PAGE_RISK_SCAN"
 ]);
+// The page badge's pictures, by name (src/brand/page/<name>.webp).
+export const MASCOT_IMAGE_STATES = Object.freeze(["analyzing", "low", "medium", "high", "unknown"]);
+const MASCOT_IMAGE_STATE_SET = new Set(MASCOT_IMAGE_STATES);
 const SENSITIVE_QUERY_KEY = /(?:^|[_.\[-])(access|auth|code|credential|jwt|key|nonce|otp|pass|password|secret|session|signature|ticket|token)(?:$|[_.\]-])/i;
 const TOKEN_LIKE_PATH = /^(?:[a-f\d]{8}-[a-f\d-]{27,}|[a-f\d]{24,}|eyJ[a-zA-Z\d_-]{16,}|[a-zA-Z\d_-]{32,})$/;
 const KEPT_FILE_EXTENSIONS = "css|gif|html?|ico|jpe?g|js|json|png|svg|txt|webp";
@@ -982,6 +987,24 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         sameDocumentUrl(sender.url, sender.tab?.url || "");
       if (!hasExactKeys(message, ["type"]) || !validDocumentId || !validLifecycle || !validUrl) {
         return { ok: false, error: "Invalid companion overlay sender" };
+      }
+    }
+    if (message.type === "GET_MASCOT_IMAGE") {
+      // The page badge's own content script, in a web page: never the
+      // settings page in a tab, which Chrome also reports with a tab.
+      let senderUrl;
+      try {
+        senderUrl = new URL(sender.url);
+      } catch {
+        // Rejected below.
+      }
+      if (
+        !hasExactKeys(message, ["type", "state"]) ||
+        typeof message.state !== "string" ||
+        !MASCOT_IMAGE_STATE_SET.has(message.state) ||
+        !["http:", "https:"].includes(senderUrl?.protocol)
+      ) {
+        return { ok: false, error: "Invalid mascot image request" };
       }
     }
     if (message.type === "PAGE_RISK_SCAN") {

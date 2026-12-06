@@ -26,22 +26,33 @@
     unsupported: "companionUnsupported",
     unavailable: "companionUnavailable"
   });
-  // "!" is the Caution level, so a result that can't be loaded reads "?".
-  const STATUS_SYMBOLS = Object.freeze({
-    unknown: "?",
-    analyzing: "…",
+  // The badge is the mascot for the page's state (design: mascot brand): its
+  // picture (asked from the worker, GET_MASCOT_IMAGE) and a small corner mark
+  // in the colours drawn into the toolbar frames. No score is shown (R29).
+  const LEVEL_MARKS = Object.freeze({
+    low: Object.freeze({ mark: "✓", color: "#2fa84f", shape: "shield", messageKey: "companionLowRisk" }),
+    medium: Object.freeze({ mark: "!", color: "#f2a516", shape: "round", messageKey: "companionCautionRisk" }),
+    high: Object.freeze({ mark: "!", color: "#e5484d", shape: "round", messageKey: "companionHighRisk" })
+  });
+  // Where unveily is not looking, a small grey sign says so; "unknown",
+  // "analyzing" and a result that can't be loaded show the mascot alone.
+  const STATUS_MARKS = Object.freeze({
     paused: "Ⅱ",
     excluded: "×",
-    unsupported: "—",
-    unavailable: "?"
+    unsupported: "—"
   });
-  // The same word and colour as the toolbar badge (background.js
-  // BADGE_BY_LEVEL). No score is shown (ruling R29).
-  const LEVEL_BADGES = Object.freeze({
-    low: Object.freeze({ text: "OK", color: "#039855", messageKey: "companionLowRisk" }),
-    medium: Object.freeze({ text: "!", color: "#dc6803", messageKey: "companionCautionRisk" }),
-    high: Object.freeze({ text: "!!", color: "#d92d20", messageKey: "companionHighRisk" })
+  // A short motion when the picture changes; "unknown" stands still.
+  const MOTIONS = Object.freeze({
+    analyzing: "look",
+    low: "bob",
+    medium: "tilt",
+    high: "shake",
+    unknown: ""
   });
+  const MASCOT_STATES = new Set(Object.keys(MOTIONS));
+  // The page pictures are about 3 KB; a data URL far longer is not one.
+  const MAX_DATA_URL_CHARS = 90_000;
+  const MASCOT_DATA_URL = /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/;
   const AVAILABLE_STATUSES = new Set(["ready", "available", "complete"]);
   const KNOWN_STATUSES = new Set(Object.keys(STATUS_MESSAGES));
   const KNOWN_SOURCES = new Set([
@@ -56,6 +67,14 @@
   let host = null;
   let shadow = null;
   let indicator = null;
+  let mascot = null;
+  let mark = null;
+  // The picture state shown now, and the one whose picture is in the <img>.
+  let shownMascot = "";
+  let imageState = "";
+  // Pictures the worker sent, by state, for this document only.
+  const mascotImages = new Map();
+  const pendingImages = new Set();
   // `score` stays in this isolated-world snapshot for the E2E's bookkeeping;
   // it is never shown or spoken.
   const HIDDEN_SNAPSHOT = Object.freeze({
@@ -66,7 +85,9 @@
     score: null,
     source: "none",
     color: NEUTRAL_COLOR,
-    text: "?",
+    mascot: "",
+    mark: "",
+    image: "",
     role: "status",
     ariaLabel: "",
     title: "",
@@ -109,21 +130,10 @@
   // same bands the toolbar uses.
   function readyLevel(level, score) {
     const normalizedLevel = typeof level === "string" ? level.toLowerCase() : "";
-    if (Object.hasOwn(LEVEL_BADGES, normalizedLevel)) return normalizedLevel;
+    if (Object.hasOwn(LEVEL_MARKS, normalizedLevel)) return normalizedLevel;
     if (score >= 67) return "high";
     if (score >= 34) return "medium";
     return "low";
-  }
-
-  function contrastColor(hexColor) {
-    const channels = [1, 3, 5].map((index) => Number.parseInt(hexColor.slice(index, index + 2), 16));
-    const luminance = channels
-      .map((channel) => channel / 255)
-      .map((channel) => (channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
-      .reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
-    const whiteContrast = 1.05 / (luminance + 0.05);
-    const darkContrast = (luminance + 0.05) / 0.05;
-    return whiteContrast >= darkContrast ? "#FFFFFF" : "#101828";
   }
 
   function setHostStyles(element) {
@@ -160,34 +170,118 @@
     style.textContent = `
       :host { all: initial; }
       .indicator {
-        align-items: center;
-        border: 3px solid #fff;
-        border-radius: 50%;
-        box-shadow: 0 2px 9px rgb(16 24 40 / 38%), 0 0 0 1px rgb(16 24 40 / 24%);
+        background: #e9e2fc;
+        border: 1px solid rgb(102 75 213 / 22%);
+        border-radius: 14px;
+        bottom: 0;
+        box-shadow: 0 2px 9px rgb(16 24 40 / 30%);
         box-sizing: border-box;
+        height: 52px;
+        left: 0;
+        overflow: visible;
+        pointer-events: none;
+        position: absolute;
+        width: 52px;
+      }
+      .mascot {
+        display: block;
+        width: 48px;
+        height: 48px;
+        left: 1px;
+        position: absolute;
+        top: 1px;
+        transform-origin: 50% 85%;
+        user-select: none;
+      }
+      .mark {
+        align-items: center;
+        border: 2px solid #fff;
+        box-sizing: border-box;
+        color: #fff;
         display: flex;
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        font-size: 18px;
+        font-size: 12px;
         font-weight: 800;
-        height: 56px;
+        height: 22px;
         justify-content: center;
-        letter-spacing: -0.02em;
         line-height: 1;
-        overflow: hidden;
-        pointer-events: none;
-        text-align: center;
-        width: 56px;
+        position: absolute;
+        right: -4px;
+        top: -4px;
+        width: 22px;
+      }
+      .mark-none { display: none; }
+      .mark-round, .mark-status { border-radius: 50%; }
+      .mark-status { background: #667085; font-size: 11px; }
+      .mark-shield {
+        border: 0;
+        border-radius: 4px 4px 11px 11px;
+        height: 22px;
+        padding-bottom: 2px;
+        width: 20px;
+        box-shadow: 0 0 0 2px #fff;
+      }
+      .motion-look { animation: unveily-look 1s ease-in-out 1; }
+      .motion-bob { animation: unveily-bob 1s ease-in-out 1; }
+      .motion-tilt { animation: unveily-tilt 1s ease-in-out 1; }
+      .motion-shake { animation: unveily-shake 1s ease-in-out 1; }
+      @keyframes unveily-look {
+        0%, 100% { transform: none; }
+        20% { transform: translateX(-3px) rotate(-6deg); }
+        45% { transform: translateX(3px) rotate(6deg); }
+        70% { transform: translateX(-2px) rotate(-3deg); }
+      }
+      @keyframes unveily-bob {
+        0%, 100% { transform: none; }
+        25% { transform: translateY(-5px); }
+        50% { transform: none; }
+        70% { transform: translateY(-2px); }
+      }
+      @keyframes unveily-tilt {
+        0%, 100% { transform: none; }
+        30% { transform: rotate(-12deg); }
+        60% { transform: rotate(6deg); }
+        80% { transform: rotate(-2deg); }
+      }
+      @keyframes unveily-shake {
+        0%, 100% { transform: none; }
+        15% { transform: rotate(-8deg); }
+        30% { transform: rotate(8deg); }
+        45% { transform: translateX(-2px) rotate(-3deg); }
+        55% { transform: translateX(2px) rotate(3deg); }
+        65% { transform: translateX(-2px); }
+        75% { transform: translateX(2px); }
+        85% { transform: translateX(-1px); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mascot { animation: none !important; }
       }
     `;
     const nextIndicator = document.createElement("div");
     nextIndicator.className = "indicator";
     nextIndicator.setAttribute("aria-live", "polite");
     nextIndicator.setAttribute("aria-atomic", "true");
+    // Decorative: the status's aria-label carries the words.
+    const nextMascot = document.createElement("img");
+    nextMascot.className = "mascot";
+    nextMascot.setAttribute("alt", "");
+    nextMascot.setAttribute("width", "48");
+    nextMascot.setAttribute("height", "48");
+    nextMascot.setAttribute("draggable", "false");
+    const nextMark = document.createElement("span");
+    nextMark.className = "mark mark-none";
+    nextMark.setAttribute("aria-hidden", "true");
+    nextIndicator.appendChild(nextMascot);
+    nextIndicator.appendChild(nextMark);
     nextShadow.append(style, nextIndicator);
 
     host = nextHost;
     shadow = nextShadow;
     indicator = nextIndicator;
+    mascot = nextMascot;
+    mark = nextMark;
+    shownMascot = "";
+    imageState = "";
     return nextHost;
   }
 
@@ -203,16 +297,81 @@
     host = null;
     shadow = null;
     indicator = null;
+    mascot = null;
+    mark = null;
+    shownMascot = "";
+    imageState = "";
+  }
+
+  function validMascotDataUrl(value) {
+    return typeof value === "string" && value.length <= MAX_DATA_URL_CHARS && MASCOT_DATA_URL.test(value);
+  }
+
+  // Written only when it changes: a new motion class starts that motion
+  // once; an unchanged one leaves it be.
+  function setMascotClass(value) {
+    if (mascot && mascot.className !== value) mascot.className = value;
+  }
+
+  // The picture goes in, and the state's motion starts, once the worker's
+  // answer is here (at once when this document already has it).
+  function applyMascotImage(state) {
+    const url = mascotImages.get(state);
+    if (!mascot || shownMascot !== state || !url || imageState === state) return;
+    mascot.setAttribute("src", url);
+    imageState = state;
+    const motion = MOTIONS[state];
+    setMascotClass(motion ? `mascot motion-${motion}` : "mascot");
+  }
+
+  function requestMascotImage(state) {
+    if (mascotImages.has(state) || pendingImages.has(state)) return;
+    pendingImages.add(state);
+    try {
+      chrome.runtime.sendMessage({ type: "GET_MASCOT_IMAGE", state }, (response) => {
+        pendingImages.delete(state);
+        if (
+          chrome.runtime.lastError ||
+          response?.ok !== true ||
+          response.state !== state ||
+          !validMascotDataUrl(response.dataUrl)
+        ) {
+          return;
+        }
+        mascotImages.set(state, response.dataUrl);
+        if (enabled) applyMascotImage(state);
+      });
+    } catch {
+      pendingImages.delete(state);
+    }
+  }
+
+  function showMascot(state, markStyle) {
+    if (!mascot || !mark || !MASCOT_STATES.has(state)) return;
+    if (shownMascot !== state) {
+      shownMascot = state;
+      // A changed state starts from its own motion class (set with the
+      // picture), so the motion plays once per change and not on a redraw.
+      if (imageState && imageState !== state) {
+        mascot.removeAttribute("src");
+        imageState = "";
+      }
+      setMascotClass("mascot");
+      if (mascotImages.has(state)) applyMascotImage(state);
+      else requestMascotImage(state);
+    }
+    mark.textContent = markStyle?.mark || "";
+    mark.className = `mark mark-${markStyle?.shape || "none"}`;
+    mark.style.backgroundColor = markStyle?.shape === "status" ? "" : markStyle?.color || "";
   }
 
   function renderUnavailable(status, labels) {
     if (!mount() || !indicator) return;
     const normalizedStatus = KNOWN_STATUSES.has(status) ? status : "unknown";
     const message = labels?.ariaLabel || t(STATUS_MESSAGES[normalizedStatus]);
-    const symbol = STATUS_SYMBOLS[normalizedStatus] || "?";
-    indicator.textContent = symbol;
-    indicator.style.backgroundColor = NEUTRAL_COLOR;
-    indicator.style.color = contrastColor(NEUTRAL_COLOR);
+    const state = normalizedStatus === "analyzing" ? "analyzing" : "unknown";
+    const statusMark = STATUS_MARKS[normalizedStatus] || "";
+    showMascot(state, statusMark ? { mark: statusMark, shape: "status" } : null);
     indicator.setAttribute("role", "status");
     indicator.setAttribute("aria-label", message);
     currentSnapshot = Object.freeze({
@@ -223,7 +382,9 @@
       score: null,
       source: "none",
       color: NEUTRAL_COLOR,
-      text: symbol,
+      mascot: state,
+      mark: statusMark,
+      image: imageState,
       role: "status",
       ariaLabel: message,
       title: labels?.title || "",
@@ -236,8 +397,9 @@
     const labels = workerLabels(rawLabels);
     const status = typeof state?.status === "string" ? state.status.toLowerCase() : "unknown";
     const score = normalizedScore(state?.score);
-    // An explicit "unknown" level is "?" whatever score comes with it, as on
-    // the toolbar; only a state with no level (an older worker) uses the score.
+    // An explicit "unknown" level is the plain mascot whatever score comes
+    // with it, as on the toolbar; only a state with no level (an older
+    // worker) uses the score.
     const unknownLevel = typeof state?.level === "string" && state.level.toLowerCase() === "unknown";
     if (!AVAILABLE_STATUSES.has(status) || score === null || unknownLevel) {
       renderUnavailable(AVAILABLE_STATUSES.has(status) ? "unknown" : status, labels);
@@ -246,13 +408,11 @@
     if (!mount() || !indicator) return;
 
     const level = readyLevel(state?.level, score);
-    const badge = LEVEL_BADGES[level];
+    const levelMark = LEVEL_MARKS[level];
     const source = KNOWN_SOURCES.has(state?.source) ? state.source : "none";
-    const builtInText = t(badge.messageKey);
+    const builtInText = t(levelMark.messageKey);
     const ariaLabel = labels?.ariaLabel || builtInText;
-    indicator.textContent = badge.text;
-    indicator.style.backgroundColor = badge.color;
-    indicator.style.color = contrastColor(badge.color);
+    showMascot(level, levelMark);
     indicator.setAttribute("role", "status");
     indicator.setAttribute("aria-label", ariaLabel);
     currentSnapshot = Object.freeze({
@@ -262,8 +422,10 @@
       level,
       score,
       source,
-      color: badge.color,
-      text: badge.text,
+      color: levelMark.color,
+      mascot: level,
+      mark: levelMark.mark,
+      image: imageState,
       role: "status",
       ariaLabel,
       title: labels?.title || "",
@@ -397,6 +559,10 @@
     ownsMutationRecord,
     snapshot: () => ({
       ...currentSnapshot,
+      image: currentSnapshot.mounted ? imageState : "",
+      // For the E2E: whether the picture decoded (a page's CSP must not
+      // block it).
+      imageWidth: currentSnapshot.mounted && mascot ? Number(mascot.naturalWidth) || 0 : 0,
       generation: latestGeneration,
       revision: latestRevision,
       protocolFailedClosed

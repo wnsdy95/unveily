@@ -58,6 +58,7 @@ import {
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
 import { REDUCED_MOTION_KEY, loadReducedMotion, normalizeReducedMotion } from "./motionPreference.js";
 import { createToolbarIconController, toolbarIconTitle } from "./toolbarIcon.js";
+import { createMascotImageSource } from "./mascotImages.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
 
@@ -114,6 +115,12 @@ const EXPLICIT_INDICATOR_PRIORITY_MS = 5 * 60 * 1000;
 // Page and document titles handed to the analyzer, as the site-document fetch bounds them.
 const MAX_DOCUMENT_TITLE_CHARS = 512;
 const EXPLICIT_INDICATOR_SOURCES = new Set(["popup-page"]);
+// The page badge's mascot pictures, read from the package once and handed to
+// the badge as data: URLs (nothing is exposed to sites as a file).
+const mascotImages = createMascotImageSource({
+  fetch: (url) => fetch(url),
+  getURL: (path) => chrome.runtime.getURL(path)
+});
 // The site's own privacy policy and terms, fetched for the popup (design §5).
 const siteDocuments = createSiteDocumentFetcher({
   currentTopDocument: (tabId) => getCurrentTabDocument(tabId)
@@ -2873,6 +2880,21 @@ async function handleRuntimeMessage(message, sender, validation) {
       state: snapshot.state,
       labels: snapshot.labels
     };
+  }
+
+  if (message?.type === "GET_MASCOT_IMAGE") {
+    // Only a page that shows the badge needs its picture.
+    if (
+      !localStorageTrustedContextsOnly ||
+      !companionOverlayEnabled ||
+      !companionOverlayAppliesTo(sender.url || "")
+    ) {
+      return { ok: false, error: "Page badge is off" };
+    }
+    const dataUrl = await mascotImages.get(message.state);
+    return dataUrl
+      ? { ok: true, state: message.state, dataUrl }
+      : { ok: false, error: "Mascot image unavailable" };
   }
 
   if (message?.type === "GET_COMPANION_OVERLAY_PREFERENCE") {

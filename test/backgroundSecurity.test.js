@@ -1102,6 +1102,57 @@ test("companion overlay messages derive document authority from the top-level co
   }
 });
 
+// The page badge asks the worker for its mascot picture instead of reading a
+// web-accessible file: only this extension's content script in a web page's
+// top frame may ask, and only for one of the five pictures by name.
+test("mascot pictures are given only to this extension's content scripts, by one of five names", () => {
+  const runtimeId = "extension-id";
+  const contentSender = {
+    id: runtimeId,
+    tab: { id: 9, url: "https://example.com/privacy" },
+    frameId: 0,
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://example.com/privacy"
+  };
+  for (const state of ["analyzing", "low", "medium", "high", "unknown"]) {
+    assert.deepEqual(validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state }, contentSender, runtimeId), {
+      ok: true,
+      type: "GET_MASCOT_IMAGE",
+      source: "content",
+      tabId: 9
+    }, state);
+  }
+  assert.equal(
+    validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state: "low" }, { ...contentSender, url: "http://127.0.0.1:8080/", tab: { id: 3 } }, runtimeId).ok,
+    true
+  );
+  for (const state of ["critical", "LOW", "../popup/low", "low.webp", "", null, 1, undefined, ["low"], { toString: () => "low" }]) {
+    assert.equal(validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state }, contentSender, runtimeId).ok, false, String(state));
+  }
+  for (const message of [
+    { type: "GET_MASCOT_IMAGE" },
+    { type: "GET_MASCOT_IMAGE", state: "low", tabId: 9 },
+    { type: "GET_MASCOT_IMAGE", state: "low", path: "src/brand/page/low.webp" }
+  ]) {
+    assert.equal(validateRuntimeMessage(message, contentSender, runtimeId).ok, false, JSON.stringify(message));
+  }
+  for (const sender of [
+    // The popup, the settings page in a tab, another extension, a subframe,
+    // a page that is not a web page, or no sender address.
+    { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` },
+    { id: runtimeId, frameId: 0, tab: { id: 12 }, url: `chrome-extension://${runtimeId}/src/options.html` },
+    { ...contentSender, id: "another-extension" },
+    { ...contentSender, frameId: 2 },
+    { ...contentSender, url: "file:///Users/me/page.html" },
+    { ...contentSender, url: "chrome://settings/" },
+    { ...contentSender, url: undefined },
+    { ...contentSender, url: "not a url" }
+  ]) {
+    assert.equal(validateRuntimeMessage({ type: "GET_MASCOT_IMAGE", state: "low" }, sender, runtimeId).ok, false, JSON.stringify(sender));
+  }
+});
+
 test("policy fetching omits credentials, rejects redirects, and enforces content limits", async () => {
   const calls = [];
   const fetchImpl = async (url, options) => {

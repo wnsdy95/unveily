@@ -34,6 +34,7 @@ const EXTENSION_FILES = Object.freeze([
   "src/documentLinks.js",
   "src/domWorkLimits.js",
   "src/i18n.js",
+  "src/mascotImages.js",
   "src/motionPreference.js",
   "src/observationSettings.js",
   "src/options.css",

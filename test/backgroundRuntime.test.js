@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import { analyzePolicy } from "../src/analyzer.js";
 import {
   documentUrlFingerprint,
@@ -1568,6 +1569,51 @@ test("the mascot moves only on the tab in front and only when the system allows 
     delete mock.tabs.get(7).active;
     setStored("companionOverlayEnabled", true);
     await flushBackgroundWork();
+  }
+});
+
+// The page badge asks for its mascot picture; the worker answers from the
+// packaged file, only to this extension's content script, only while the
+// page badge is on for that page.
+test("the worker answers the page badge's picture request with the packaged WebP as a data URL", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const tab = mock.tabs.get(7);
+  const contentSender = { id: "runtime-test-extension", tab: { ...tab }, frameId: 0, documentId: "document-one", documentLifecycle: "active", url: tab.url };
+  const originalFetch = globalThis.fetch;
+  const reads = [];
+  globalThis.fetch = async (url) => {
+    reads.push(String(url));
+    const path = String(url).replace("chrome-extension://runtime-test-extension/", "");
+    return new Response(await readFile(new URL(`../${path}`, import.meta.url)), { status: 200 });
+  };
+  try {
+    const answer = await sendRuntimeMessageFromSender(onMessage, { type: "GET_MASCOT_IMAGE", state: "high" }, contentSender);
+    assert.equal(answer.ok, true, JSON.stringify(answer).slice(0, 200));
+    assert.equal(answer.state, "high");
+    assert.match(answer.dataUrl, /^data:image\/webp;base64,/);
+    assert.deepEqual(
+      Buffer.from(answer.dataUrl.slice("data:image/webp;base64,".length), "base64"),
+      await readFile(new URL("../src/brand/page/high.webp", import.meta.url))
+    );
+    assert.deepEqual(reads, ["chrome-extension://runtime-test-extension/src/brand/page/high.webp"]);
+    await sendRuntimeMessageFromSender(onMessage, { type: "GET_MASCOT_IMAGE", state: "high" }, contentSender);
+    assert.equal(reads.length, 1, "kept in memory");
+
+    // Refused: a name that is not a picture, the popup asking, or a page
+    // where the badge is off.
+    const invalid = await sendRuntimeMessageFromSender(onMessage, { type: "GET_MASCOT_IMAGE", state: "../popup/high" }, contentSender);
+    assert.equal(invalid.ok, false);
+    const fromPopup = await sendRuntimeMessage(onMessage, { type: "GET_MASCOT_IMAGE", state: "low" });
+    assert.equal(fromPopup.ok, false);
+    await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: false });
+    const off = await sendRuntimeMessageFromSender(onMessage, { type: "GET_MASCOT_IMAGE", state: "low" }, contentSender);
+    assert.equal(off.ok, false);
+    assert.equal(off.dataUrl, undefined);
+    await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
+    assert.equal(reads.length, 1, "nothing is read for a refused request");
+  } finally {
+    globalThis.fetch = originalFetch;
+    await sendRuntimeMessage(onMessage, { type: "SET_COMPANION_OVERLAY_PREFERENCE", enabled: true });
   }
 });
 

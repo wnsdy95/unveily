@@ -140,7 +140,9 @@ function executeOverlay({
   },
   deferInitial = false,
   topFrame = true,
-  chromeMessages = null
+  chromeMessages = null,
+  // The worker's answer to a picture request, or null to hold it.
+  imageAnswer = (message) => ({ ok: true, state: message.state, dataUrl: fakeDataUrl(message.state) })
 } = {}) {
   const withGeneration = (message) =>
     message && Number.isFinite(message.revision) && message.generation === undefined
@@ -150,6 +152,8 @@ function executeOverlay({
   const listeners = [];
   const windowListeners = new Map();
   const requests = [];
+  const imageRequests = [];
+  const heldImageAnswers = [];
   const deferredCallbacks = [];
   let runtimeResponse = initialResponse;
   const runtime = {
@@ -161,6 +165,13 @@ function executeOverlay({
       }
     },
     sendMessage(message, callback) {
+      if (message?.type === "GET_MASCOT_IMAGE") {
+        imageRequests.push(structuredClone(message));
+        const answer = imageAnswer(message);
+        if (answer === null) heldImageAnswers.push({ message, callback });
+        else callback(answer);
+        return;
+      }
       requests.push(message);
       if (deferInitial) deferredCallbacks.push(callback);
       else callback(withGeneration(runtimeResponse));
@@ -206,6 +217,8 @@ function executeOverlay({
     chrome,
     document,
     requests,
+    imageRequests,
+    heldImageAnswers,
     sandbox,
     dispatch(message, sender = { id: runtime.id }) {
       let response;
@@ -239,6 +252,18 @@ function executeOverlay({
 
 function overlayHost(harness) {
   return harness.document.documentElement.children[0] || null;
+}
+
+// A short, valid-looking WebP data URL per state (the real ones come from the worker).
+function fakeDataUrl(state) {
+  return `data:image/webp;base64,${Buffer.from(`RIFF0000WEBP${state}`).toString("base64")}`;
+}
+
+// The badge inside the closed shadow root: [style, indicator]; the
+// indicator holds the mascot picture and its corner mark.
+function badgeParts(harness) {
+  const indicator = overlayHost(harness)?.closedShadow?.children[1] || null;
+  return { indicator, mascot: indicator?.children[0] || null, mark: indicator?.children[1] || null };
 }
 
 test("is a top-frame, display-only classic content script with a closed shadow root", () => {
@@ -290,21 +315,23 @@ test("mounts one fixed 56px bottom-left host without exposing state in light DOM
   assert.equal(snapshot.mounted, true);
   assert.equal(snapshot.status, "unknown");
   assert.equal(snapshot.score, null);
-  assert.equal(snapshot.text, "?");
+  assert.equal(snapshot.mascot, "unknown");
+  assert.equal(snapshot.mark, "");
   assert.equal(snapshot.role, "status");
   assert.match(snapshot.ariaLabel, /safe/i);
 });
 
-// Ruling R29: the page badge shows the same level as the toolbar badge
-// (OK / ! / !! / ?) in the level colour. No score is shown, spoken or exposed
-// as a meter value.
-const LEVEL_BADGES = Object.freeze({
-  low: { text: "OK", color: "#039855" },
-  medium: { text: "!", color: "#dc6803" },
-  high: { text: "!!", color: "#d92d20" }
+// Ruling R29 with the mascot (design: mascot brand): the page badge shows the
+// level as the mascot's picture and a small corner mark in the toolbar
+// frames' colours: a green shield with a tick, an amber "!" or a red "!".
+// No score is shown, spoken or exposed as a meter value.
+const LEVEL_MARKS = Object.freeze({
+  low: { mark: "✓", color: "#2fa84f", shape: "shield", motion: "bob" },
+  medium: { mark: "!", color: "#f2a516", shape: "round", motion: "tilt" },
+  high: { mark: "!", color: "#e5484d", shape: "round", motion: "shake" }
 });
 
-test("shows the level as the toolbar's OK / ! / !! in the level colour, never a number", () => {
+test("shows the level as the mascot with its corner mark, never a number", () => {
   const harness = executeOverlay({
     initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(0) }
   });
@@ -319,17 +346,32 @@ test("shows the level as the toolbar's OK / ! / !! in the level colour, never a 
     const snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
     assert.equal(snapshot.status, "ready");
     assert.equal(snapshot.level, level);
-    assert.equal(snapshot.text, LEVEL_BADGES[level].text, `score ${score}`);
-    assert.equal(snapshot.color, LEVEL_BADGES[level].color, `score ${score}`);
+    assert.equal(snapshot.mascot, level, `score ${score}`);
+    assert.equal(snapshot.mark, LEVEL_MARKS[level].mark, `score ${score}`);
+    assert.equal(snapshot.color, LEVEL_MARKS[level].color, `score ${score}`);
+    assert.equal(Object.hasOwn(snapshot, "text"), false, "no badge word any more");
     assert.equal(snapshot.role, "status");
     assert.equal(snapshot.source, "page-analysis");
     assert.equal(Object.hasOwn(snapshot, "ariaValueNow"), false);
     assert.doesNotMatch(snapshot.ariaLabel, /\d/, `no number is spoken: ${snapshot.ariaLabel}`);
     assert.match(snapshot.ariaLabel, { low: /Low/, medium: /Caution/, high: /High/ }[level]);
+
+    const { indicator, mascot, mark } = badgeParts(harness);
+    assert.equal(indicator.children.length, 2);
+    assert.equal(mascot.tagName, "IMG");
+    assert.equal(mascot.getAttribute("alt"), "", "the picture is decorative; the status carries the words");
+    assert.equal(mascot.getAttribute("width"), "48");
+    assert.equal(mascot.getAttribute("height"), "48");
+    assert.equal(mascot.className, `mascot motion-${LEVEL_MARKS[level].motion}`);
+    assert.equal(mark.tagName, "SPAN");
+    assert.equal(mark.getAttribute("aria-hidden"), "true");
+    assert.equal(mark.textContent, LEVEL_MARKS[level].mark);
+    assert.equal(mark.className, `mark mark-${LEVEL_MARKS[level].shape}`);
+    assert.equal(mark.style.backgroundColor, LEVEL_MARKS[level].color);
   }
 
-  const indicator = overlayHost(harness).closedShadow.children[1];
-  assert.equal(indicator.textContent, "!!");
+  const { indicator } = badgeParts(harness);
+  assert.equal(indicator.textContent, "", "no word or number is written on the badge itself");
   assert.equal(indicator.getAttribute("role"), "status");
   for (const attribute of ["aria-valuemin", "aria-valuemax", "aria-valuenow", "aria-valuetext"]) {
     assert.equal(indicator.getAttribute(attribute), null, attribute);
@@ -342,29 +384,135 @@ test("shows the level as the toolbar's OK / ! / !! in the level colour, never a 
     revision: revision + 1,
     state: { status: "ready", level: "high", score: 15, source: "page-analysis", updatedAt: 1 }
   });
-  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().text, "!!");
-  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().color, "#d92d20");
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().mascot, "high");
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().color, "#e5484d");
 
-  // An explicit "unknown" level is "?" whatever score comes with it, as on
-  // the toolbar (R33); only a state with no level at all (an older worker)
-  // falls back to the score's band.
+  // An explicit "unknown" level is the plain mascot (no mark) whatever score
+  // comes with it, as on the toolbar (R33); only a state with no level at
+  // all (an older worker) falls back to the score's band.
   harness.dispatch({
     type: "COMPANION_OVERLAY_STATE",
     revision: revision + 2,
     state: { status: "ready", level: "unknown", score: 85, source: "page-analysis", updatedAt: 1 }
   });
   let snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
-  assert.equal(snapshot.text, "?");
+  assert.equal(snapshot.mascot, "unknown");
+  assert.equal(snapshot.mark, "");
   assert.equal(snapshot.color, "#667085");
   assert.equal(snapshot.level, "unknown");
   assert.match(snapshot.ariaLabel, /safe/i);
+  assert.equal(badgeParts(harness).mascot.className, "mascot");
+  assert.equal(badgeParts(harness).mark.className, "mark mark-none");
   harness.dispatch({
     type: "COMPANION_OVERLAY_STATE",
     revision: revision + 3,
     state: { status: "ready", score: 85, source: "page-analysis", updatedAt: 1 }
   });
   snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
-  assert.equal(snapshot.text, "!!");
+  assert.equal(snapshot.mascot, "high");
+});
+
+test("asks the worker for a state's picture only while the badge shows, once per picture", () => {
+  const harness = executeOverlay();
+  assert.deepEqual(harness.imageRequests, [], "nothing is asked while the badge is off");
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(75) });
+  assert.deepEqual(harness.imageRequests, [], "a state push alone does not show the badge");
+
+  harness.dispatch({ type: "COMPANION_OVERLAY_VISIBILITY", enabled: true, revision: 3, state: readyState(25) });
+  assert.deepEqual(harness.imageRequests, [{ type: "GET_MASCOT_IMAGE", state: "low" }]);
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), fakeDataUrl("low"));
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().image, "low");
+
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 4, state: readyState(75) });
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 5, state: readyState(25) });
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 6, state: readyState(80) });
+  assert.deepEqual(harness.imageRequests.map((request) => request.state), ["low", "high"], "each picture is asked for once");
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), fakeDataUrl("high"));
+
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 7, state: { status: "analyzing", level: "analyzing", score: null, source: "none" } });
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 8, state: { status: "paused", level: "unknown", score: null, source: "none" } });
+  assert.deepEqual(harness.imageRequests.map((request) => request.state), ["low", "high", "analyzing", "unknown"]);
+  // Hidden again: a new host starts empty but reuses the pictures it has.
+  harness.dispatch({ type: "COMPANION_OVERLAY_VISIBILITY", enabled: false, revision: 9, state: readyState(50) });
+  harness.dispatch({ type: "COMPANION_OVERLAY_VISIBILITY", enabled: true, revision: 10, state: readyState(10) });
+  assert.equal(harness.imageRequests.length, 4);
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), fakeDataUrl("low"));
+});
+
+test("a late or malformed picture answer never shows the wrong picture", () => {
+  const harness = executeOverlay({
+    initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(25) },
+    imageAnswer: () => null
+  });
+  assert.deepEqual(harness.imageRequests.map((request) => request.state), ["low"]);
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), null, "no picture before the answer");
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(90) });
+  // The low answer arrives after the badge moved on to high.
+  const [lowRequest, highRequest] = harness.heldImageAnswers;
+  lowRequest.callback({ ok: true, state: "low", dataUrl: fakeDataUrl("low") });
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), null, "a picture for another state is kept, not shown");
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().image, "");
+  for (const answer of [
+    { ok: false },
+    { ok: true, state: "low", dataUrl: fakeDataUrl("low") },
+    { ok: true, state: "high", dataUrl: "javascript:alert(1)" },
+    { ok: true, state: "high", dataUrl: "data:image/svg+xml;base64,PHN2Zz4=" },
+    { ok: true, state: "high", dataUrl: "https://tracker.example/high.webp" },
+    { ok: true, state: "high", dataUrl: `data:image/webp;base64,${"A".repeat(200_000)}` },
+    { ok: true, state: "high", dataUrl: "data:image/webp;base64,not base64!" },
+    { ok: true, state: "high", dataUrl: 7 }
+  ]) {
+    highRequest.callback(answer);
+    assert.equal(badgeParts(harness).mascot.getAttribute("src"), null, JSON.stringify(answer).slice(0, 80));
+  }
+  highRequest.callback({ ok: true, state: "high", dataUrl: fakeDataUrl("high") });
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), fakeDataUrl("high"));
+  // The low picture that came late is used without asking again.
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 3, state: readyState(10) });
+  assert.equal(badgeParts(harness).mascot.getAttribute("src"), fakeDataUrl("low"));
+  assert.equal(harness.imageRequests.length, 2);
+});
+
+test("a level change plays a short motion (look, bob, tilt, shake) that a redraw does not restart", () => {
+  const harness = executeOverlay({
+    initialResponse: { ok: true, enabled: true, revision: 1, state: { status: "analyzing", level: "analyzing", score: null, source: "none" } }
+  });
+  const classOf = () => badgeParts(harness).mascot.className;
+  assert.equal(classOf(), "mascot motion-look");
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(20) });
+  assert.equal(classOf(), "mascot motion-bob");
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 3, state: readyState(50) });
+  assert.equal(classOf(), "mascot motion-tilt");
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 4, state: readyState(90) });
+  assert.equal(classOf(), "mascot motion-shake");
+  const mascot = badgeParts(harness).mascot;
+  const writes = [];
+  let className = mascot.className;
+  Object.defineProperty(mascot, "className", {
+    get: () => className,
+    set: (value) => {
+      writes.push(value);
+      className = value;
+    }
+  });
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 5, state: readyState(95) });
+  assert.deepEqual(writes, [], "the same level is not touched, so its motion does not replay");
+  harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 6, state: { status: "unknown", level: "unknown", score: null, source: "none" } });
+  assert.deepEqual(writes, ["mascot"], "unknown stands still");
+});
+
+test("the badge's styles size the mascot at 48 px, define each motion for about a second, and drop them for reduced motion", () => {
+  const harness = executeOverlay({ initialResponse: { ok: true, enabled: true, revision: 1, state: readyState(10) } });
+  const css = overlayHost(harness).closedShadow.children[0].textContent;
+  assert.match(css, /\.mascot\s*\{[^}]*width:\s*48px;[^}]*height:\s*48px;/);
+  for (const motion of ["look", "bob", "tilt", "shake"]) {
+    assert.match(css, new RegExp(`\\.motion-${motion}\\s*\\{[^}]*animation:\\s*unveily-${motion} (?:900ms|1s|1000ms|1\\.1s)`), motion);
+    assert.match(css, new RegExp(`@keyframes unveily-${motion}\\s*\\{`), motion);
+  }
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{\s*\.mascot\s*\{\s*animation:\s*none !important;/);
+  // Only DOM calls build it: no HTML strings, no page-visible attributes.
+  assert.doesNotMatch(overlaySource, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.doesNotMatch(overlaySource, /web_accessible|getURL\(/);
 });
 
 test("shows analyzing and unavailable states without pretending they are numeric risk", () => {
@@ -378,7 +526,8 @@ test("shows analyzing and unavailable states without pretending they are numeric
   });
   let snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
   assert.equal(snapshot.status, "analyzing");
-  assert.equal(snapshot.text, "…");
+  assert.equal(snapshot.mascot, "analyzing");
+  assert.equal(snapshot.mark, "", "analyzing has no corner mark");
   assert.equal(snapshot.score, null);
   assert.equal(snapshot.role, "status");
   assert.equal(snapshot.color, "#667085");
@@ -391,9 +540,18 @@ test("shows analyzing and unavailable states without pretending they are numeric
   });
   snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
   assert.equal(snapshot.status, "unavailable");
-  // "!" means Caution now; a result that can't be loaded reads as "?".
-  assert.equal(snapshot.text, "?");
+  // "!" means Caution; a result that can't be loaded is the plain mascot.
+  assert.equal(snapshot.mascot, "unknown");
+  assert.equal(snapshot.mark, "");
   assert.equal(snapshot.color, "#667085");
+  // Where unveily is not looking, a small grey sign says so.
+  for (const [status, mark] of [["paused", "Ⅱ"], ["excluded", "×"], ["unsupported", "—"]]) {
+    harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 3 + ["paused", "excluded", "unsupported"].indexOf(status), state: { status, level: "unknown", score: null, source: "none" } });
+    snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
+    assert.equal(snapshot.mascot, "unknown", status);
+    assert.equal(snapshot.mark, mark, status);
+    assert.equal(badgeParts(harness).mark.className, "mark mark-status", status);
+  }
   const indicator = overlayHost(harness).closedShadow.children[1];
   assert.equal(indicator.getAttribute("aria-valuenow"), null);
   assert.equal(indicator.getAttribute("role"), "status");
@@ -667,7 +825,7 @@ test("the badge speaks the language chosen in unveily, not Chrome's (English cho
   const snapshot = harness.sandbox.__unveilyCompanionOverlay.snapshot();
   assert.equal(snapshot.levelText, "High");
   assert.doesNotMatch(snapshot.title, /[가-힣]/);
-  assert.equal(snapshot.text, "!!", "the badge shows the level, not the number");
+  assert.equal(snapshot.mascot, "high", "the badge shows the level, not the number");
 
   harness.dispatch({
     type: "COMPANION_OVERLAY_STATE",
@@ -687,7 +845,7 @@ test("the badge speaks Korean when Korean is chosen, and uses Chrome's text only
   const indicator = overlayHost(harness).closedShadow.children[1];
   assert.match(indicator.getAttribute("aria-label"), /낮음/);
   assert.doesNotMatch(indicator.getAttribute("aria-label"), /\d/);
-  assert.equal(indicator.textContent, "OK");
+  assert.equal(harness.sandbox.__unveilyCompanionOverlay.snapshot().mark, "✓");
 
   // An older worker that sends no labels: the built-in text (Chrome's language) remains.
   harness.dispatch({ type: "COMPANION_OVERLAY_STATE", revision: 2, state: readyState(90) });
