@@ -354,6 +354,34 @@ test("an undone site is never blocked automatically again, until the user blocks
   assert.deepEqual(skipped(), ["b.example", "a.example"]);
 });
 
+// Review Focus 5: a site left out of watching loses its automatic block, as
+// by an undo (one clear, the others re-applied), but it is not put on the
+// skip list: the exclusion already keeps automatic mode away. A block the
+// user pressed for stays.
+test("removing the automatic blocks of left-out sites keeps the user's own blocks and skips nothing", async () => {
+  const { blocks, settings, stored, skipped } = setup();
+  await blocks.block("a.example", ["criteo.net"], "auto");
+  await blocks.block("b.example", ["facebook.net"], "button");
+  await blocks.block("c.example", ["doubleclick.net"], "auto");
+  settings.calls.length = 0;
+
+  assert.deepEqual(await blocks.unblockAutomatic(["a.example", "b.example", "elsewhere.example"]), { ok: true, removed: ["a.example"] });
+  assert.deepEqual(Object.keys(stored().sites), ["b.example", "c.example"]);
+  assert.deepEqual(settings.trace(), ["clear", "set:facebook.net@b.example", "set:doubleclick.net@c.example"]);
+  assert.equal(skipped(), undefined, "nothing is put on the skip list");
+
+  // Nothing automatic to remove: Chrome is left alone.
+  settings.calls.length = 0;
+  assert.deepEqual(await blocks.unblockAutomatic(["b.example"]), { ok: true, removed: [] });
+  assert.deepEqual(await blocks.unblockAutomatic("c.example"), { ok: true, removed: [] });
+  assert.deepEqual(settings.calls, []);
+
+  // A refused clear keeps the block and reports it; it never rejects.
+  settings.failClear = true;
+  assert.deepEqual(await blocks.unblockAutomatic(["c.example"]), { ok: false, code: "UNBLOCK_FAILED", removed: [] });
+  assert.ok(stored().sites["c.example"]);
+});
+
 test("the skip list keeps the newest 300 sites and reads back only plain site names", async () => {
   assert.equal(MAX_COOKIE_BLOCK_AUTO_SKIP_SITES, 300);
   const many = Array.from({ length: MAX_COOKIE_BLOCK_AUTO_SKIP_SITES }, (_, index) => `old${index}.example`);

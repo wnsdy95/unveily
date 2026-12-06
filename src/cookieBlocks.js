@@ -356,6 +356,34 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
     });
   }
 
+  // Takes `gone` out of the stored list and out of Chrome: a clear, then the
+  // other sites' rules again (Review Focus 2), marked until they are back
+  // (see applyAll). `removed`: the sites no longer blocked.
+  async function removeSites(rules, gone) {
+    const before = copyRules(rules);
+    for (const site of gone) delete rules.sites[site];
+    await save(rules);
+    const cookies = cookieSettings();
+    // Without the permission there is no rule in force to take away.
+    if (!cookies) return { ok: true, removed: gone };
+    await mark(true);
+    try {
+      await cookies.clear({});
+    } catch {
+      // Kept blocked; Chrome's rules are made equal to the list before the next change.
+      await save(before);
+      return { ok: false, code: "UNBLOCK_FAILED", removed: [] };
+    }
+    try {
+      for (const other of sitesByAge(rules.sites)) await applySite(cookies, other, rules.sites[other].domains);
+    } catch {
+      // Removed; the others are applied again before the next change.
+      return { ok: false, code: "UNBLOCK_FAILED", removed: gone };
+    }
+    await mark(false);
+    return { ok: true, removed: gone };
+  }
+
   // Ruling R-T6a: the user's undo sticks. The site goes on the skip list
   // first, whatever happens to its rules, so automatic mode leaves it alone.
   function unblock(site) {
@@ -364,29 +392,26 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
       await skipAutomatically(site);
       const rules = await load();
       if (!Object.hasOwn(rules.sites, site)) return { ok: true };
-      const before = copyRules(rules);
-      delete rules.sites[site];
-      await save(rules);
-      const cookies = cookieSettings();
-      // Without the permission there is no rule in force to take away.
-      if (!cookies) return { ok: true };
-      // Marked until every other site's rules are back (see applyAll).
-      await mark(true);
+      const result = await removeSites(rules, [site]);
+      return result.ok ? { ok: true } : { ok: false, code: result.code };
+    });
+  }
+
+  // Review Focus 5: the automatic blocks of sites left out of watching go, as
+  // by an undo, but nothing is put on the skip list: the exclusion already
+  // keeps automatic mode away. A block the user pressed for stays. Never
+  // rejects.
+  function unblockAutomatic(sites) {
+    return serialized(async () => {
       try {
-        await cookies.clear({});
+        const rules = await load();
+        const leftOut = new Set(Array.isArray(sites) ? sites : []);
+        const automatic = sitesByAge(rules.sites).filter((site) => leftOut.has(site) && rules.sites[site].via === "auto");
+        if (automatic.length === 0) return { ok: true, removed: [] };
+        return await removeSites(rules, automatic);
       } catch {
-        // Kept blocked; Chrome's rules are made equal to the list before the next change.
-        await save(before);
-        return { ok: false, code: "UNBLOCK_FAILED" };
+        return { ok: false, code: "UNBLOCK_FAILED", removed: [] };
       }
-      try {
-        for (const other of sitesByAge(rules.sites)) await applySite(cookies, other, rules.sites[other].domains);
-      } catch {
-        // The site is unblocked; the others are applied again before the next change.
-        return { ok: false, code: "UNBLOCK_FAILED" };
-      }
-      await mark(false);
-      return { ok: true };
     });
   }
 
@@ -461,5 +486,5 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
     if (namesContentSettings(change)) void reapplyAll().catch(() => {});
   });
 
-  return Object.freeze({ block, unblock, unblockAll, list, stateFor, reapplyAll, resyncIfNeeded, hasPermission });
+  return Object.freeze({ block, unblock, unblockAutomatic, unblockAll, list, stateFor, reapplyAll, resyncIfNeeded, hasPermission });
 }

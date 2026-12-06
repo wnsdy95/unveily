@@ -184,6 +184,8 @@ let persistedRevision = 0;
 let persistenceLayoutDirtyRevision = 0;
 let observationSettings = normalizeObservationSettings();
 let observationMatcher = createObservationMatcher(observationSettings);
+// The block sites (registrable domains) of the origins left out of watching.
+let excludedCookieBlockSites = new Set();
 let observationRuntimeState = "initializing";
 let localStorageTrustedContextsOnly = false;
 let companionOverlayEnabled = false;
@@ -211,6 +213,14 @@ function nextObservationSequence() {
 function applyObservationSettings(value) {
   observationSettings = normalizeObservationSettings(value);
   observationMatcher = createObservationMatcher(observationSettings);
+  // A cookie block is site-wide ("*://*.<site>/*"), so automatic blocking
+  // keeps away from every address of a site with a left-out origin
+  // (Review Focus 5).
+  excludedCookieBlockSites = new Set();
+  for (const origin of observationSettings.excludedOrigins) {
+    const site = cookieBlockSite(origin);
+    if (site) excludedCookieBlockSites.add(site);
+  }
   return observationSettings;
 }
 
@@ -2532,6 +2542,9 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
       purgeDisallowedObservationState();
       void broadcastObservationSettings();
     }).catch(() => {});
+    // A site left out loses its automatic block; the user's own stays, and
+    // nothing goes on the skip list (Review Focus 5).
+    if (excludedCookieBlockSites.size > 0) void cookieBlocks.unblockAutomatic([...excludedCookieBlockSites]);
   }
   if (changes[CONSENT_AUTO_REJECT_KEY]) {
     const next = normalizeConsentAutoReject(changes[CONSENT_AUTO_REJECT_KEY].newValue);
@@ -2902,16 +2915,17 @@ async function blockAdCookiesForDocument(tabId, documentId, via = "button") {
   return result;
 }
 
-// Spec §4 automatic: on when the user turned it on, for a web page in a site
-// that is watched and not left out (Review Focus 5). The permission is
-// checked when the block runs.
+// Spec §4 automatic: on when the user turned it on, for a watched web page
+// of a site none of whose addresses is left out (Review Focus 5: the rule
+// covers the whole site). The permission is checked when the block runs.
 function cookieBlockAutoAppliesTo(url) {
   return (
     cookieBlockAuto &&
     localStorageTrustedContextsOnly &&
     observationSettings.enabled === true &&
     /^https?:\/\//i.test(String(url || "")) &&
-    !companionExcludedUrl(url)
+    !companionExcludedUrl(url) &&
+    !excludedCookieBlockSites.has(cookieBlockSite(url))
   );
 }
 
@@ -3317,6 +3331,17 @@ async function handleRuntimeMessage(message, sender, validation) {
       return { ok: false, code: "STALE_PAGE" };
     }
     if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+    // Spec §4: automatic mode also merges on the popup's request, so ad
+    // companies that loaded after the 5 s (ads shown on scroll), or on a
+    // page that loaded as a prerender, are blocked and counted. A site the
+    // user undid stays unblocked (ruling R-T6a).
+    if (cookieBlockAutoAppliesTo(pageUrl)) {
+      try {
+        await blockAdCookiesForDocument(validation.tabId, message.documentId, "auto");
+      } catch {
+        // The state is still shown.
+      }
+    }
     return { ok: true, ...(await cookieBlocks.stateFor(cookieBlockSite(pageUrl))) };
   }
 

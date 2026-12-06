@@ -2717,7 +2717,7 @@ test("a queued press is forgotten once its page is blocked, and kept when anothe
 // worker blocks the ad companies it saw on that page, merged into the site's
 // entries as "auto". Nothing happens when the setting is off, the permission
 // is missing, the site is left out (Review Focus 5) or the tab moved on.
-test("with automatic blocking on, a loaded page's ad companies are blocked 5 s later; never when off, without the permission, on a site left out or after the page changed", async () => {
+test("with automatic blocking on, a loaded page's ad companies are blocked 5 s later and merged on the popup's request; never when off, without the permission, on a site left out (or another address of it) or after the page changed", async () => {
   const shared = await sharedBackground();
   const { mock, onMessage } = shared;
   const tabId = 63;
@@ -2766,6 +2766,9 @@ test("with automatic blocking on, a loaded page's ad companies are blocked 5 s l
     await settle();
   };
   const blocked = () => mock.localData.cookieBlockRules?.sites?.["example.org"];
+  // The popup asks what is blocked on its page.
+  const askState = (id = tabId, document = documentId) =>
+    sendRuntimeMessage(onMessage, { type: "GET_COOKIE_BLOCK_STATE", tabId: id, documentId: document });
   const reset = () => {
     delete mock.localData.cookieBlockRules;
     calls.length = 0;
@@ -2821,11 +2824,23 @@ test("with automatic blocking on, a loaded page's ad companies are blocked 5 s l
     calls.length = 0;
     await loadAndWait();
     assert.equal(blocked(), undefined, "the undone site is not blocked again");
+    // ... nor when the popup opens and asks for the state ...
+    assert.deepEqual((await askState()).domains, []);
     assert.deepEqual(calls, []);
     // ... until the user presses the block button, which clears the skip entry.
     assert.equal((await sendRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId, documentId })).ok, true);
     assert.deepEqual(blocked().domains, ["facebook.net", "criteo.net"]);
     assert.deepEqual(mock.localData.cookieBlockAutoSkip, []);
+
+    // Spec §4, "and on the popup's request": an ad company that loads after
+    // the 5 s (an ad shown on scroll) is merged when the popup asks.
+    mock.channels.beforeRequest.listeners[0]({ tabId, frameId: 0, documentId, method: "GET", timeStamp: Date.now(), type: "script", url: "https://securepubads.g.doubleclick.net/tag/js/gpt.js" });
+    await settle();
+    calls.length = 0;
+    const state = await askState();
+    assert.deepEqual(state.domains, ["facebook.net", "criteo.net", "doubleclick.net"]);
+    assert.equal(state.via, "button");
+    assert.deepEqual(calls, [rule("doubleclick.net")]);
 
     // Without the permission: nothing.
     reset();
@@ -2882,6 +2897,22 @@ test("with automatic blocking on, a loaded page's ad companies are blocked 5 s l
     assert.equal(permissionChecks, 0);
     assert.equal(blocked(), undefined);
     assert.deepEqual(calls, []);
+    // A block is site-wide, so another address of the same site (here
+    // www.example.org) gets none either: its rule would apply on the
+    // left-out news.example.org too. Not on its load, nor on the popup's request.
+    const siblingTabId = 66;
+    const siblingUrl = "https://www.example.org/";
+    await trackedPageVisitFlow(shared, siblingTabId, { url: siblingUrl, secret: /(?!)/ });
+    for (const listener of mock.channels.completed.listeners) {
+      listener({ tabId: siblingTabId, frameId: 0, documentId: `document-tracked-${siblingTabId}`, documentLifecycle: "active", url: siblingUrl, timeStamp: Date.now() });
+    }
+    await settle();
+    testMock.timers.tick(5_000);
+    await settle();
+    assert.equal(permissionChecks, 0);
+    assert.deepEqual((await askState(siblingTabId, `document-tracked-${siblingTabId}`)).domains, []);
+    assert.equal(blocked(), undefined);
+    assert.deepEqual(calls, []);
 
     // Removing the permission in Chrome turns automatic blocking off: a
     // later grant for one site must not start it again silently.
@@ -2902,6 +2933,55 @@ test("with automatic blocking on, a loaded page's ad companies are blocked 5 s l
     delete mock.chrome.contentSettings;
     delete mock.localData.cookieBlockRules;
     await flushBackgroundWork();
+  }
+});
+
+// Review Focus 5: an automatic block is site-wide, so leaving any address of
+// a site out of watching removes that site's automatic block, as an undo
+// does but without the skip list. A block the user pressed for stays.
+test("leaving a site out of watching removes its automatic block and keeps the user's own", async () => {
+  const { mock } = await sharedBackground();
+  const calls = [];
+  const storageChanged = (changes) => {
+    for (const listener of mock.chrome.storage.onChanged.listeners) listener(changes, "local");
+  };
+  try {
+    mock.chrome.contentSettings = {
+      cookies: {
+        async set(details) {
+          calls.push(`set:${details.primaryPattern}@${details.secondaryPattern}`);
+        },
+        async clear() {
+          calls.push("clear");
+        }
+      }
+    };
+    mock.localData.cookieBlockRules = {
+      sites: {
+        "example.org": { domains: ["facebook.net"], at: "2026-12-06T01:00:00.000Z", via: "auto" },
+        "example.net": { domains: ["criteo.net"], at: "2026-12-06T02:00:00.000Z", via: "button" },
+        "other.example": { domains: ["doubleclick.net"], at: "2026-12-06T03:00:00.000Z", via: "auto" }
+      }
+    };
+    const excluded = { enabled: true, excludedOrigins: ["https://news.example.org", "https://shop.example.net"] };
+    mock.localData.observationSettings = excluded;
+    storageChanged({ observationSettings: { newValue: excluded } });
+    await mock.waitForLocalData((localData) => !localData.cookieBlockRules?.sites?.["example.org"]);
+    for (let round = 0; round < 10; round += 1) await flushBackgroundWork();
+    assert.deepEqual(Object.keys(mock.localData.cookieBlockRules.sites), ["example.net", "other.example"]);
+    assert.deepEqual(calls, [
+      "clear",
+      "set:*://*.criteo.net/*@*://*.example.net/*",
+      "set:*://*.doubleclick.net/*@*://*.other.example/*"
+    ]);
+    assert.equal(mock.localData.cookieBlockAutoSkip?.includes("example.org") === true, false, "nothing is put on the skip list");
+  } finally {
+    const restored = { enabled: true, excludedOrigins: [] };
+    mock.localData.observationSettings = restored;
+    storageChanged({ observationSettings: { newValue: restored } });
+    for (let round = 0; round < 5; round += 1) await flushBackgroundWork();
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
   }
 });
 
