@@ -12,4 +12,4 @@ To regenerate:
    `node scripts/brand/compose.mjs <stateFramesDir> <toolbarFramesDir> <repoRoot>`
    This writes `src/brand/toolbar/<state>/<NN>-{16,32}.png`, `src/brand/toolbar/logo-{16,32}.png`, `src/brand/popup/<state>.webp` (10-frame sprites, 192 px), `src/brand/page/<state>.webp` (96 px) and `src/brand/legend/<state>.png` (64 px, last frame, for the welcome and settings legends), `icons/icon-{16,32,48}.png`, `icons/icon.png`.
 
-The logo (`src/brand/logo-mark.svg`, `src/brand/logo-wordmark.svg`) is hand-drawn SVG.
+The logo (`src/brand/logo-wordmark.svg`, and the bare shield `src/brand/logo-mark.svg`) is traced from the publisher's original wordmark artwork (`eval-data/mascot/logo-wordmark.webp`, not committed) with `node scripts/brand/trace-logo.mjs <logo-wordmark.webp>` (needs Chrome and `puppeteer-core`; it prints the overlap with the artwork per shape). After changing `logo-mark.svg`, redo the toolbar logo (`src/brand/toolbar/logo-{16,32}.png`) alone with `node scripts/brand/compose.mjs --logo <repoRoot>`.

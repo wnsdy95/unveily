@@ -1,16 +1,18 @@
-// node compose.mjs <framesDir> <repoRoot>
+// node compose.mjs <framesDir> <toolbarFramesDir> <repoRoot>
+// node compose.mjs --logo <repoRoot>   (only src/brand/toolbar/logo-{16,32}.png, from src/brand/logo-mark.svg)
 import puppeteer from "puppeteer-core";
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-const [, , framesDir, toolbarDir, repo] = process.argv;
-const states = ["analyzing", "low", "medium", "high", "unknown"];
+const logoOnly = process.argv[2] === "--logo";
+const [framesDir, toolbarDir, repo] = logoOnly ? [null, null, process.argv[3]] : process.argv.slice(2);
+const states = logoOnly ? [] : ["analyzing", "low", "medium", "high", "unknown"];
 const frames = Object.fromEntries(states.map((s) => [s, readdirSync(join(framesDir, s)).filter((f) => f.endsWith(".png")).sort().map((f) => "data:image/png;base64," + readFileSync(join(framesDir, s, f)).toString("base64"))]));
 const tframes = Object.fromEntries(states.map((s) => [s, readdirSync(join(toolbarDir, s)).filter((f) => f.endsWith(".png")).sort().map((f) => "data:image/png;base64," + readFileSync(join(toolbarDir, s, f)).toString("base64"))]));
 const logoSvg = "data:image/svg+xml;base64," + readFileSync(join(repo, "src/brand/logo-mark.svg")).toString("base64");
 const browser = await puppeteer.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
 const page = await browser.newPage();
 await page.setContent("<body></body>");
-const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
+const out = logoOnly ? null : await page.evaluate(async ({ frames, tframes }) => {
   const load = (src) => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
   const canvas = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
   const alphaBox = (img) => {
@@ -69,7 +71,7 @@ const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
     x.drawImage(art2, off, off + (S <= 16 ? 0.5 : inner * 0.02));
     mark(x, S, kind); return c.toDataURL("image/png");
   };
-  const result = { toolbar: {}, statics: {}, popup: {}, page: {}, logo: {} };
+  const result = { toolbar: {}, statics: {}, popup: {}, page: {} };
   for (const s of Object.keys(frames)) {
     const src = (s === "low" || s === "medium" || s === "high") ? imgs[s] : timgs[s];
     result.toolbar[s] = src.map((img) => ({ 16: iconFrame(img, 16, marks[s], true, s), 32: iconFrame(img, 32, marks[s], true, s), 64: iconFrame(img, 64, marks[s], true, s) }));
@@ -80,16 +82,23 @@ const out = await page.evaluate(async ({ frames, tframes, logoSvg }) => {
   }
   const base = timgs.unknown[0];
   for (const S of [16, 32, 48, 128]) result.statics[S] = iconFrame(base, S, null, true, S <= 48 ? "unknown" : null);
-  const logo = await load(logoSvg);
-  for (const S of [16, 32]) { const c = canvas(S, S); const x = c.getContext("2d"); const h = S, w = Math.round(S * 250 / 270); x.drawImage(logo, (S - w) / 2, 0, w, h); result.logo[S] = c.toDataURL("image/png"); }
   return result;
-}, { frames, tframes, logoSvg });
+}, { frames, tframes });
+// The toolbar logo (no verdict yet): the shield mark, drawn at 250:270, centred, full height.
+const logo = await page.evaluate(async (logoSvg) => {
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = logoSvg; });
+  const result = {};
+  for (const S of [16, 32]) { const c = document.createElement("canvas"); c.width = S; c.height = S; const x = c.getContext("2d"); const h = S, w = Math.round(S * 250 / 270); x.drawImage(img, (S - w) / 2, 0, w, h); result[S] = c.toDataURL("image/png"); }
+  return result;
+}, logoSvg);
 await browser.close();
 const write = (p, dataUrl) => { mkdirSync(join(p, ".."), { recursive: true }); writeFileSync(p, Buffer.from(dataUrl.split(",")[1], "base64")); };
-for (const [s, list] of Object.entries(out.toolbar)) write(join(repo, `src/brand/legend/${s}.png`), list[list.length - 1][64]);
-for (const [s, list] of Object.entries(out.toolbar)) list.forEach((f, i) => { write(join(repo, `src/brand/toolbar/${s}/${String(i).padStart(2, "0")}-16.png`), f[16]); write(join(repo, `src/brand/toolbar/${s}/${String(i).padStart(2, "0")}-32.png`), f[32]); });
-for (const [s, d] of Object.entries(out.popup)) write(join(repo, `src/brand/popup/${s}.webp`), d);
-for (const [s, d] of Object.entries(out.page)) write(join(repo, `src/brand/page/${s}.webp`), d);
-write(join(repo, "icons/icon-16.png"), out.statics[16]); write(join(repo, "icons/icon-32.png"), out.statics[32]); write(join(repo, "icons/icon-48.png"), out.statics[48]); write(join(repo, "icons/icon.png"), out.statics[128]);
-for (const S of [16, 32]) write(join(repo, `src/brand/toolbar/logo-${S}.png`), out.logo[S]);
+if (out) {
+  for (const [s, list] of Object.entries(out.toolbar)) write(join(repo, `src/brand/legend/${s}.png`), list[list.length - 1][64]);
+  for (const [s, list] of Object.entries(out.toolbar)) list.forEach((f, i) => { write(join(repo, `src/brand/toolbar/${s}/${String(i).padStart(2, "0")}-16.png`), f[16]); write(join(repo, `src/brand/toolbar/${s}/${String(i).padStart(2, "0")}-32.png`), f[32]); });
+  for (const [s, d] of Object.entries(out.popup)) write(join(repo, `src/brand/popup/${s}.webp`), d);
+  for (const [s, d] of Object.entries(out.page)) write(join(repo, `src/brand/page/${s}.webp`), d);
+  write(join(repo, "icons/icon-16.png"), out.statics[16]); write(join(repo, "icons/icon-32.png"), out.statics[32]); write(join(repo, "icons/icon-48.png"), out.statics[48]); write(join(repo, "icons/icon.png"), out.statics[128]);
+}
+for (const S of [16, 32]) write(join(repo, `src/brand/toolbar/logo-${S}.png`), logo[S]);
 console.log("written");
