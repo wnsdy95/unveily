@@ -266,20 +266,22 @@ test("the privacy policy names the protected domains, the release control and th
   assert.match(session, /60 seconds/);
   assert.doesNotMatch(privacy, /Usercentrics/);
   const discovery = privacy.split("\n").find((line) => line.startsWith("**Document discovery"));
-  assert.match(discovery, /at most 15 requests/);
+  assert.match(discovery, /up to 21 requests per site address, at most once per 30 minutes/);
+  assert.doesNotMatch(discovery, /\b15 requests/);
   assert.match(discovery, /about 20 seconds/);
   assert.match(discovery, /per site address \(host\)/);
 });
 
-test("the store kit states the discovery budget as up to 15 requests per site, at most once per 30 minutes", () => {
+test("the store kit states the discovery budget as up to 21 requests per site address, at most once per 30 minutes", () => {
   const hostRow = storeGuide.split("\n").find((line) => line.startsWith("| Host permissions"));
   const dataUsage = storeGuide.split("\n").find((line) => line.startsWith("**Data usage.**"));
   for (const text of [hostRow, dataUsage]) {
-    assert.match(text, /up to 15 (?:requests )?per site, at most once per 30 minutes/);
+    assert.match(text, /up to 21 requests per site address, at most once per 30 minutes/);
     assert.doesNotMatch(text, /a few requests|at most a few/);
   }
-  assert.match(storeGuide, /사이트당 최대 15번, 30분에 한 번까지/);
-  assert.match(storeGuide, /up to 15 requests per site, at most once per 30 minutes\), and re-checking/);
+  assert.match(storeGuide, /사이트 주소당 최대 21번, 30분에 한 번까지/);
+  assert.match(storeGuide, /up to 21 requests per site address, at most once per 30 minutes\), and re-checking/);
+  assert.doesNotMatch(storeGuide, /\b15 (?:requests )?per site|최대 15번/);
   assert.doesNotMatch(storeGuide, /사이트당 몇 번뿐/);
   assert.match(storeGuide, /"Release permission" button lifts every block/);
 });

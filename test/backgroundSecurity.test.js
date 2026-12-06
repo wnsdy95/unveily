@@ -1499,6 +1499,41 @@ test("site-document fetches report redirects and never follow them", async () =>
   }
 });
 
+test("a host that gives no answer at all is reported as a network error only where redirects are answers", async () => {
+  const offline = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  await assert.rejects(
+    () => fetchPolicyDocument("https://example.com/", { reportRedirects: true, fetchImpl: offline }),
+    (error) => {
+      assert.equal(error.code, "NETWORK_ERROR");
+      return true;
+    }
+  );
+  // With redirect: "error" a refused redirect rejects the same way, so the
+  // rejection says nothing about the host.
+  await assert.rejects(
+    () => fetchPolicyDocument("https://example.com/", { fetchImpl: offline }),
+    (error) => {
+      assert.equal(error.code, undefined);
+      return true;
+    }
+  );
+  // A timeout stays a timeout.
+  await assert.rejects(
+    () =>
+      fetchPolicyDocument("https://example.com/", {
+        reportRedirects: true,
+        timeoutMs: 1,
+        fetchImpl: (url, options) =>
+          new Promise((resolve, reject) => {
+            options.signal.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "AbortError" })));
+          })
+      }),
+    /timed out/
+  );
+});
+
 test("policy monitoring keeps rejecting every redirect with redirect: error", async () => {
   const modes = [];
   for (const options of [{}, { followSameSiteRedirects: true }, { reportRedirects: "yes" }]) {

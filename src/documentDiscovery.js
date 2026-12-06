@@ -1,16 +1,19 @@
 // DISCOVER_SITE_DOCUMENTS (design §1): the current page carries no link to the
 // site's privacy policy or terms (an app-style page without a footer), so the
 // service worker looks elsewhere on the same site: the home page of the
-// page's origin, the company's main site, then well-known addresses.
+// page's origin, the company's main site, the locale's home page where a
+// plain home page redirects (often to it), then well-known addresses on the
+// main site and the page's origin.
 //
 // Pure: the network and the clock are injected. Every request keeps the
 // document-fetch rules (R24, R37): https only, no cookies, no redirects, and
 // only the page's own registrable domain or a sister domain. At most 3
-// home-page fetches, 2 confirmations of ranked home-page links and 4 address
-// probes per missing kind (at most 3 + 2x2 + 4x2 = 15 requests), one at a
-// time, within about 20 seconds; the result of a finished search, a miss
-// included, is remembered per page host for 30 minutes (ruling R-FR2: hosts
-// of one family, or of one hosting platform, may have different documents).
+// home-page fetches, 2 locale home-page fetches, 2 confirmations of ranked
+// home-page links per missing kind and 6 address probes per missing kind (at
+// most 3 + 2 + 2x2 + 6x2 = 21 requests), one at a time, within about 20
+// seconds; the result of a finished search, a miss included, is remembered
+// per page host for 30 minutes (ruling R-FR2: hosts of one family, or of one
+// hosting platform, may have different documents).
 //
 // Home pages are page-controlled text. They are scanned by index, never with
 // a regular expression over the whole document (ruling R17), and bounded.
@@ -23,8 +26,9 @@ export const MAX_DISCOVERY_HTML_CHARS = 1024 * 1024;
 export const MAX_DISCOVERY_LINK_CANDIDATES = 200;
 export const DISCOVERY_CACHE_TTL_MS = 30 * 60 * 1000;
 export const MAX_DISCOVERY_HOME_FETCHES = 3;
+export const MAX_DISCOVERY_LOCALE_HOME_FETCHES = 2;
 export const MAX_DISCOVERY_LINK_CONFIRMATIONS_PER_KIND = 2;
-export const MAX_DISCOVERY_PROBES_PER_KIND = 4;
+export const MAX_DISCOVERY_PROBES_PER_KIND = 6;
 // One search, from its first request to its answer.
 export const DISCOVERY_DEADLINE_MS = 20_000;
 // Hosting platforms the public suffix list does not split: each shop or blog
@@ -65,6 +69,11 @@ const KOREAN_SHOP_PATHS = Object.freeze({
   privacy: ["/member/privacy.html", "/service/private.php"],
   terms: ["/member/agreement.html", "/service/agreement.php"]
 });
+
+// A locale as a page path's first segment: "ko", "en", "zh-cn".
+const LOCALE_SEGMENT = /^[a-z]{2}(?:-[a-z]{2})?$/i;
+// Enough of the path for "/xx-yy/" and one character more.
+const MAX_LOCALE_PATH_CHARS = 8;
 
 const HTML_ENTITIES = Object.freeze({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " });
 
@@ -261,18 +270,37 @@ function koreanLanguage(language) {
   return typeof language === "string" && language.trim().toLowerCase().startsWith("ko");
 }
 
-// The places to look: `homes` (the page's own home page, then the company's
-// main site) and well-known `addresses` on the page's origin.
-export function discoveryCandidates(pageUrl, { language = "" } = {}) {
+// The page path's first segment when it names a locale ("/ko", "/en/",
+// "/zh-cn/app"), or "". Read from a bounded slice of the path (ruling R17).
+export function pageLocale(pathname) {
+  const head = String(pathname ?? "").slice(0, MAX_LOCALE_PATH_CHARS);
+  if (head[0] !== "/") return "";
+  const end = head.indexOf("/", 1);
+  const segment = end < 0 ? head.slice(1) : head.slice(1, end);
+  return LOCALE_SEGMENT.test(segment) ? segment : "";
+}
+
+// The places to look:
+// - `homes`: the page's own home page, then the company's main site (the
+//   registrable domain and www; both, since redirects are not followed);
+// - `localeHomes`: the locale's home page (`/ko/`) on the page's origin and
+//   on the main site, to be read only where the plain home page redirected,
+//   and never the page itself;
+// - `addresses`: well-known addresses per kind, most likely first. The main
+//   site is www, or the apex when www could not be reached at all
+//   (`wwwUnreachable`); on a shared hosting platform there is none.
+// `wwwHome` is the www home page whose failure decides that.
+export function discoveryCandidates(pageUrl, { language = "", wwwUnreachable = false } = {}) {
   const page = parsePageUrl(pageUrl);
-  if (!page) return { homes: [], addresses: { privacy: [], terms: [] } };
+  if (!page) return { homes: [], localeHomes: [], wwwHome: "", addresses: { privacy: [], terms: [] } };
   const ownHome = `https://${page.host}/`;
   const pageIsHome = page.pathname === "/" && !page.search;
   const homes = [];
   const seen = new Set([ownHome]);
   if (!pageIsHome) homes.push(ownHome);
   const domain = registrableDomain(page.hostname);
-  if (domain && !SHARED_HOSTING_DOMAINS.includes(domain)) {
+  const hasMainSite = Boolean(domain) && !SHARED_HOSTING_DOMAINS.includes(domain);
+  if (hasMainSite) {
     for (const host of [domain, `www.${domain}`]) {
       const home = `https://${host}/`;
       if (seen.has(home)) continue;
@@ -280,17 +308,44 @@ export function discoveryCandidates(pageUrl, { language = "" } = {}) {
       homes.push(home);
     }
   }
+  const mainHost = hasMainSite ? (wwwUnreachable ? domain : `www.${domain}`) : "";
 
+  const locale = pageLocale(page.pathname);
+  const localeHomes = [];
+  if (locale) {
+    const pageIsLocaleHome = !page.search && (page.pathname === `/${locale}` || page.pathname === `/${locale}/`);
+    for (const host of [page.host, mainHost]) {
+      if (!host || (host === page.host && pageIsLocaleHome)) continue;
+      const home = `https://${host}/${locale}/`;
+      if (!localeHomes.includes(home)) localeHomes.push(home);
+    }
+  }
+
+  // Per kind: Korean shop-builder paths on the page's origin first when the
+  // page is Korean; then the main site's `/<locale>/privacy`, the main site's
+  // `/privacy`, the origin's `/privacy`; then the other paths, the origin's
+  // before the main site's.
   const korean = koreanLanguage(language);
   const addresses = {};
   for (const kind of KINDS) {
-    const paths = KNOWN_PATHS[kind];
-    const ordered = korean
-      ? [...KOREAN_SHOP_PATHS[kind], ...paths.filter((path) => !KOREAN_SHOP_PATHS[kind].includes(path))]
-      : paths;
-    addresses[kind] = ordered.map((path) => `https://${page.host}${path}`);
+    const urls = [];
+    const add = (host, path) => {
+      if (!host) return;
+      const url = `https://${host}${path}`;
+      if (!urls.includes(url)) urls.push(url);
+    };
+    if (korean) for (const path of KOREAN_SHOP_PATHS[kind]) add(page.host, path);
+    const [first, ...rest] = KNOWN_PATHS[kind];
+    if (locale) add(mainHost, `/${locale}${first}`);
+    add(mainHost, first);
+    add(page.host, first);
+    for (const path of rest) {
+      add(page.host, path);
+      add(mainHost, path);
+    }
+    addresses[kind] = urls;
   }
-  return { homes, addresses };
+  return { homes, localeHomes, wwwHome: hasMainSite ? `https://www.${domain}/` : "", addresses };
 }
 
 // The page's own host: the search and its result belong to it.
@@ -300,7 +355,8 @@ function hostKey(pageUrl) {
 }
 
 // `fetchHtml(url)` resolves to a home page's HTML text and rejects on a
-// redirect or failure. `fetchDocument(url, context)` (the `context` given to
+// redirect (code REDIRECTED) or failure (code NETWORK_ERROR when the host gave
+// no answer at all). `fetchDocument(url, context)` (the `context` given to
 // `discover`, for example the tab) resolves to the site-document
 // answer ({ ok, kind, code }). `now()` is the clock in ms; `setTimer` and
 // `clearTimer` end a search that runs past its deadline.
@@ -349,9 +405,9 @@ export function createDocumentDiscovery({
       return stale || run.expired;
     };
 
-    // Fetches one candidate for `kind`; true when it is that kind's document.
-    async function confirm(kind, url, via) {
-      const probe = via === "known_address";
+    // Fetches one candidate for `kind`, a link read on a home page or a
+    // well-known address (`probe`); true when it is that kind's document.
+    async function confirm(kind, url, via, probe) {
       if (stopped() || tried[kind].has(url)) return false;
       if (probe ? probed[kind] >= MAX_DISCOVERY_PROBES_PER_KIND : spent[kind] >= MAX_DISCOVERY_LINK_CONFIRMATIONS_PER_KIND) return false;
       tried[kind].add(url);
@@ -372,33 +428,60 @@ export function createDocumentDiscovery({
       return false;
     }
 
-    const { homes, addresses } = discoveryCandidates(pageUrl, { language });
     const page = parsePageUrl(pageUrl);
-    let homeFetches = 0;
-    for (const home of homes) {
-      if (missing().length === 0 || stopped() || homeFetches >= MAX_DISCOVERY_HOME_FETCHES) break;
-      homeFetches += 1;
+    // Home page -> "read" | "redirected" | "unreachable" | "failed".
+    const outcomes = new Map();
+
+    async function readHome(home) {
       let html;
       try {
         html = await fetchHtml(home);
-      } catch {
-        continue;
+      } catch (error) {
+        const code = error?.code;
+        outcomes.set(home, code === "REDIRECTED" ? "redirected" : code === "NETWORK_ERROR" ? "unreachable" : "failed");
+        return;
       }
+      outcomes.set(home, "read");
       const ranked = rankDocumentLinks(extractLinkCandidatesFromHtml(html, home), home);
       const via = new URL(home).host === page.host ? "home" : "main_site";
       for (const kind of missing()) {
         for (const url of ranked[kind]) {
           if (stopped()) break;
           if (!isSameSiteFamily(pageUrl, url)) continue;
-          if (await confirm(kind, url, via)) break;
+          if (await confirm(kind, url, via, false)) break;
         }
       }
     }
 
+    const { homes, wwwHome } = discoveryCandidates(pageUrl, { language });
+    let homeFetches = 0;
+    for (const home of homes) {
+      if (missing().length === 0 || stopped() || homeFetches >= MAX_DISCOVERY_HOME_FETCHES) break;
+      homeFetches += 1;
+      await readHome(home);
+    }
+
+    // Now that the home pages answered, the main site is known: www, or the
+    // apex when www gave no answer at all.
+    const { localeHomes, addresses } = discoveryCandidates(pageUrl, {
+      language,
+      wwwUnreachable: Boolean(wwwHome) && outcomes.get(wwwHome) === "unreachable"
+    });
+    // A plain home page that redirects often leads to the locale's own home
+    // page; it is read directly, since redirects are not followed.
+    let localeFetches = 0;
+    for (const home of localeHomes) {
+      if (missing().length === 0 || stopped() || localeFetches >= MAX_DISCOVERY_LOCALE_HOME_FETCHES) break;
+      if (outcomes.get(`${new URL(home).origin}/`) !== "redirected") continue;
+      localeFetches += 1;
+      await readHome(home);
+    }
+
     for (const kind of missing()) {
       for (const url of addresses[kind]) {
-        if (stopped()) break;
-        if (await confirm(kind, url, "known_address")) break;
+        if (stopped() || probed[kind] >= MAX_DISCOVERY_PROBES_PER_KIND) break;
+        const via = new URL(url).host === page.host ? "known_address" : "main_site";
+        if (await confirm(kind, url, via, true)) break;
       }
     }
     return { found, complete: !stale && !run.expired };

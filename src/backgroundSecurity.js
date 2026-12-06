@@ -1507,13 +1507,24 @@ export async function fetchPolicyDocument(rawUrl, options = {}) {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const response = await fetchImpl(requestUrl.href, {
-      credentials: "omit",
-      cache: "no-store",
-      redirect: reportRedirects ? "manual" : "error",
-      signal: controller.signal,
-      headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
-    });
+    let response;
+    try {
+      response = await fetchImpl(requestUrl.href, {
+        credentials: "omit",
+        cache: "no-store",
+        redirect: reportRedirects ? "manual" : "error",
+        signal: controller.signal,
+        headers: { Accept: "text/html,application/xhtml+xml,text/plain;q=0.9" }
+      });
+    } catch (error) {
+      // With `redirect: "manual"` a redirect is an answer, so a rejection means
+      // the host gave none (its name did not resolve, or the connection or TLS
+      // failed). Document discovery tells such a host from one that redirects.
+      if (reportRedirects && error?.name !== "AbortError") {
+        throw Object.assign(new Error("Policy fetch failed: network error"), { code: "NETWORK_ERROR" });
+      }
+      throw error;
+    }
 
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       await cancelResponseBody(response);

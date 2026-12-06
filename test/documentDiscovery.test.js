@@ -3,16 +3,23 @@ import test from "node:test";
 
 import {
   DISCOVERY_DEADLINE_MS,
+  MAX_DISCOVERY_PROBES_PER_KIND,
   SHARED_HOSTING_DOMAINS,
   createDocumentDiscovery,
   discoveryCandidates,
-  extractLinkCandidatesFromHtml
+  extractLinkCandidatesFromHtml,
+  pageLocale
 } from "../src/documentDiscovery.js";
 
 const PAGE = "https://studio.tripo3d.ai/ko";
 
 function redirected() {
   return Object.assign(new Error("redirected"), { code: "REDIRECTED" });
+}
+
+// The host gave no answer at all (its name did not resolve, for example).
+function unreachable() {
+  return Object.assign(new Error("unreachable"), { code: "NETWORK_ERROR" });
 }
 
 test("link candidates carry the footer flag and a resolved, decoded address", () => {
@@ -46,21 +53,94 @@ test("unclosed anchors cannot stall the scanner or exceed the candidate cap", ()
   assert.ok(performance.now() - started < 50 * 3);
 });
 
-test("candidate places: home pages, then well-known addresses with Korean builders first", () => {
+test("a locale is the first path segment, two letters or two plus two", () => {
+  for (const [path, locale] of [
+    ["/ko", "ko"],
+    ["/en/", "en"],
+    ["/zh-cn/app", "zh-cn"],
+    ["/zh-CN", "zh-CN"],
+    ["/", ""],
+    ["/app", ""],
+    ["/kor/x", ""],
+    ["/en-usa", ""],
+    ["/e1", ""],
+    ["/zh_cn", ""],
+    ["", ""],
+    [undefined, ""]
+  ]) {
+    assert.equal(pageLocale(path), locale, String(path));
+  }
+});
+
+test("candidate places: home pages, locale home pages, then addresses on the main site and the origin", () => {
   const ko = discoveryCandidates(PAGE, { language: "ko-KR" });
   assert.deepEqual(ko.homes, ["https://studio.tripo3d.ai/", "https://tripo3d.ai/", "https://www.tripo3d.ai/"]);
-  assert.ok(
-    ko.addresses.privacy.indexOf("https://studio.tripo3d.ai/member/privacy.html") <
-      ko.addresses.privacy.indexOf("https://studio.tripo3d.ai/privacy")
-  );
-  assert.ok(
-    ko.addresses.terms.indexOf("https://studio.tripo3d.ai/service/agreement.php") <
-      ko.addresses.terms.indexOf("https://studio.tripo3d.ai/terms")
-  );
+  assert.equal(ko.wwwHome, "https://www.tripo3d.ai/");
+  // The page is the origin's locale home page itself: only the main site's.
+  assert.deepEqual(ko.localeHomes, ["https://www.tripo3d.ai/ko/"]);
+  // Korean shop builders keep their place first, on the page's origin.
+  assert.deepEqual(ko.addresses.privacy.slice(0, MAX_DISCOVERY_PROBES_PER_KIND), [
+    "https://studio.tripo3d.ai/member/privacy.html",
+    "https://studio.tripo3d.ai/service/private.php",
+    "https://www.tripo3d.ai/ko/privacy",
+    "https://www.tripo3d.ai/privacy",
+    "https://studio.tripo3d.ai/privacy",
+    "https://studio.tripo3d.ai/privacy-policy"
+  ]);
+  assert.deepEqual(ko.addresses.terms.slice(0, 5), [
+    "https://studio.tripo3d.ai/member/agreement.html",
+    "https://studio.tripo3d.ai/service/agreement.php",
+    "https://www.tripo3d.ai/ko/terms",
+    "https://www.tripo3d.ai/terms",
+    "https://studio.tripo3d.ai/terms"
+  ]);
   const en = discoveryCandidates(PAGE, { language: "en" });
-  assert.equal(en.addresses.privacy[0], "https://studio.tripo3d.ai/privacy");
-  assert.equal(en.addresses.privacy.length, 8);
-  assert.equal(en.addresses.terms.length, 9);
+  assert.deepEqual(en.addresses.privacy.slice(0, MAX_DISCOVERY_PROBES_PER_KIND), [
+    "https://www.tripo3d.ai/ko/privacy",
+    "https://www.tripo3d.ai/privacy",
+    "https://studio.tripo3d.ai/privacy",
+    "https://studio.tripo3d.ai/privacy-policy",
+    "https://www.tripo3d.ai/privacy-policy",
+    "https://studio.tripo3d.ai/policies/privacy-policy"
+  ]);
+  assert.deepEqual(en.addresses.terms.slice(0, 3), [
+    "https://www.tripo3d.ai/ko/terms",
+    "https://www.tripo3d.ai/terms",
+    "https://studio.tripo3d.ai/terms"
+  ]);
+  // Every path on both hosts, plus the localized one, each once.
+  assert.equal(en.addresses.privacy.length, 1 + 8 * 2);
+  assert.equal(en.addresses.terms.length, 1 + 9 * 2);
+  assert.equal(new Set(en.addresses.privacy).size, en.addresses.privacy.length);
+  for (const url of [...en.addresses.privacy, ...en.addresses.terms]) assert.equal(new URL(url).protocol, "https:");
+
+  // A deeper page reads its own locale home page too.
+  assert.deepEqual(discoveryCandidates("https://studio.tripo3d.ai/zh-cn/app", {}).localeHomes, [
+    "https://studio.tripo3d.ai/zh-cn/",
+    "https://www.tripo3d.ai/zh-cn/"
+  ]);
+  // With no locale, the main site's /privacy comes first.
+  const plain = discoveryCandidates("https://studio.tripo3d.ai/app", {});
+  assert.deepEqual(plain.localeHomes, []);
+  assert.deepEqual(plain.addresses.privacy.slice(0, 2), ["https://www.tripo3d.ai/privacy", "https://studio.tripo3d.ai/privacy"]);
+  // When www gave no answer at all, the apex is the main site.
+  const apex = discoveryCandidates(PAGE, { language: "en", wwwUnreachable: true });
+  assert.deepEqual(apex.localeHomes, ["https://tripo3d.ai/ko/"]);
+  assert.deepEqual(apex.addresses.privacy.slice(0, 3), [
+    "https://tripo3d.ai/ko/privacy",
+    "https://tripo3d.ai/privacy",
+    "https://studio.tripo3d.ai/privacy"
+  ]);
+  assert.ok(!apex.addresses.privacy.some((url) => url.startsWith("https://www.")));
+  // A page on the main site itself: its addresses are its own, once each.
+  const own = discoveryCandidates("https://www.tripo3d.ai/ko/app", {});
+  assert.deepEqual(own.localeHomes, ["https://www.tripo3d.ai/ko/"]);
+  assert.deepEqual(own.addresses.privacy.slice(0, 3), [
+    "https://www.tripo3d.ai/ko/privacy",
+    "https://www.tripo3d.ai/privacy",
+    "https://www.tripo3d.ai/privacy-policy"
+  ]);
+  assert.equal(own.addresses.privacy.length, 1 + 8);
 
   assert.deepEqual(discoveryCandidates("https://www.tripo3d.ai/", {}).homes, ["https://tripo3d.ai/"]);
   assert.deepEqual(discoveryCandidates("https://tripo3d.ai/?x=1", {}).homes, [
@@ -131,14 +211,132 @@ test("a well-known address is found as known_address, and stops the search", asy
   assert.deepEqual(s.calls.docs, ["https://studio.tripo3d.ai/member/privacy.html"]);
 });
 
+test("live shape (studio.tripo3d.ai/ko): redirecting homes, an unreachable apex, and the main site's localized address", async () => {
+  const s = stubs({
+    pages: {
+      "https://studio.tripo3d.ai/": redirected(),
+      "https://tripo3d.ai/": unreachable(),
+      "https://www.tripo3d.ai/": redirected(),
+      "https://www.tripo3d.ai/ko/": redirected()
+    },
+    documents: {
+      // The origin's addresses answer 404 (the stub's FETCH_FAILED).
+      "https://www.tripo3d.ai/ko/privacy": { ok: true, kind: "privacy" },
+      "https://www.tripo3d.ai/ko/terms": { ok: true, kind: "terms" },
+      "https://www.tripo3d.ai/privacy": { ok: true, kind: "privacy" },
+      "https://www.tripo3d.ai/terms": { ok: true, kind: "terms" }
+    }
+  });
+  assert.deepEqual(await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], { language: "ko" }), {
+    found: {
+      privacy: { url: "https://www.tripo3d.ai/ko/privacy", via: "main_site" },
+      terms: { url: "https://www.tripo3d.ai/ko/terms", via: "main_site" }
+    },
+    complete: true
+  });
+  // The page itself (studio.tripo3d.ai/ko) is not read again; www answered,
+  // so the apex is never probed.
+  assert.deepEqual(s.calls.html, [
+    "https://studio.tripo3d.ai/",
+    "https://tripo3d.ai/",
+    "https://www.tripo3d.ai/",
+    "https://www.tripo3d.ai/ko/"
+  ]);
+  assert.deepEqual(s.calls.docs, [
+    "https://studio.tripo3d.ai/member/privacy.html",
+    "https://studio.tripo3d.ai/service/private.php",
+    "https://www.tripo3d.ai/ko/privacy",
+    "https://studio.tripo3d.ai/member/agreement.html",
+    "https://studio.tripo3d.ai/service/agreement.php",
+    "https://www.tripo3d.ai/ko/terms"
+  ]);
+});
+
+test("a redirecting home page leads to the locale's home page, whose links are read", async () => {
+  const s = stubs({
+    pages: {
+      "https://studio.tripo3d.ai/": redirected(),
+      "https://studio.tripo3d.ai/en/": '<footer><a href="/en/legal/privacy">Privacy Policy</a></footer>'
+    },
+    documents: { "https://studio.tripo3d.ai/en/legal/privacy": { ok: true, kind: "privacy" } }
+  });
+  const { found } = await createDocumentDiscovery(s).discover("https://studio.tripo3d.ai/en/app", ["privacy"], { language: "en" });
+  assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/en/legal/privacy", via: "home" } });
+  // Only a home page that redirected gets its locale's home page read.
+  assert.deepEqual(s.calls.html, [
+    "https://studio.tripo3d.ai/",
+    "https://tripo3d.ai/",
+    "https://www.tripo3d.ai/",
+    "https://studio.tripo3d.ai/en/"
+  ]);
+});
+
+test("when www gives no answer at all, the apex is the main site", async () => {
+  const s = stubs({
+    pages: {
+      "https://studio.tripo3d.ai/": redirected(),
+      "https://tripo3d.ai/": redirected(),
+      "https://www.tripo3d.ai/": unreachable()
+    },
+    documents: { "https://tripo3d.ai/en/privacy": { ok: true, kind: "privacy" } }
+  });
+  const { found } = await createDocumentDiscovery(s).discover("https://studio.tripo3d.ai/en/app", ["privacy"], { language: "en" });
+  assert.deepEqual(found, { privacy: { url: "https://tripo3d.ai/en/privacy", via: "main_site" } });
+  assert.deepEqual(s.calls.html.slice(3), ["https://studio.tripo3d.ai/en/", "https://tripo3d.ai/en/"]);
+  assert.ok(!s.calls.docs.some((url) => url.startsWith("https://www.")));
+  // A www that answered with an error is still the main site.
+  const failed = stubs({ pages: { "https://www.tripo3d.ai/": new Error("503") } });
+  await createDocumentDiscovery(failed).discover("https://studio.tripo3d.ai/app", ["privacy"], { language: "en" });
+  assert.equal(failed.calls.docs[0], "https://www.tripo3d.ai/privacy");
+  assert.ok(!failed.calls.docs.some((url) => new URL(url).host === "tripo3d.ai"));
+});
+
+function probesOf(calls, addresses) {
+  return calls.docs.filter((url) => addresses.includes(url));
+}
+
 test("the budget holds when nothing is found", async () => {
   const s = stubs();
   assert.deepEqual(await createDocumentDiscovery(s).discover(PAGE, ["privacy", "terms"], {}), { found: {}, complete: true });
-  assert.ok(s.calls.html.length <= 3);
-  for (const part of ["privacy", "terms", "agreement"]) {
-    assert.ok(s.calls.docs.filter((url) => url.includes(part)).length <= 4, part);
-  }
-  assert.ok(s.calls.docs.length <= 8);
+  const { addresses } = discoveryCandidates(PAGE, {});
+  assert.equal(s.calls.html.length, 3, "no home page redirected: no locale home page");
+  assert.equal(probesOf(s.calls, addresses.privacy).length, MAX_DISCOVERY_PROBES_PER_KIND);
+  assert.equal(probesOf(s.calls, addresses.terms).length, MAX_DISCOVERY_PROBES_PER_KIND);
+  assert.equal(s.calls.docs.length, 2 * MAX_DISCOVERY_PROBES_PER_KIND);
+});
+
+test("the budget holds at its largest: 21 requests", async () => {
+  const page = "https://studio.tripo3d.ai/ko/app";
+  const links = [1, 2, 3, 4, 5]
+    .map((n) => `<a href="/p-${n}">Privacy Policy ${n}</a><a href="/t-${n}">Terms of Service ${n}</a>`)
+    .join("");
+  const s = stubs({
+    pages: {
+      "https://studio.tripo3d.ai/": redirected(),
+      "https://tripo3d.ai/": redirected(),
+      "https://www.tripo3d.ai/": redirected(),
+      "https://studio.tripo3d.ai/ko/": links,
+      "https://www.tripo3d.ai/ko/": links,
+      "https://tripo3d.ai/ko/": links
+    }
+  });
+  assert.deepEqual(await createDocumentDiscovery(s).discover(page, ["privacy", "terms"], { language: "en" }), {
+    found: {},
+    complete: true
+  });
+  assert.deepEqual(s.calls.html, [
+    "https://studio.tripo3d.ai/",
+    "https://tripo3d.ai/",
+    "https://www.tripo3d.ai/",
+    "https://studio.tripo3d.ai/ko/",
+    "https://www.tripo3d.ai/ko/"
+  ]);
+  assert.equal(s.calls.docs.filter((url) => /\/p-\d$/.test(url)).length, 2);
+  assert.equal(s.calls.docs.filter((url) => /\/t-\d$/.test(url)).length, 2);
+  const { addresses } = discoveryCandidates(page, {});
+  assert.deepEqual(probesOf(s.calls, addresses.privacy), addresses.privacy.slice(0, 6));
+  assert.deepEqual(probesOf(s.calls, addresses.terms), addresses.terms.slice(0, 6));
+  assert.equal(s.calls.html.length + s.calls.docs.length, 21);
 });
 
 // Ruling R-FR2: one host's result is its own; another host of the same
@@ -205,13 +403,13 @@ test("failed home-page links do not use up the address probes", async () => {
   const links = [1, 2, 3, 4, 5].map((n) => `<a href="/privacy-${n}">Privacy Policy ${n}</a>`).join("");
   const s = stubs({
     pages: { "https://studio.tripo3d.ai/": links, "https://tripo3d.ai/": links, "https://www.tripo3d.ai/": links },
-    documents: { "https://studio.tripo3d.ai/legal/privacy": { ok: true, kind: "privacy" } }
+    documents: { "https://studio.tripo3d.ai/policies/privacy-policy": { ok: true, kind: "privacy" } }
   });
   const { found } = await createDocumentDiscovery(s).discover(PAGE, ["privacy"], { language: "en" });
-  assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/legal/privacy", via: "known_address" } });
+  assert.deepEqual(found, { privacy: { url: "https://studio.tripo3d.ai/policies/privacy-policy", via: "known_address" } });
   const confirmations = s.calls.docs.filter((url) => /privacy-\d$/.test(url));
   assert.ok(confirmations.length <= 2, String(confirmations.length));
-  assert.ok(s.calls.docs.length - confirmations.length <= 4);
+  assert.equal(s.calls.docs.length - confirmations.length, MAX_DISCOVERY_PROBES_PER_KIND);
 });
 
 // Ruling R-FR2: a shop or blog on a hosting platform the public suffix list
@@ -225,6 +423,21 @@ test("on a shared hosting platform the platform's own home page is never the mai
   // wixsite.com and blogspot.com are suffixes already: their sites' own
   // address is the registrable domain.
   assert.deepEqual(discoveryCandidates("https://someone.blogspot.com/post", {}).homes, ["https://someone.blogspot.com/", "https://www.someone.blogspot.com/"]);
+});
+
+test("on a shared hosting platform no address is probed beyond the shop's own origin", async () => {
+  const page = "https://myshop.cafe24.com/ko/product/1";
+  const { addresses, localeHomes } = discoveryCandidates(page, { language: "ko" });
+  assert.deepEqual(localeHomes, ["https://myshop.cafe24.com/ko/"]);
+  assert.equal(addresses.privacy[0], "https://myshop.cafe24.com/member/privacy.html");
+  const s = stubs({ pages: { "https://myshop.cafe24.com/": redirected() } });
+  assert.deepEqual(await createDocumentDiscovery(s).discover(page, ["privacy", "terms"], { language: "ko" }), {
+    found: {},
+    complete: true
+  });
+  assert.deepEqual(s.calls.html, ["https://myshop.cafe24.com/", "https://myshop.cafe24.com/ko/"]);
+  assert.equal(s.calls.docs.length, 2 * MAX_DISCOVERY_PROBES_PER_KIND);
+  for (const url of [...s.calls.html, ...s.calls.docs]) assert.equal(new URL(url).host, "myshop.cafe24.com", url);
 });
 
 test("a search past its deadline stops asking, answers what it found, and is not remembered", async () => {
