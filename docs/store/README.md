@@ -103,6 +103,7 @@ The last paragraph points site operators to the paid self-serve audit. It is the
 | `storage` | Stores settings, saved policy snapshots and short-lived observation state locally in the browser. |
 | `alarms` | Schedules the periodic check (at most every 6 hours per URL) of policies the user saved, and expires stale observation state. |
 | `notifications` | Tells the user when a saved policy has changed. |
+| `contentSettings` (optional) | Requested only when the user presses "Block ad companies' cookies on this site" in the popup, never at install. It sets cookie-blocking rules for the ad-company domains observed on that site, scoped to that site only (for example cookies of `criteo.net` while on `shop.example`), and clears them when the user undoes the block. It does not change any other site setting or the user's global cookie choice, and requests themselves are not blocked. |
 | Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits. When the popup opens, the site's own privacy policy and terms pages (found on the page the user is viewing) are fetched only from the page's own domain or a listed sister domain (for example pstatic.net for naver.com), and policies the user chose to watch are fetched from the address they saved; all over https and without cookies or credentials. No other host is contacted automatically: a policy link to another site is only opened by the user. |
 
 **Remote code:** No, I am not using remote code. All JavaScript ships in the package.

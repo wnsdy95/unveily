@@ -64,6 +64,9 @@ import { createMascotImageSource } from "./mascotImages.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
 import { createDocumentDiscovery } from "./documentDiscovery.js";
+import { adCookieDomains } from "./behavior.js";
+import { cookieBlockSite, createCookieBlocks } from "./cookieBlocks.js";
+import { loadCustomVendorRules } from "./customRulesStorage.js";
 
 const MAX_REQUESTS_PER_TAB = 300;
 const MAX_COOKIES_PER_TAB = 120;
@@ -135,6 +138,15 @@ const siteDocumentDiscovery = createDocumentDiscovery({
   fetchHtml: async (url) => (await fetchPolicyDocument(url, { reportRedirects: true })).text,
   // Same cache, same-family check and page check as FETCH_SITE_DOCUMENT.
   fetchDocument: (url, context) => siteDocuments.fetch(context.tabId, context.documentId, url)
+});
+// The ad companies' cookies blocked on the sites the user chose (design
+// 2026-12-06 §4). chrome.contentSettings exists only once the optional
+// permission is granted, so it is read at every use; the permission events
+// are listened to from here, the worker's top level.
+const cookieBlocks = createCookieBlocks({
+  contentSettings: () => chrome.contentSettings,
+  storage: chrome.storage.local,
+  permissions: chrome.permissions
 });
 const RISK_LEVELS = new Set(["unknown", "analyzing", "low", "medium", "high"]);
 let persistTimer = null;
@@ -2786,6 +2798,22 @@ async function syncTabObservation(tabId) {
   return syncTabObservationFromContext(tabId, context);
 }
 
+// Spec §4: the requests this worker observed for the tab's current top
+// document, the same ones GET_NETWORK_ACTIVITY hands the popup; null when
+// the tab has moved on from `documentId`. Nothing the popup sends is used.
+async function observedRequestsForDocument(tabId, documentId) {
+  const context = await getCurrentTabFrameContext(tabId);
+  const pageUrl = context?.tab?.url || "";
+  if (!context || context.documentId !== documentId || !/^https?:\/\//i.test(pageUrl)) return null;
+  const tab = syncTabObservationFromContext(tabId, context);
+  const session = tab ? getLiveTabSession(tabId) : null;
+  return { pageUrl, requests: session ? tabRequests.get(tabId) || [] : [] };
+}
+
+function cookieBlockStorageUnavailable() {
+  return { ok: false, code: "STORAGE_ISOLATION_UNAVAILABLE", error: "Trusted local storage is unavailable" };
+}
+
 async function refreshCurrentCookies(tabId, tab) {
   const expectedSession = getLiveTabSession(tabId);
   if (!expectedSession) return;
@@ -3107,6 +3135,38 @@ async function handleRuntimeMessage(message, sender, validation) {
     const after = await getCurrentTabDocument(tabId).catch(() => null);
     if (!after || after.documentId !== message.documentId) return { ok: false, code: "STALE_PAGE" };
     return { ok: true, found };
+  }
+
+  if (message?.type === "BLOCK_AD_COOKIES") {
+    const page = await observedRequestsForDocument(validation.tabId, message.documentId);
+    if (!page) return { ok: false, code: "STALE_PAGE" };
+    if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+    if (!(await cookieBlocks.hasPermission())) return { ok: false, code: "NO_PERMISSION" };
+    const site = cookieBlockSite(page.pageUrl);
+    const domains = site
+      ? adCookieDomains({
+          pageUrl: page.pageUrl,
+          requests: page.requests,
+          customVendorRules: await loadCustomVendorRules().catch(() => [])
+        })
+      : [];
+    if (domains.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
+    return cookieBlocks.block(site, domains, "button");
+  }
+
+  if (message?.type === "GET_COOKIE_BLOCK_STATE") {
+    const current = await getCurrentTabDocument(validation.tabId).catch(() => null);
+    const pageUrl = current?.tab?.url || "";
+    if (!current || current.documentId !== message.documentId || !/^https?:\/\//i.test(pageUrl)) {
+      return { ok: false, code: "STALE_PAGE" };
+    }
+    if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+    return { ok: true, ...(await cookieBlocks.stateFor(cookieBlockSite(pageUrl))) };
+  }
+
+  if (message?.type === "UNBLOCK_AD_COOKIES") {
+    if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+    return cookieBlocks.unblock(message.site);
   }
 
   if (message?.type === "PAGE_RISK_SCAN") {

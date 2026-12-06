@@ -105,7 +105,7 @@ test("the store listing describes the new flow in both languages and keeps the o
   assert.match(storeGuide, /사이트를 운영하신다면/);
   assert.match(storeGuide, /Release checklist/);
   assert.match(storeGuide, /gh api markdown/);
-  for (const permission of manifest.permissions) {
+  for (const permission of [...manifest.permissions, ...(manifest.optional_permissions || [])]) {
     assert.ok(storeGuide.includes(`\`${permission}\``), `store guide justifies ${permission}`);
   }
 });

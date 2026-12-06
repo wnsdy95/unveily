@@ -219,7 +219,9 @@ function buildActions(areas, behavior, overallLevel) {
   const actions = [];
   const hasAds = (behavior?.facts?.adVendors || []).length > 0;
   if (hasAds && behavior.consent?.present && behavior.consent.choice === "none") actions.push({ id: "reject_in_banner", params: {} });
-  if (hasAds) actions.push({ id: "block_third_party_cookies", params: {} });
+  // Spec §4: the ad companies' cookies are blocked on this site itself, never
+  // through a browser-wide setting that breaks logins everywhere.
+  if (hasAds) actions.push({ id: "block_ad_cookies", params: {} });
   const policy = areas[1];
   if (policy.state === "ready" && policy.findings.some((f) => f.id === "behavioral_ads")) {
     actions.push({ id: "turn_off_personalized_ads", params: {} });

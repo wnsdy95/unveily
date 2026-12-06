@@ -772,6 +772,52 @@ blockquote {
   font-weight: 700;
 }
 
+/* The ad-cookie action: a button on this site, then what is blocked and an
+   undo. It never stops the requests themselves (spec §4). */
+
+.action-button {
+  min-height: 30px;
+  border: 1px solid #c3ccda;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 4px 10px;
+  color: #253346;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  text-align: left;
+}
+
+.action-button:hover:not(:disabled) {
+  background: var(--unknown-tint);
+}
+
+.action-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.action-button:disabled,
+.action-link:disabled {
+  opacity: 0.6;
+}
+
+.action-note {
+  margin-top: 4px;
+  color: #476072;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.action-note.is-error {
+  color: #b42318;
+}
+
 /* Pasted text. */
 
 .paste-panel {

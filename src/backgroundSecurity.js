@@ -1,3 +1,5 @@
+import { isBlockableDomain } from "./cookieBlocks.js";
+
 const DEFAULT_MAX_FIELD_KEYS = 24;
 const DEFAULT_MAX_FIELD_KEY_LENGTH = 48;
 const DEFAULT_MAX_PATH_SEGMENTS = 3;
@@ -25,7 +27,10 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "CHECK_SAVED_POLICIES_NOW",
   "FETCH_SITE_DOCUMENT",
   "DISCOVER_SITE_DOCUMENTS",
-  "GET_MASCOT_IMAGE"
+  "GET_MASCOT_IMAGE",
+  "BLOCK_AD_COOKIES",
+  "UNBLOCK_AD_COOKIES",
+  "GET_COOKIE_BLOCK_STATE"
 ]);
 
 const POPUP_MESSAGE_TYPES = new Set([
@@ -38,7 +43,10 @@ const POPUP_MESSAGE_TYPES = new Set([
   "SET_RISK_INDICATOR",
   "CHECK_SAVED_POLICIES_NOW",
   "FETCH_SITE_DOCUMENT",
-  "DISCOVER_SITE_DOCUMENTS"
+  "DISCOVER_SITE_DOCUMENTS",
+  "BLOCK_AD_COOKIES",
+  "UNBLOCK_AD_COOKIES",
+  "GET_COOKIE_BLOCK_STATE"
 ]);
 
 const CONTENT_MESSAGE_TYPES = new Set([
@@ -1032,7 +1040,8 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
     const tablessMessage = [
       "CHECK_SAVED_POLICIES_NOW",
       "GET_COMPANION_OVERLAY_PREFERENCE",
-      "SET_COMPANION_OVERLAY_PREFERENCE"
+      "SET_COMPANION_OVERLAY_PREFERENCE",
+      "UNBLOCK_AD_COOKIES"
     ].includes(message.type);
     // The settings page is opened in a tab, so Chrome reports a tab for it as
     // it does for a content script; its address (one of this extension's own
@@ -1150,6 +1159,32 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         !validLanguage
       ) {
         return { ok: false, error: "Invalid site document discovery request" };
+      }
+    }
+    if (message.type === "BLOCK_AD_COOKIES" || message.type === "GET_COOKIE_BLOCK_STATE") {
+      // Spec §4: the worker blocks the ad companies it saw on the tab's
+      // current page, so the popup names only that page, never a domain.
+      const validDocumentId =
+        typeof message.documentId === "string" &&
+        message.documentId.length > 0 &&
+        message.documentId.length <= 128;
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !hasExactKeys(message, ["type", "tabId", "documentId"]) ||
+        !validDocumentId
+      ) {
+        return { ok: false, error: "Invalid cookie block request" };
+      }
+    }
+    if (message.type === "UNBLOCK_AD_COOKIES") {
+      // The popup and the settings page undo one site, named by its
+      // registrable domain (ruling R-P3).
+      if (
+        !isTrustedExtensionPageSender(sender, runtimeId) ||
+        !hasExactKeys(message, ["type", "site"]) ||
+        !isBlockableDomain(message.site)
+      ) {
+        return { ok: false, error: "Invalid cookie unblock request" };
       }
     }
     if (message.type === "SET_RISK_INDICATOR") {

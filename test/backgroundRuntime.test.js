@@ -92,6 +92,10 @@ function createChromeMock(options = {}) {
       await localSetHook?.(structuredClone(values));
       Object.assign(localData, values);
       for (const waiter of Array.from(localDataWaiters)) waiter();
+    },
+    async remove(keys) {
+      for (const key of [].concat(keys)) delete localData[key];
+      for (const waiter of Array.from(localDataWaiters)) waiter();
     }
   };
   const sessionStorage = {
@@ -179,6 +183,15 @@ function createChromeMock(options = {}) {
       local: localStorage,
       session: sessionStorage,
       onChanged: eventChannel()
+    },
+    // Optional permissions (spec §4): chrome.contentSettings stays undefined
+    // until a test grants it.
+    permissions: {
+      onAdded: eventChannel(),
+      onRemoved: eventChannel(),
+      async contains(details) {
+        return Boolean(chrome.contentSettings) && details?.permissions?.every((name) => name === "contentSettings");
+      }
     },
     alarms: {
       create() {},
@@ -2448,6 +2461,97 @@ async function trackedPageVisitFlow({ mock, onMessage }, tabId, { url: pageUrl, 
   assert.doesNotMatch(activity.requests.map((request) => request.url).join(" "), secret);
   return activity;
 }
+
+// Spec §4 through the real listener, gate and tab context: the worker blocks
+// the ad companies it saw on the tab's page, for that page's site only.
+test("the worker blocks the ad companies it saw on a tab's page for that site, and the settings page can undo it", async () => {
+  const shared = await sharedBackground();
+  const { mock, onMessage } = shared;
+  const tabId = 61;
+  const documentId = `document-tracked-${tabId}`;
+  await trackedPageVisitFlow(shared, tabId, { url: "https://shop.example.com/products/shoes", secret: /(?!)/ });
+  const ask = (type, extra = {}) => sendRuntimeMessage(onMessage, { type, tabId, documentId, ...extra });
+  const calls = [];
+  const contentSettings = {
+    cookies: {
+      async set(details) {
+        calls.push(["set", details]);
+      },
+      async clear(details) {
+        calls.push(["clear", details]);
+      }
+    }
+  };
+  const fromSettings = (message) =>
+    sendRuntimeMessageFromSender(onMessage, message, {
+      id: "runtime-test-extension",
+      frameId: 0,
+      tab: { id: 98 },
+      url: "chrome-extension://runtime-test-extension/src/options.html"
+    });
+  try {
+    // Before the click grants it, Chrome has no content-settings API.
+    delete mock.chrome.contentSettings;
+    assert.deepEqual(await ask("GET_COOKIE_BLOCK_STATE"), { ok: true, site: "example.com", domains: [], via: null, permission: false });
+    assert.deepEqual(await ask("BLOCK_AD_COOKIES"), { ok: false, code: "NO_PERMISSION" });
+    assert.deepEqual(await ask("BLOCK_AD_COOKIES", { documentId: "document-earlier" }), { ok: false, code: "STALE_PAGE" });
+    assert.deepEqual(await ask("GET_COOKIE_BLOCK_STATE", { documentId: "document-earlier" }), { ok: false, code: "STALE_PAGE" });
+
+    mock.chrome.contentSettings = contentSettings;
+    for (const listener of mock.chrome.permissions.onAdded.listeners) listener({ permissions: ["contentSettings"], origins: [] });
+    assert.deepEqual(await ask("BLOCK_AD_COOKIES"), { ok: true, site: "example.com", domains: ["facebook.net"] });
+    // Google Analytics is not an ad company; Meta's pixel is.
+    assert.deepEqual(calls.filter(([method]) => method === "set").at(-1), [
+      "set",
+      { primaryPattern: "*://*.facebook.net/*", secondaryPattern: "*://*.example.com/*", setting: "block" }
+    ]);
+    assert.deepEqual(mock.localData.cookieBlockRules.sites["example.com"].domains, ["facebook.net"]);
+    assert.equal(mock.localData.cookieBlockRules.sites["example.com"].via, "button");
+    assert.deepEqual(await ask("GET_COOKIE_BLOCK_STATE"), {
+      ok: true,
+      site: "example.com",
+      domains: ["facebook.net"],
+      via: "button",
+      permission: true
+    });
+
+    // Neither the page's content script nor a page claiming domains may ask.
+    const contentSender = {
+      id: "runtime-test-extension",
+      tab: { id: tabId, url: mock.tabs.get(tabId).url },
+      frameId: 0,
+      documentId,
+      documentLifecycle: "active",
+      url: mock.tabs.get(tabId).url
+    };
+    for (const message of [
+      { type: "BLOCK_AD_COOKIES", tabId, documentId },
+      { type: "UNBLOCK_AD_COOKIES", site: "example.com" }
+    ]) {
+      assert.equal(sendUnkeptRuntimeMessage(onMessage, message, contentSender).response.ok, false, message.type);
+    }
+    assert.equal(sendUnkeptRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId, documentId, domains: ["google.com"] }, {
+      id: "runtime-test-extension",
+      url: "chrome-extension://runtime-test-extension/src/popup.html"
+    }).response.ok, false);
+
+    // The settings page undoes it: every rule is cleared, the rest re-applied.
+    calls.length = 0;
+    assert.deepEqual(await fromSettings({ type: "UNBLOCK_AD_COOKIES", site: "example.com" }), { ok: true });
+    assert.deepEqual(calls, [["clear", {}]]);
+    assert.deepEqual(mock.localData.cookieBlockRules, { sites: {} });
+
+    // Removing the permission in Chrome forgets every blocked site.
+    assert.equal((await ask("BLOCK_AD_COOKIES")).ok, true);
+    delete mock.chrome.contentSettings;
+    for (const listener of mock.chrome.permissions.onRemoved.listeners) listener({ permissions: ["contentSettings"], origins: [] });
+    await mock.waitForLocalData((localData) => !("cookieBlockRules" in localData));
+    assert.deepEqual(await ask("GET_COOKIE_BLOCK_STATE"), { ok: true, site: "example.com", domains: [], via: null, permission: false });
+  } finally {
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+  }
+});
 
 test("a watched tab follows its page: iframes count once committed, a new route starts afresh, and an idle record expires", async () => {
   await pageFollowingFlow(await sharedBackground(), 13);

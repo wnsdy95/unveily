@@ -24,11 +24,19 @@ const BEHAVIOR_FINDING_IDS = new Set([
 const VENDOR_HEADLINE_IDS = new Set(["ads_before_choice_optin", "many_ad_vendors", "ad_vendors", "session_replay"]);
 const ACTION_IDS = new Set([
   "reject_in_banner",
-  "block_third_party_cookies",
+  "block_ad_cookies",
   "turn_off_personalized_ads",
   "read_terms_clause",
   "nothing_needed"
 ]);
+// What the ad-cookie action says after a press that blocked nothing (design
+// 2026-12-06 §4). Keys are written out so the language tests find every one.
+const COOKIE_BLOCK_NOTICES = Object.freeze({
+  needs_permission: { key: "cookieBlockNeedsPermission", error: true },
+  nothing: { key: "cookieBlockNothing", error: false },
+  failed: { key: "cookieBlockFailed", error: true },
+  undo_failed: { key: "cookieBlockUndoFailed", error: true }
+});
 const JURISDICTIONS = new Set(["optin", "kr", "other"]);
 const UNREADABLE_REASONS = new Set(["REDIRECTED", "OTHER_SITE", "TOO_LITTLE_TEXT", "NOT_POLICY"]);
 // Only a failed load is worth trying again; a redirect, another site or a page that is not
@@ -481,6 +489,9 @@ export function renderConsentChoices(state, { t } = {}) {
     body = `<div class="consent-options"><button type="button" class="consent-option consent-settings" data-action="open-cookie-settings" data-cookie-settings="${escapeHtml(linkId)}"${disabled}><span class="consent-option-kind">${escapeHtml(t("consentSettingsLink"))}</span></button></div>`;
   } else {
     body = `<p class="consent-note">${escapeHtml(t(["none", "unknown"].includes(current) ? "consentNoChoiceScreen" : "consentNoChoiceNow"))}</p>`;
+    // Ruling R-P1: no choice to make here, but the ad companies' cookies can
+    // be blocked with the action below.
+    if (state.adCookieHint === true) body += `<p class="consent-note">${escapeHtml(t("consentNoChoiceAdCookies"))}</p>`;
   }
   return `<section class="consent-choices">
     <h3 class="details-title">${escapeHtml(t("consentChoicesTitle"))}</h3>
@@ -574,11 +585,33 @@ function describeArea(area, { t, tA }) {
   };
 }
 
-export function renderActions(verdict, { t } = {}) {
+// The ad-cookie action (spec §4): a button that blocks the ad companies'
+// cookies on this site, or, once blocked, what is blocked and an undo.
+// `state` comes from popup.js: { blocked, companies, busy, notice }.
+function cookieBlockAction(state, t) {
+  const disabled = state?.busy === true ? " disabled" : "";
+  const known = Object.hasOwn(COOKIE_BLOCK_NOTICES, state?.notice) ? COOKIE_BLOCK_NOTICES[state.notice] : null;
+  const notice = known
+    ? `<p class="action-note${known.error ? " is-error" : ""}" role="status">${escapeHtml(t(known.key))}</p>`
+    : "";
+  if (state?.blocked === true) {
+    const companies = Number.isInteger(state.companies) && state.companies > 0 ? state.companies : 1;
+    return `<li class="action-cookie-block is-blocked"><span class="action-text">${escapeHtml(t("cookieBlockActive", [String(companies)]))}</span> · <button type="button" class="action-link" data-action="unblock-ad-cookies"${disabled}>${escapeHtml(t("cookieBlockUndo"))}</button>${notice}</li>`;
+  }
+  return `<li class="action-cookie-block"><button type="button" class="action-button" data-action="block-ad-cookies"${disabled}>${escapeHtml(t("verdictAction_block_ad_cookies"))}</button>${notice}</li>`;
+}
+
+export function renderActions(verdict, { t, cookieBlock = null } = {}) {
   const actions = (Array.isArray(verdict?.actions) ? verdict.actions : []).filter((action) => ACTION_IDS.has(action?.id));
+  // A blocked site can be undone even on a visit that shows no ad company.
+  if (cookieBlock?.blocked === true && !actions.some((action) => action.id === "block_ad_cookies")) {
+    actions.push({ id: "block_ad_cookies", params: {} });
+  }
   if (actions.length === 0) return "";
+  const item = (action) =>
+    action.id === "block_ad_cookies" ? cookieBlockAction(cookieBlock, t) : `<li>${escapeHtml(t(`verdictAction_${action.id}`))}</li>`;
   return `<h2 class="section-title">${escapeHtml(t("actionsTitle"))}</h2>
-<ul class="action-list">${actions.map((action) => `<li>${escapeHtml(t(`verdictAction_${action.id}`))}</li>`).join("")}</ul>`;
+<ul class="action-list">${actions.map(item).join("")}</ul>`;
 }
 
 function menuButton(action, label, { enabled = true, hint = "", extra = "" } = {}) {

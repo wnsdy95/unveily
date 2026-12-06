@@ -3,6 +3,7 @@
 // vendor is a policy-area question (verdict.js). Inputs are the extension's
 // value-free observations (GET_NETWORK_ACTIVITY and GET_PAGE_TEXT's consent);
 // all strings in them come from websites and are treated as untrusted.
+import { MAX_COOKIE_BLOCK_DOMAINS, isBlockableDomain } from "./cookieBlocks.js";
 import { registrableDomain } from "./publicSuffixRules.js";
 import { siteFamilyOf } from "./siteFamilies.js";
 import { classifyVendorHost } from "./vendorRules.js";
@@ -76,6 +77,30 @@ const ANALYTICS_COMPANION_HOSTS = new Map([
   ["stats.g.doubleclick.net", "Google Analytics"],
   ["nam.veta.naver.com", "Naver Analytics"]
 ]);
+
+// Spec §4: domains whose cookies are never blocked, ad company or not. They
+// carry logins, payments, captchas and CDNs that sites need to work.
+export const PROTECTED_COOKIE_DOMAINS = Object.freeze([
+  "google.com",
+  "gstatic.com",
+  "recaptcha.net",
+  "hcaptcha.com",
+  "apple.com",
+  "microsoft.com",
+  "live.com",
+  "kakao.com",
+  "naver.com",
+  "kakaopay.com",
+  "payco.com",
+  "paypal.com",
+  "stripe.com",
+  "tosspayments.com",
+  "inicis.com",
+  "nicepay.co.kr",
+  "kcp.co.kr",
+  "cloudflare.com"
+]);
+const PROTECTED_COOKIE_DOMAIN_SET = new Set(PROTECTED_COOKIE_DOMAINS);
 
 // First labels of cookie-sync endpoints (cm.<exchange>, sync.<exchange>, ...).
 // Only consulted for hosts no vendor rule knows.
@@ -400,7 +425,9 @@ function timingAgainstChoice(at, choice) {
   return "unclear";
 }
 
-function createClassifier(pageFamily, customRules) {
+// `analyticsCompanions: false` judges an analytics tag's own endpoint by its
+// domain, as the ad vendor rule names it (for cookies, see adCookieDomains).
+function createClassifier(pageFamily, customRules, { analyticsCompanions = true } = {}) {
   const cache = new Map();
   return function classify(host, url = "") {
     const cached = cache.get(host);
@@ -411,7 +438,7 @@ function createClassifier(pageFamily, customRules) {
       bucket = { kind: "first_party" };
     } else if (cmp) {
       bucket = { kind: "other", cmp };
-    } else if (ANALYTICS_COMPANION_HOSTS.has(host)) {
+    } else if (analyticsCompanions && ANALYTICS_COMPANION_HOSTS.has(host)) {
       bucket = { kind: "analytics", vendor: ANALYTICS_COMPANION_HOSTS.get(host) };
     } else {
       let vendor = classifyVendorHost(host, customRules);
@@ -469,6 +496,44 @@ function isEarlierConsentRecord(cookie, bucket) {
     cookie.changedThisSession !== true &&
     cookieSetTimes(cookie).length === 0
   );
+}
+
+// Spec §4: the registrable domains of the ad companies a page contacted, in
+// the order first seen, whose cookies the user may block on this site. The
+// same classification as analyzeBehavior's ad vendors, apart from analytics
+// companions: a cookie belongs to its domain, and Google Analytics' Google
+// signals endpoint (stats.g.doubleclick.net) is on DoubleClick's ad domain.
+// Never the page's own site family nor a protected domain; at most 16.
+export function adCookieDomains({ pageUrl, requests = [], customVendorRules = [] } = {}) {
+  const pageFamily = familyOfHost(pageParts(pageUrl).host);
+  if (!pageFamily) return [];
+  const customRules = Array.isArray(customVendorRules) ? customVendorRules.slice(0, MAX_CUSTOM_RULES) : [];
+  const classify = createClassifier(pageFamily, customRules, { analyticsCompanions: false });
+  const domains = [];
+  for (const request of Array.isArray(requests) ? requests.slice(0, MAX_REQUESTS) : []) {
+    if (domains.length >= MAX_COOKIE_BLOCK_DOMAINS) break;
+    if (!request || typeof request !== "object") continue;
+    const host = normalizeHost(request.host) || hostFromUrl(request.url);
+    if (!host || classify(host, text(request.url, MAX_URL_CHARS)).kind !== "ad") continue;
+    const domain = siteOfHost(host);
+    if (isBlockableDomain(domain) && !PROTECTED_COOKIE_DOMAIN_SET.has(domain) && !domains.includes(domain)) {
+      domains.push(domain);
+    }
+  }
+  return domains;
+}
+
+// How many ad companies blocked domains belong to: one vendor's domains
+// (facebook.com and facebook.net) count once, a domain no rule knows alone.
+export function adCookieCompanyCount(domains, customVendorRules = []) {
+  const customRules = Array.isArray(customVendorRules) ? customVendorRules.slice(0, MAX_CUSTOM_RULES) : [];
+  const companies = new Set();
+  for (const domain of Array.isArray(domains) ? domains.slice(0, MAX_COOKIE_BLOCK_DOMAINS) : []) {
+    if (!isBlockableDomain(domain)) continue;
+    const { vendor } = classifyVendorHost(domain, customRules);
+    companies.add(vendor === "Unknown" ? `domain:${domain}` : `vendor:${vendor}`);
+  }
+  return companies.size;
 }
 
 export function analyzeBehavior({

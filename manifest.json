@@ -17,6 +17,7 @@
     }
   },
   "permissions": ["activeTab", "scripting", "webRequest", "webNavigation", "cookies", "storage", "alarms", "notifications"],
+  "optional_permissions": ["contentSettings"],
   "options_page": "src/options.html",
   "host_permissions": ["http://*/*", "https://*/*"],
   "background": {

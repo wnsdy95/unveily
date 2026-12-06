@@ -48,3 +48,12 @@ test("registers the opt-in companion overlay without retaining side-panel author
   assert.equal(manifest.content_scripts[0].js.at(-1), "src/companionOverlay.js");
   assert.equal(manifest.action.default_popup, "src/popup.html");
 });
+
+// Spec §4: blocking ad cookies needs Chrome's content settings, asked for at
+// the click. Existing users update silently: no required permission is new.
+test("asks for content settings only as an optional permission and keeps the required ones", () => {
+  assert.deepEqual(manifest.optional_permissions, ["contentSettings"]);
+  assert.deepEqual(manifest.permissions, ["activeTab", "scripting", "webRequest", "webNavigation", "cookies", "storage", "alarms", "notifications"]);
+  assert.deepEqual(manifest.host_permissions, ["http://*/*", "https://*/*"]);
+  assert.equal(Object.hasOwn(manifest, "optional_host_permissions"), false);
+});

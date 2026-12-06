@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
+  adCookieCompanyCount,
+  adCookieDomains,
   analyzeBehavior,
   BEHAVIOR_FINDING_IDS,
   CONSENT_FRAMEWORK_HOSTS,
   isConsentFrameworkHost,
+  PROTECTED_COOKIE_DOMAINS,
   siteJurisdiction
 } from "../src/behavior.js";
 import { sanitizeCookieRecord } from "../src/backgroundSecurity.js";
@@ -544,4 +547,108 @@ test("every finding id has plain ko and en title, detail and action text", async
   } finally {
     await setLocalePreference("auto");
   }
+});
+
+// --- Ad-cookie blocking (design 2026-12-06 §4) ------------------------------
+
+test("adCookieDomains names the ad companies' registrable domains in first-seen order, never a protected one or the site's own", () => {
+  const requests = [
+    request("connect.facebook.net"),
+    request({ host: "www.facebook.com", url: "https://www.facebook.com/tr" }),
+    request("static.criteo.net"),
+    request({ host: "www.google.com", url: "https://www.google.com/pagead/:segment" }),
+    // Google Analytics' Google-signals endpoint: an analytics companion for the
+    // verdict, but its cookies are DoubleClick's ad cookies.
+    request("stats.g.doubleclick.net"),
+    request({ host: "shop.example", url: "https://shop.example/static/app.js" }),
+    request("connect.facebook.net")
+  ];
+  assert.deepEqual(adCookieDomains({ pageUrl: "https://shop.example/", requests }), [
+    "facebook.net",
+    "facebook.com",
+    "criteo.net",
+    "doubleclick.net"
+  ]);
+
+  // Logins, payments, captchas and CDNs are never blocked, even when a rule of
+  // the user's own calls them advertising.
+  assert.deepEqual(PROTECTED_COOKIE_DOMAINS, [
+    "google.com", "gstatic.com", "recaptcha.net", "hcaptcha.com", "apple.com", "microsoft.com", "live.com",
+    "kakao.com", "naver.com", "kakaopay.com", "payco.com", "paypal.com", "stripe.com", "tosspayments.com",
+    "inicis.com", "nicepay.co.kr", "kcp.co.kr", "cloudflare.com"
+  ]);
+  const everyAd = [{ vendor: "Everything", patterns: PROTECTED_COOKIE_DOMAINS, category: "advertising" }];
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [...PROTECTED_COOKIE_DOMAINS.map((domain) => request(`ads.${domain}`)), request("bc.ds.kakao.com"), request("veta.naver.com")],
+      customVendorRules: everyAd
+    }),
+    []
+  );
+
+  // The page's own site family is the site talking to itself.
+  const ownAds = [{ vendor: "Coupang Ads", patterns: ["coupangcdn.com", "coupang.com"], category: "advertising" }];
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://www.coupang.com/vp/products/1",
+      requests: [request("ads.coupangcdn.com"), request("www.coupang.com"), request("ad.daum.net")],
+      customVendorRules: ownAds
+    }),
+    ["daum.net"]
+  );
+  // The user's own rules add ad companies.
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [request("pixel.adnetwork.example.com")],
+      customVendorRules: [{ vendor: "Ad Network", patterns: ["adnetwork.example.com"], category: "advertising" }]
+    }),
+    ["example.com"]
+  );
+  // Analytics, replay and unknown hosts are not ad companies.
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [request("www.google-analytics.com"), request("static.hotjar.com"), request("cdn.unknown-host.example.org")]
+    }),
+    []
+  );
+});
+
+test("adCookieDomains keeps at most 16 domains and ignores hosts that cannot be a cookie rule", () => {
+  // Cookie-sync endpoints (cm.<exchange>) no vendor rule knows count as ad companies.
+  const requests = Array.from({ length: 24 }, (_, index) => request(`cm.exchange${index}.com`));
+  const domains = adCookieDomains({ pageUrl: "https://shop.example/", requests });
+  assert.equal(domains.length, 16);
+  assert.deepEqual(domains.slice(0, 2), ["exchange0.com", "exchange1.com"]);
+
+  const custom = [{ vendor: "Odd", patterns: ["203.0.113.9"], category: "advertising" }];
+  assert.deepEqual(
+    adCookieDomains({
+      pageUrl: "https://shop.example/",
+      requests: [request("203.0.113.9"), request({ host: "", url: "not a url" }), null, "connect.facebook.net", { host: 42 }],
+      customVendorRules: custom
+    }),
+    []
+  );
+  for (const pageUrl of ["", "not a url", undefined]) {
+    assert.deepEqual(adCookieDomains({ pageUrl, requests: [request("connect.facebook.net")] }), [], String(pageUrl));
+  }
+  assert.deepEqual(adCookieDomains({ pageUrl: "https://shop.example/", requests: "connect.facebook.net" }), []);
+  assert.deepEqual(adCookieDomains(), []);
+});
+
+test("adCookieCompanyCount counts one company for each vendor, whatever its domains", () => {
+  assert.equal(adCookieCompanyCount(["facebook.net", "facebook.com", "criteo.net", "doubleclick.net", "googlesyndication.com"]), 3);
+  // Domains no rule knows count one each.
+  assert.equal(adCookieCompanyCount(["exchange0.com", "exchange1.com", "criteo.com"]), 3);
+  assert.equal(
+    adCookieCompanyCount(["adnetwork.example.com", "adnetwork-cdn.example.net"], [
+      { vendor: "Ad Network", patterns: ["adnetwork.example.com", "adnetwork-cdn.example.net"], category: "advertising" }
+    ]),
+    1
+  );
+  assert.equal(adCookieCompanyCount([]), 0);
+  assert.equal(adCookieCompanyCount("facebook.net"), 0);
 });

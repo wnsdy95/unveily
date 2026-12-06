@@ -1300,6 +1300,76 @@ test("site-document discovery requests come only from extension pages with an ex
   }
 });
 
+// Spec §4: the worker reads the tab's own observed requests, so the popup
+// sends no domain list; undoing a site is also open to the settings page (R-P3).
+test("ad-cookie block requests come only from extension pages with an exact shape", () => {
+  const runtimeId = "extension-id";
+  const popupSender = { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` };
+  const settingsSender = { id: runtimeId, frameId: 0, tab: { id: 12 }, url: `chrome-extension://${runtimeId}/src/options.html` };
+  const contentSender = {
+    id: runtimeId,
+    frameId: 0,
+    tab: { id: 9, url: "https://www.example.com/" },
+    documentId: "current-document",
+    documentLifecycle: "active",
+    url: "https://www.example.com/"
+  };
+  const otherSenders = [
+    contentSender,
+    { id: runtimeId },
+    { id: runtimeId, url: "https://www.example.com/popup.html" },
+    { id: "other-extension", url: "chrome-extension://other-extension/src/popup.html" }
+  ];
+
+  for (const type of ["BLOCK_AD_COOKIES", "GET_COOKIE_BLOCK_STATE"]) {
+    const request = { type, tabId: 9, documentId: "current-document" };
+    assert.deepEqual(validateRuntimeMessage(request, popupSender, runtimeId), {
+      ok: true,
+      type,
+      source: "extension-page",
+      tabId: 9
+    });
+    for (const sender of [...otherSenders, settingsSender]) {
+      assert.equal(validateRuntimeMessage(request, sender, runtimeId).ok, false, `${type} from ${sender.url}`);
+    }
+    for (const invalid of [
+      { ...request, domains: ["criteo.net"] },
+      { ...request, site: "example.com" },
+      { ...request, url: "https://www.example.com/" },
+      { ...request, tabId: -1 },
+      { ...request, tabId: "9" },
+      { ...request, documentId: "" },
+      { ...request, documentId: 7 },
+      { ...request, documentId: "x".repeat(129) },
+      { type, tabId: 9 }
+    ]) {
+      assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+    }
+  }
+
+  const undo = { type: "UNBLOCK_AD_COOKIES", site: "example.com" };
+  for (const sender of [popupSender, settingsSender]) {
+    assert.equal(validateRuntimeMessage(undo, sender, runtimeId).ok, true, sender.url);
+  }
+  for (const sender of otherSenders) {
+    assert.equal(validateRuntimeMessage(undo, sender, runtimeId).ok, false, `undo from ${sender.url}`);
+  }
+  for (const invalid of [
+    { ...undo, tabId: 9 },
+    { ...undo, domains: ["criteo.net"] },
+    { ...undo, site: "" },
+    { ...undo, site: "*.example.com" },
+    { ...undo, site: "localhost" },
+    { ...undo, site: 42 },
+    { ...undo, site: `${"a".repeat(250)}.com` },
+    { type: "UNBLOCK_AD_COOKIES" }
+  ]) {
+    assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
+  }
+  // The settings page lists blocked sites through Task 6's own message, not these.
+  assert.equal(validateRuntimeMessage({ type: "LIST_COOKIE_BLOCKS" }, settingsSender, runtimeId).ok, false);
+});
+
 function redirectedResponse(finalUrl, body = "<main>Privacy policy</main>", headers = {}) {
   const response = new Response(body, {
     status: 200,

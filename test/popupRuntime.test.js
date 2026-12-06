@@ -163,7 +163,13 @@ async function startPopup({
   // The page's own globals, for functions the popup runs in the page world.
   pageWorld = {},
   // Delays the popup schedules on window are kept for the test to run.
-  manualTimers = false
+  manualTimers = false,
+  // chrome.permissions.request's answer, and the worker's ad-cookie messages.
+  permissionRequest = () => false,
+  cookieBlockMessage = (message) =>
+    message.type === "GET_COOKIE_BLOCK_STATE"
+      ? { ok: true, site: "example.com", domains: [], via: null, permission: false }
+      : { ok: false, code: "NO_PERMISSION" }
 } = {}) {
   const elements = new Map();
   const element = (id) => {
@@ -173,7 +179,7 @@ async function startPopup({
   const titleElement = new FakeElement("title");
   titleElement.dataset.i18n = "appName";
   const documentListeners = new Map();
-  const state = { messages: [], tabMessages: [], pageWorldCalls: [], timers: [], createdTabs: [], fetches: [], openedOptions: 0, downloads: [] };
+  const state = { messages: [], tabMessages: [], pageWorldCalls: [], timers: [], createdTabs: [], fetches: [], openedOptions: 0, downloads: [], permissionRequests: [] };
   const tab = { id: 7, windowId: 1, url: page.url || PAGE_URL, title: page.title || "Example Shop", status: "complete" };
   const pageResponse = {
     title: tab.title,
@@ -257,6 +263,10 @@ async function startPopup({
             return { ok: true, enabled: false };
           case "CLEAR_NETWORK_ACTIVITY":
             return clearNetwork(message);
+          case "BLOCK_AD_COOKIES":
+          case "UNBLOCK_AD_COOKIES":
+          case "GET_COOKIE_BLOCK_STATE":
+            return structuredClone(await cookieBlockMessage(message));
           default:
             return { ok: true };
         }
@@ -289,6 +299,14 @@ async function startPopup({
     webNavigation: {
       async getFrame() {
         return { frameId: 0, documentId: "document-7", url: tab.url };
+      }
+    },
+    permissions: {
+      // Chrome shows its prompt only for a request made in the click itself;
+      // each request records how many messages the popup had sent before it.
+      request(details) {
+        state.permissionRequests.push({ details: structuredClone(details), messagesBefore: state.messages.length });
+        return Promise.resolve().then(() => permissionRequest(details));
       }
     },
     scripting: {
@@ -1103,6 +1121,10 @@ test("a site with no choice screen says so, with ad companies seen, and offers n
     assert.match(behaviorText(popup), /광고 회사/, "ad companies were seen");
     assert.equal(consentButtons(popup).length, 0);
     assert.doesNotMatch(areaHtml(popup, "behavior"), /data-consent-(?:option|platform)|data-cookie-settings/);
+    // The block points to the ad-cookie action, which is there to press.
+    assert.match(visibleText(areaHtml(popup, "behavior")), /대신 아래 '할 수 있는 일'에서 이 사이트의 광고 회사 쿠키를 막을 수 있어요/);
+    assert.doesNotMatch(visibleText(areaHtml(popup, "behavior")), /서드파티|브라우저 설정/, "no browser-wide advice next to it");
+    assert.match(popup.element("actions").innerHTML, /data-action="block-ad-cookies"/);
   } finally {
     await setLocalePreference("auto");
   }
@@ -1280,6 +1302,216 @@ test("a Korean banner without a refusal option shows the plain note and keeps th
     await waitUntil(() => areaState(popup, "behavior") === "ready", "the behavior area");
     assert.match(behaviorText(popup), /쿠키 배너에 거절 버튼이 없어요\. 이 사이트의 지역 기준으로는 위반은 아니에요/);
     assert.match(areaHtml(popup, "behavior"), /class="level-pill level-medium"/, "ad companies alone set the level");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// --- Blocking the ad companies' cookies on this site (spec §4) --------------
+
+// Visible text: tags dropped, the entities escapeHtml writes decoded.
+function visibleText(html) {
+  return html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#039;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ");
+}
+
+function actionsText(popup) {
+  return visibleText(popup.element("actions").innerHTML);
+}
+
+function messagesOf(popup, type) {
+  return popup.state.messages.filter((message) => message.type === type);
+}
+
+// The worker's side: blocked domains per site, as GET_COOKIE_BLOCK_STATE tells them.
+function cookieBlockWorker({ blockResponse } = {}) {
+  const worker = { domains: [], permission: false };
+  worker.handle = (message) => {
+    if (message.type === "GET_COOKIE_BLOCK_STATE") {
+      return { ok: true, site: "example.com", domains: worker.domains, via: worker.domains.length ? "button" : null, permission: worker.permission };
+    }
+    if (message.type === "BLOCK_AD_COOKIES") {
+      if (blockResponse) return blockResponse;
+      worker.permission = true;
+      worker.domains = ["facebook.net", "facebook.com", "criteo.net"];
+      return { ok: true, site: "example.com", domains: worker.domains };
+    }
+    if (message.type === "UNBLOCK_AD_COOKIES") {
+      worker.domains = [];
+      return { ok: true };
+    }
+    return { ok: false };
+  };
+  return worker;
+}
+
+test("pressing the ad-cookie action asks for the permission in the click, blocks, and shows the block with an undo", async () => {
+  try {
+    const worker = cookieBlockWorker();
+    const popup = await startPopup({
+      locale: "ko",
+      permissionRequest: () => true,
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the ad-cookie action");
+    assert.match(actionsText(popup), /이 사이트의 광고 회사 쿠키 막기/);
+    assert.doesNotMatch(actionsText(popup), /서드파티|브라우저 설정/);
+    // The popup asks the worker for this page's state on open.
+    assert.deepEqual(messagesOf(popup, "GET_COOKIE_BLOCK_STATE"), [
+      { type: "GET_COOKIE_BLOCK_STATE", tabId: 7, documentId: "document-7" }
+    ]);
+
+    const click = popup.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    // Chrome asks only inside the user's click: the request is made before
+    // anything is awaited, and before the worker is told to block.
+    assert.deepEqual(
+      popup.state.permissionRequests.map((entry) => entry.details),
+      [{ permissions: ["contentSettings"] }]
+    );
+    assert.equal(messagesOf(popup, "BLOCK_AD_COOKIES").length, 0);
+    await click;
+
+    await waitUntil(() => /data-action="unblock-ad-cookies"/.test(popup.element("actions").innerHTML), "the blocked state");
+    // facebook.net and facebook.com are one company (Meta), criteo.net another.
+    assert.match(actionsText(popup), /광고 회사 2곳의 쿠키를 이 사이트에서 막고 있어요 \(요청 자체는 막지 않아요\)/);
+    assert.match(actionsText(popup), /되돌리기/);
+    assert.doesNotMatch(popup.element("actions").innerHTML, /data-action="block-ad-cookies"/);
+    // The popup sends no domain list: the worker uses its own observations.
+    assert.deepEqual(messagesOf(popup, "BLOCK_AD_COOKIES"), [{ type: "BLOCK_AD_COOKIES", tabId: 7, documentId: "document-7" }]);
+    const types = popup.state.messages.map((message) => message.type);
+    assert.ok(types.lastIndexOf("GET_COOKIE_BLOCK_STATE") > types.indexOf("BLOCK_AD_COOKIES"), "the state is read again after blocking");
+    assert.equal(messagesOf(popup, "GET_NETWORK_ACTIVITY").length, 1, "the page is not analysed again");
+
+    await popup.element("actions").dispatch("click", { target: control({ action: "unblock-ad-cookies" }) });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the action back after undo");
+    assert.deepEqual(messagesOf(popup, "UNBLOCK_AD_COOKIES"), [{ type: "UNBLOCK_AD_COOKIES", site: "example.com" }]);
+    assert.equal(messagesOf(popup, "GET_COOKIE_BLOCK_STATE").length, 3);
+    assert.equal(popup.state.permissionRequests.length, 1, "undoing asks for nothing");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a refused permission blocks nothing and says the permission is needed", async () => {
+  try {
+    const worker = cookieBlockWorker();
+    const popup = await startPopup({
+      locale: "ko",
+      permissionRequest: () => false,
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the ad-cookie action");
+    await popup.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    await waitUntil(() => /Chrome 권한을 허용해야 막을 수 있어요/.test(actionsText(popup)), "the permission note");
+    assert.match(popup.element("actions").innerHTML, /class="action-note is-error" role="status"/);
+    assert.equal(messagesOf(popup, "BLOCK_AD_COOKIES").length, 0);
+    assert.match(popup.element("actions").innerHTML, /data-action="block-ad-cookies"(?! disabled)/, "it can be pressed again");
+
+    // A permission prompt that fails counts as refused.
+    const failing = await startPopup({
+      locale: "ko",
+      permissionRequest: () => {
+        throw new Error("prompt failed");
+      },
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(failing.element("actions").innerHTML), "the ad-cookie action");
+    await failing.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    await waitUntil(() => /Chrome 권한을 허용해야 막을 수 있어요/.test(actionsText(failing)), "the permission note");
+    assert.equal(messagesOf(failing, "BLOCK_AD_COOKIES").length, 0);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("without trusted local storage the action asks for no permission and blocks nothing", async () => {
+  try {
+    const worker = cookieBlockWorker();
+    const popup = await startPopup({
+      locale: "ko",
+      storageTrusted: false,
+      permissionRequest: () => true,
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the ad-cookie action");
+    await popup.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    // Without storage the saved language cannot be read: Chrome's (English) is used.
+    await waitUntil(() => /Couldn't block the cookies/.test(actionsText(popup)), "the failure note");
+    assert.equal(popup.state.permissionRequests.length, 0);
+    assert.equal(messagesOf(popup, "GET_COOKIE_BLOCK_STATE").length + messagesOf(popup, "BLOCK_AD_COOKIES").length, 0);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("when the worker finds no ad company to block, or fails, the action says so", async () => {
+  try {
+    for (const [blockResponse, pattern] of [
+      [{ ok: false, code: "NO_AD_COMPANIES" }, /이 사이트에서 막을 광고 회사 쿠키가 없어요/],
+      [{ ok: false, code: "NO_PERMISSION" }, /Chrome 권한을 허용해야 막을 수 있어요/],
+      [{ ok: false, error: "Background request failed" }, /쿠키를 막지 못했어요/]
+    ]) {
+      const worker = cookieBlockWorker({ blockResponse });
+      const popup = await startPopup({
+        locale: "ko",
+        permissionRequest: () => true,
+        cookieBlockMessage: worker.handle,
+        fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+      });
+      await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the ad-cookie action");
+      await popup.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+      await waitUntil(() => pattern.test(actionsText(popup)), String(pattern));
+      assert.doesNotMatch(popup.element("actions").innerHTML, /unblock-ad-cookies/);
+    }
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a site blocked earlier opens with its block and undo, and a stale page is told to reopen", async () => {
+  try {
+    const worker = cookieBlockWorker();
+    worker.domains = ["criteo.net"];
+    worker.permission = true;
+    const popup = await startPopup({
+      locale: "en",
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="unblock-ad-cookies"/.test(popup.element("actions").innerHTML), "the blocked state");
+    assert.match(actionsText(popup), /Blocking cookies from ad companies on this site \(1\)\. The requests themselves aren't blocked\./);
+    assert.doesNotMatch(actionsText(popup), /[가-힣]/);
+
+    worker.handle = (message) => (message.type === "UNBLOCK_AD_COOKIES" ? { ok: false, code: "UNBLOCK_FAILED" } : { ok: true, site: "example.com", domains: ["criteo.net"], via: "button", permission: true });
+    const failing = await startPopup({
+      locale: "en",
+      cookieBlockMessage: (message) => worker.handle(message),
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="unblock-ad-cookies"/.test(failing.element("actions").innerHTML), "the blocked state");
+    await failing.element("actions").dispatch("click", { target: control({ action: "unblock-ad-cookies" }) });
+    await waitUntil(() => /Couldn't undo it/.test(actionsText(failing)), "the undo failure");
+    assert.match(failing.element("actions").innerHTML, /data-action="unblock-ad-cookies"/, "still blocked, still undoable");
+
+    const stale = await startPopup({
+      locale: "en",
+      permissionRequest: () => true,
+      cookieBlockMessage: (message) => (message.type === "BLOCK_AD_COOKIES" ? { ok: false, code: "STALE_PAGE" } : { ok: false, code: "STALE_PAGE" }),
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(stale.element("actions").innerHTML), "the ad-cookie action");
+    await stale.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    await waitUntil(() => /The page changed while unveily was checking it/.test(stale.element("status").textContent), "the page-changed status");
   } finally {
     await setLocalePreference("auto");
   }

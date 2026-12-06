@@ -1,5 +1,5 @@
 import { analyzeObservationDelta, analyzePolicy, analyzerText } from "./analyzer.js";
-import { analyzeBehavior } from "./behavior.js";
+import { adCookieCompanyCount, analyzeBehavior } from "./behavior.js";
 import { buildVerdict, levelScore } from "./verdict.js";
 import {
   renderActions,
@@ -88,6 +88,15 @@ const CONSENT_RECHECK_DELAY_MS = 4_000;
 const COOKIE_SETTINGS_REREAD_DELAY_MS = 800;
 // A page-world call the page never lets finish counts as a failure.
 const PAGE_WORLD_TIMEOUT_MS = 2_000;
+// Spec §4: Chrome's content settings, an optional permission asked for at
+// the click; the worker keeps at most 16 domains a site.
+const CONTENT_SETTINGS_PERMISSION = "contentSettings";
+const MAX_COOKIE_BLOCK_DOMAINS = 16;
+const MAX_COOKIE_BLOCK_DOMAIN_LENGTH = 253;
+const COOKIE_BLOCK_NOTICE_FOR_CODE = Object.freeze({
+  NO_PERMISSION: "needs_permission",
+  NO_AD_COMPANIES: "nothing"
+});
 
 const siteHostEl = document.querySelector("#siteHost");
 const verdictEl = document.querySelector("#verdict");
@@ -198,7 +207,7 @@ function computeSiteAnalysis(inputs) {
   });
   const behaviorArea = verdict.areas.find((area) => area.id === "behavior");
   if (observationOff && behaviorArea) behaviorArea.observationOff = true;
-  const consentChoices = consentChoicesView(inputs.consentChoices, behavior);
+  const consentChoices = consentChoicesView(inputs.consentChoices, behavior, inputs.cookieBlock);
   if (consentChoices && behaviorArea) behaviorArea.consentChoices = consentChoices;
   if (watched && behaviorArea?.state === "ready" && inputs.network.snapshot) {
     const delta = analyzeObservationDelta(inputs.network.snapshot, inputs.network.requests, inputs.network.cookies);
@@ -237,7 +246,7 @@ function renderSite() {
     areasEl.innerHTML = verdict.areas
       .map((area) => renderArea(area, { ...view, expanded: expandedAreas.has(area.id) }))
       .join("");
-    actionsEl.innerHTML = renderActions(verdict, view);
+    actionsEl.innerHTML = renderActions(verdict, { ...view, cookieBlock: cookieBlockView(lastInputs) });
   }
   renderMenu();
   return verdict;
@@ -477,7 +486,7 @@ function readPlatformProbe(result) {
 
 // What the block shows. A platform wins over banner buttons for the kinds it
 // covers; the banner keeps the ones it alone offers (necessary only).
-function consentChoicesView(state, behavior) {
+function consentChoicesView(state, behavior, cookieBlock = null) {
   if (!state) return null;
   const { platform } = state;
   const byKind = new Map(state.options.map((option) => [option.kind, { kind: option.kind, optionId: option.id, label: option.label }]));
@@ -491,15 +500,22 @@ function consentChoicesView(state, behavior) {
     if (platform?.state === "rejected" || platform?.state === "accepted") current = platform.state;
     else if (current === "none" && behavior?.consent?.choice === "earlier") current = "earlier";
   }
+  const source = platform ? "platform" : state.source;
   return {
-    source: platform ? "platform" : state.source,
+    source,
     current,
     via: state.via === "auto" && (current === "rejected" || current === "necessary_only") ? "auto" : null,
     options,
     settingsLink: state.settingsLink,
     platform: platform?.platform || null,
     busy: state.busy === true || state.reading === true,
-    notice: state.notice || null
+    notice: state.notice || null,
+    // Ruling R-P1: no choice screen, ad companies seen and not yet blocked:
+    // the block points to the ad-cookie action.
+    adCookieHint:
+      source === "none" &&
+      (behavior?.facts?.adVendors || []).length > 0 &&
+      !(cookieBlock?.domains?.length > 0)
   };
 }
 
@@ -654,6 +670,152 @@ async function openSiteCookieSettings(linkId) {
   settled.notice = { id: result?.code === "NAVIGATES" ? "settings_navigates" : "settings_failed" };
   if (result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
   else renderAndPublish(generation);
+}
+
+// --- Blocking the ad companies' cookies on this site (design 2026-12-06 §4) --
+
+// The worker's GET_COOKIE_BLOCK_STATE answer, kept only in its known shape.
+function readCookieBlockState(response) {
+  if (response?.ok !== true) return null;
+  const validDomain = (value) =>
+    typeof value === "string" && value.length > 0 && value.length <= MAX_COOKIE_BLOCK_DOMAIN_LENGTH;
+  const domains = Array.isArray(response.domains)
+    ? response.domains.slice(0, MAX_COOKIE_BLOCK_DOMAINS).filter(validDomain)
+    : [];
+  return {
+    site: validDomain(response.site) ? response.site : "",
+    domains,
+    permission: response.permission === true
+  };
+}
+
+// What the action shows: blocked (with how many companies), busy, or a note.
+function cookieBlockView(inputs) {
+  const state = inputs?.cookieBlock;
+  if (!state) return null;
+  const blocked = Boolean(state.site) && state.domains.length > 0;
+  return {
+    blocked,
+    companies: blocked ? adCookieCompanyCount(state.domains, inputs.customVendorRules) : 0,
+    busy: state.busy === true,
+    notice: state.notice || null
+  };
+}
+
+function cookieBlockState(inputs) {
+  if (!inputs.cookieBlock) inputs.cookieBlock = { site: "", domains: [], permission: false, busy: false, notice: null };
+  return inputs.cookieBlock;
+}
+
+// Asks the worker what is blocked on this page's site. A failed read keeps
+// what is shown; the next press reads again.
+async function loadCookieBlockState(generation, inputs = lastInputs) {
+  if (!inputs || !isCurrentAnalysis(generation) || !trustedLocalStorageAvailable) return false;
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "GET_COOKIE_BLOCK_STATE",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId
+    });
+  } catch {
+    response = null;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return false;
+  const read = readCookieBlockState(response);
+  if (read) Object.assign(cookieBlockState(inputs), read);
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  renderAndPublish(generation);
+  return Boolean(read);
+}
+
+// Called straight from the click: Chrome shows its permission prompt only
+// inside the user's gesture, so the request is made before anything else,
+// with no await before it.
+function blockAdCookies() {
+  const inputs = lastInputs;
+  if (!inputs || viewMode !== "site" || inputs.cookieBlock?.busy === true) return;
+  if (!trustedLocalStorageAvailable) {
+    // The blocked-site list needs trusted local storage: no prompt for a
+    // permission that could not be used.
+    cookieBlockState(inputs).notice = "failed";
+    renderAndPublish(analysisGeneration);
+    return;
+  }
+  let granted;
+  try {
+    granted = chrome.permissions.request({ permissions: [CONTENT_SETTINGS_PERMISSION] });
+  } catch {
+    granted = Promise.resolve(false);
+  }
+  void finishBlockingAdCookies(inputs, analysisGeneration, granted);
+}
+
+async function finishBlockingAdCookies(inputs, generation, granted) {
+  const state = cookieBlockState(inputs);
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+  let allowed = false;
+  try {
+    allowed = (await granted) === true;
+  } catch {
+    allowed = false;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  if (!allowed) {
+    state.busy = false;
+    state.notice = "needs_permission";
+    renderAndPublish(generation);
+    return;
+  }
+  // The worker blocks what it observed on this page itself: no domain is sent.
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({
+      type: "BLOCK_AD_COOKIES",
+      tabId: inputs.tabId,
+      documentId: inputs.documentId
+    });
+  } catch {
+    response = null;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  state.busy = false;
+  if (response?.ok === true) {
+    // Read the state again rather than analysing the page again.
+    if (!(await loadCookieBlockState(generation, inputs))) {
+      Object.assign(state, readCookieBlockState({ ...response, permission: true }) || {});
+      renderAndPublish(generation);
+    }
+    return;
+  }
+  if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
+  else state.notice = COOKIE_BLOCK_NOTICE_FOR_CODE[response?.code] || "failed";
+  renderAndPublish(generation);
+}
+
+async function unblockAdCookies() {
+  const inputs = lastInputs;
+  const state = inputs?.cookieBlock;
+  if (!state || state.busy || !state.site || state.domains.length === 0 || viewMode !== "site") return;
+  const generation = analysisGeneration;
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage({ type: "UNBLOCK_AD_COOKIES", site: state.site });
+  } catch {
+    response = null;
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  state.busy = false;
+  if (response?.ok !== true) state.notice = "undo_failed";
+  if (!(await loadCookieBlockState(generation, inputs)) && response?.ok === true) {
+    state.domains = [];
+    renderAndPublish(generation);
+  }
 }
 
 // --- Page access (unchanged safety plumbing) ---------------------------------
@@ -1760,6 +1922,7 @@ async function analyzeCurrentPage() {
     for (const kind of pending) void loadSiteDocument(kind, generation);
     void discoverSiteDocuments(discovering, generation);
     void loadConsentChoices(generation);
+    void loadCookieBlockState(generation);
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     if (!tab) {
@@ -2188,6 +2351,14 @@ function bindPopupEvents() {
     else if (control.dataset.action === "retry-document") retrySiteDocument(control.dataset.area);
     else if (control.dataset.action === "consent-choice") void applyConsentChoice(control);
     else if (control.dataset.action === "open-cookie-settings") void openSiteCookieSettings(control.dataset.cookieSettings);
+  });
+  // The ad-cookie action. blockAdCookies runs inside the click, so Chrome
+  // can show its permission prompt.
+  actionsEl.addEventListener("click", (event) => {
+    const control = actionTarget(event);
+    if (!control) return;
+    if (control.dataset.action === "block-ad-cookies") blockAdCookies();
+    else if (control.dataset.action === "unblock-ad-cookies") void unblockAdCookies();
   });
   pastePanel.addEventListener("click", (event) => {
     if (actionTarget(event)?.dataset.action === "close-paste") closePastePanel();

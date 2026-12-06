@@ -401,11 +401,68 @@ test("document areas render findings with the evidence sentence, meaning and adv
 });
 
 test("actions list what the user can do, or nothing for an unknown verdict", () => {
-  const html = renderActions({ overall: { level: "medium" }, areas: [], actions: [{ id: "block_third_party_cookies", params: {} }, { id: "read_terms_clause", params: { findingId: "forced_arbitration" } }] }, { t });
+  const html = renderActions({ overall: { level: "medium" }, areas: [], actions: [{ id: "turn_off_personalized_ads", params: {} }, { id: "read_terms_clause", params: { findingId: "forced_arbitration" } }] }, { t });
   assert.match(html, /actionsTitle\|/);
-  assert.match(html, /verdictAction_block_third_party_cookies\|/);
+  assert.match(html, /verdictAction_turn_off_personalized_ads\|/);
   assert.match(html, /verdictAction_read_terms_clause\|/);
   assert.equal(renderActions({ overall: { level: "unknown" }, areas: [], actions: [] }, { t }), "");
+  // The old browser-wide advice is gone (spec §4).
+  assert.doesNotMatch(renderActions({ overall: { level: "medium" }, areas: [], actions: [{ id: "block_third_party_cookies", params: {} }] }, { t }), /block_third_party_cookies/);
+});
+
+// --- Blocking ad cookies on the site (spec §4) ------------------------------
+
+function cookieBlockItem(html) {
+  return /<li class="action-cookie-block[^"]*"[\s\S]*?<\/li>/.exec(html)?.[0] || "";
+}
+
+test("the ad-cookie action is a button that blocks, and once blocked says so with an undo", () => {
+  const verdict = { overall: { level: "medium" }, areas: [], actions: [{ id: "block_ad_cookies", params: {} }] };
+  const offer = cookieBlockItem(renderActions(verdict, { t }));
+  assert.match(offer, /<button type="button" class="action-button" data-action="block-ad-cookies">verdictAction_block_ad_cookies\|<\/button>/);
+  assert.doesNotMatch(offer, /unblock-ad-cookies/);
+
+  const busy = cookieBlockItem(renderActions(verdict, { t, cookieBlock: { busy: true } }));
+  assert.match(busy, /data-action="block-ad-cookies" disabled/);
+
+  const blocked = cookieBlockItem(renderActions(verdict, { t, cookieBlock: { blocked: true, companies: 3 } }));
+  assert.match(blocked, /class="action-cookie-block is-blocked"/);
+  assert.match(blocked, /cookieBlockActive\|3/);
+  assert.match(blocked, /<button type="button" class="action-link" data-action="unblock-ad-cookies">cookieBlockUndo\|<\/button>/);
+  assert.doesNotMatch(blocked, /data-action="block-ad-cookies"/);
+
+  // A blocked site can be undone even when this visit shows no ad company.
+  const quiet = renderActions({ overall: { level: "low" }, areas: [], actions: [{ id: "nothing_needed", params: {} }] }, { t, cookieBlock: { blocked: true, companies: 1 } });
+  assert.match(quiet, /verdictAction_nothing_needed\|/);
+  assert.match(cookieBlockItem(quiet), /cookieBlockActive\|1/);
+  assert.match(cookieBlockItem(renderActions({ overall: { level: "unknown" }, areas: [], actions: [] }, { t, cookieBlock: { blocked: true, companies: 2 } })), /data-action="unblock-ad-cookies"/);
+  // Nothing blocked and no ad company: no item.
+  assert.equal(cookieBlockItem(renderActions({ overall: { level: "low" }, areas: [], actions: [{ id: "nothing_needed", params: {} }] }, { t, cookieBlock: { blocked: false } })), "");
+});
+
+test("the ad-cookie action says why nothing was blocked, as a status line", () => {
+  const verdict = { overall: { level: "medium" }, areas: [], actions: [{ id: "block_ad_cookies", params: {} }] };
+  for (const [notice, key, error] of [
+    ["needs_permission", "cookieBlockNeedsPermission", true],
+    ["nothing", "cookieBlockNothing", false],
+    ["failed", "cookieBlockFailed", true],
+    ["undo_failed", "cookieBlockUndoFailed", true]
+  ]) {
+    const item = cookieBlockItem(renderActions(verdict, { t, cookieBlock: { notice } }));
+    assert.match(item, new RegExp(`<p class="action-note${error ? " is-error" : ""}" role="status">${key}\\|</p>`), notice);
+  }
+  assert.doesNotMatch(cookieBlockItem(renderActions(verdict, { t, cookieBlock: { notice: "<b>made up</b>" } })), /action-note|made up/);
+});
+
+// Ruling R-P1: with no choice screen and ad companies seen, the cookie-choice
+// block points to the ad-cookie action.
+test("a site with no choice screen points to the ad-cookie action when ad companies were seen", () => {
+  const hint = renderConsentChoices(consentChoices({ source: "none", options: [], adCookieHint: true }), { t });
+  assert.match(hint, /consentNoChoiceScreen\|/);
+  assert.match(hint, /consentNoChoiceAdCookies\|/);
+  assert.doesNotMatch(renderConsentChoices(consentChoices({ source: "none", options: [] }), { t }), /consentNoChoiceAdCookies/);
+  // A block with buttons has its own choices to offer.
+  assert.doesNotMatch(renderConsentChoices(consentChoices({ adCookieHint: true }), { t }), /consentNoChoiceAdCookies/);
 });
 
 test("the more menu carries every tool as a data-action", () => {
@@ -547,6 +604,7 @@ function consentBlockVariants() {
     { ...base, source: "platform", platform: "cookiebot", options: platform },
     { ...base, source: "settings_link", options: [], settingsLink: { id: "link-1", label: "Cookie settings" } },
     { ...base, source: "none", options: [] },
+    { ...base, source: "none", options: [], adCookieHint: true },
     { ...base, source: "none", options: [], current: "rejected" },
     ...["reject_all", "necessary_only", "accept_all"].map((kind) => ({ ...base, notice: { id: "applied", kind } })),
     ...["apply_failed", "settings_opened", "settings_failed", "settings_navigates"].map((id) => ({ ...base, notice: { id } }))
@@ -631,11 +689,16 @@ function everyMainScreen() {
     { overall: { level: "unknown", areaId: null, findingId: null }, areas: [] }
   ].map((verdict) => ({
     ...verdict,
-    actions: ["reject_in_banner", "block_third_party_cookies", "turn_off_personalized_ads", "read_terms_clause", "nothing_needed"].map((id) => ({ id, params: {} }))
+    actions: ["reject_in_banner", "block_ad_cookies", "turn_off_personalized_ads", "read_terms_clause", "nothing_needed"].map((id) => ({ id, params: {} }))
   }));
   return [
     ...verdicts.map((verdict) => renderVerdict(verdict, view)),
     renderActions(verdicts[0], view),
+    ...[
+      { busy: true },
+      { blocked: true, companies: 3 },
+      ...["needs_permission", "nothing", "failed", "undo_failed"].map((notice) => ({ notice }))
+    ].map((cookieBlock) => renderActions(verdicts[0], { ...view, cookieBlock })),
     ...areas.flatMap((area) => [renderArea(area, { ...view, expanded: false }), renderArea(area, { ...view, expanded: true })]),
     ...consentBlockVariants().map((state) => renderConsentChoices(state, view)),
     renderLoading(view),

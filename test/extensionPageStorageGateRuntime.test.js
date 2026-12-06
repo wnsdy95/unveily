@@ -294,6 +294,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
     rankDocumentLinks,
     analyzePolicy: () => ({ ok: false, status: "not_policy", message: "not policy", level: "unknown", score: null }),
     analyzeObservationDelta: () => ({ hasSnapshot: false, findings: [] }),
+    adCookieCompanyCount: () => 0,
     analyzeBehavior(input) {
       state.customRulesPassed = structuredClone(input.customVendorRules);
       finishAnalysis();
@@ -365,7 +366,11 @@ test("popup fails closed before local reads while keeping value-free analysis av
     state.runtimeMessages.some((message) =>
       [
         "GET_COMPANION_OVERLAY_PREFERENCE",
-        "SET_COMPANION_OVERLAY_PREFERENCE"
+        "SET_COMPANION_OVERLAY_PREFERENCE",
+        // The blocked-site list lives in local storage too.
+        "GET_COOKIE_BLOCK_STATE",
+        "BLOCK_AD_COOKIES",
+        "UNBLOCK_AD_COOKIES"
       ].includes(message.type)
     ),
     false
