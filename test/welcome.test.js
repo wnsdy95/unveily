@@ -119,11 +119,14 @@ test("three steps: pin the icon from the puzzle-piece menu, click it on any site
 test("the toolbar legend shows the mascot with its corner marks, then the logo with OK, !, !! and ? for when the page badge is on", async () => {
   const legend = /<ul id="badgeLegend"[^>]*>([\s\S]*?)<\/ul>/.exec(welcomeHtml)?.[1] || "";
   const rows = legend.split("<li").slice(1);
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
+  // The four answers, then the mascot without a mark while a page is read.
+  assert.match(rows[4], /<img class="toolbar-mascot" src="\.\/brand\/legend\/analyzing\.png" alt="" width="32" height="32">/);
+  assert.match(rows[4], /data-i18n="welcomeMark_analyzing"[\s\S]*data-i18n="welcomeLevel_analyzing"/);
   ["low", "medium", "high", "unknown"].forEach((level, index) => {
-    const frame = level === "unknown" ? "00" : "09";
-    // The very picture the toolbar shows: the mascot with its mark drawn in.
-    assert.match(rows[index], new RegExp(`<img class="toolbar-mascot" src="\\./brand/toolbar/${level}/${frame}-32\\.png" alt="" width="32" height="32">`), level);
+    // The toolbar's picture for the level (its face and mark), from the
+    // 64 px legend set so it stays sharp at 32 CSS px on 2x screens.
+    assert.match(rows[index], new RegExp(`<img class="toolbar-mascot" src="\\./brand/legend/${level}\\.png" alt="" width="32" height="32">`), level);
     assert.match(rows[index], new RegExp(`data-i18n="welcomeMark_${level}"`), level);
     assert.match(rows[index], new RegExp(`data-i18n="verdictLevel_${level}"`), level);
   });
@@ -142,13 +145,15 @@ test("the toolbar legend shows the mascot with its corner marks, then the logo w
   }
 
   const expected = {
-    ko: { low: "웃는 얼굴과 초록 ✓", medium: "주황 !", high: "빨간 !", unknown: "표시 없음" },
-    en: { low: "Smile and green ✓", medium: "Amber !", high: "Red !", unknown: "No mark" }
+    ko: { low: "웃는 얼굴 + 초록 ✓", medium: "놀란 얼굴 + 노란 !", high: "당황한 얼굴 + 빨간 !", unknown: "회색 ?" },
+    en: { low: "Smile + green ✓", medium: "Surprised + yellow !", high: "Flustered + red !", unknown: "Grey ?" }
   };
   for (const locale of ["ko", "en"]) {
     await setLocalePreference(locale);
     for (const level of ["low", "medium", "high", "unknown"]) assert.equal(realT(`welcomeMark_${level}`), expected[locale][level]);
-    assert.match(realT("welcomeBadgeIntro"), locale === "ko" ? /캐릭터/ : /character/);
+    assert.equal(realT("welcomeMark_analyzing"), locale === "ko" ? "표시 없음" : "No mark");
+    assert.equal(realT("welcomeLevel_analyzing"), locale === "ko" ? "살펴보는 중" : "Checking the page");
+    assert.match(realT("welcomeBadgeIntro"), locale === "ko" ? /캐릭터가 표정과/ : /character.*face/);
     const note = realT("welcomeBadgeLogoNote");
     assert.match(note, locale === "ko" ? /페이지 배지/ : /page badge/);
     assert.match(note, locale === "ko" ? /로고/ : /logo/);

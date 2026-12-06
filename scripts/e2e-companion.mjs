@@ -1131,7 +1131,7 @@ async function run() {
     await welcomePage.waitForFunction(
       () => document.querySelector("#uiLanguageSelect")?.disabled === false &&
         document.querySelectorAll("#steps > li").length === 3 &&
-        document.querySelectorAll("#badgeLegend .toolbar-mascot").length === 4 &&
+        document.querySelectorAll("#badgeLegend .toolbar-mascot").length === 5 &&
         document.querySelectorAll("#logoLegend .toolbar-badge").length === 4 &&
         Array.from(document.querySelectorAll(".brand-logo, #badgeLegend img, #logoLegend img")).every((image) => image.complete && image.naturalWidth > 0),
       { timeout: DEFAULT_TIMEOUT_MS }

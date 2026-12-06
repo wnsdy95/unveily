@@ -12,8 +12,8 @@ const STORED_METHOD = 0;
 
 // The brand pictures the extension draws (scripts/brand/README.md): the
 // toolbar frames (ten per state, one for "unknown") and the logo the worker
-// sets with chrome.action.setIcon, the popup sprites and page pictures, and
-// the wordmark in the page headers. The bare shield mark (logo-mark.svg) is a
+// sets with chrome.action.setIcon, the popup sprites and page pictures, the
+// welcome legend's pictures, and the wordmark in the page headers. The bare shield mark (logo-mark.svg) is a
 // source file only. test/packageExtension.test.js checks this list against
 // the files on disk.
 const MASCOT_STATES = Object.freeze(["analyzing", "high", "low", "medium", "unknown"]);
@@ -21,7 +21,11 @@ export const BRAND_FILES = Object.freeze([
   "src/brand/logo-wordmark.svg",
   "src/brand/toolbar/logo-16.png",
   "src/brand/toolbar/logo-32.png",
-  ...MASCOT_STATES.flatMap((state) => [`src/brand/page/${state}.webp`, `src/brand/popup/${state}.webp`]),
+  ...MASCOT_STATES.flatMap((state) => [
+    `src/brand/legend/${state}.png`,
+    `src/brand/page/${state}.webp`,
+    `src/brand/popup/${state}.webp`
+  ]),
   ...MASCOT_STATES.flatMap((state) =>
     Array.from({ length: state === "unknown" ? 1 : 10 }, (_, frame) =>
       [16, 32].map((size) => `src/brand/toolbar/${state}/${String(frame).padStart(2, "0")}-${size}.png`)

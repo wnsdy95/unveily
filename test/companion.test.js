@@ -323,7 +323,7 @@ test("mounts one fixed 56px bottom-left host without exposing state in light DOM
 
 // Ruling R29 with the mascot (design: mascot brand): the page badge shows the
 // level as the mascot's picture and a small corner mark in the toolbar
-// frames' colours: a green shield with a tick, an amber "!" or a red "!".
+// frames' colours: a green shield with a tick, a yellow "!" or a red "!".
 // No score is shown, spoken or exposed as a meter value.
 const LEVEL_MARKS = Object.freeze({
   low: { mark: "✓", color: "#2fa84f", shape: "shield", motion: "bob" },

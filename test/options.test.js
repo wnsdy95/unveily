@@ -373,8 +373,8 @@ test("the page-badge section previews the mascot with its corner marks, and says
     else assert.doesNotMatch(tiles[index], /tile-mark/, level);
   });
   const expected = {
-    ko: [/캐릭터/, /초록 ✓는 낮음/, /주황 !는 주의/, /빨간 !는 높음/, /표시가 없으면 판단 보류/, /안전하다는 뜻은 아니에요/, /unveily 로고와 OK, !, !!, \?/, /알아채거나 가릴 수/, /처음에는 꺼져/],
-    en: [/character/, /green ✓ for Low/, /amber ! for Caution/, /red ! for High/, /no mark for Not enough information/, /doesn't mean the page is safe/, /unveily logo with OK, !, !! or \?/, /notice or cover/, /off until you turn it on/]
+    ko: [/캐릭터/, /웃는 얼굴과 초록 ✓는 낮음/, /놀란 얼굴과 노란 !는 주의/, /당황한 얼굴과 빨간 !는 높음/, /표시가 없으면 판단 보류/, /안전하다는 뜻은 아니에요/, /unveily 로고와 OK, !, !!, \?/, /알아채거나 가릴 수/, /처음에는 꺼져/],
+    en: [/character/, /a smile with a green ✓ for Low/, /a surprised face with a yellow ! for Caution/, /a flustered face with a red ! for High/, /no mark for Not enough information/, /doesn't mean the page is safe/, /unveily logo with OK, !, !! or \?/, /notice or cover/, /off until you turn it on/]
   };
   for (const locale of ["ko", "en"]) {
     await setLocalePreference(locale);

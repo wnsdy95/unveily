@@ -107,7 +107,7 @@ test("packages every brand picture the extension draws, and only those", () => {
   const entries = archiveEntries(archive);
   const packagedBrand = [...entries.keys()].filter((name) => name.startsWith("src/brand/")).sort();
   const onDisk = filesUnder("src/brand").filter((name) => !SOURCE_ONLY_BRAND_FILES.has(name));
-  assert.equal(onDisk.length, 95, "wordmark, logo 16/32, 5 popup + 5 page pictures, 4 x 10 x 2 frames + unknown 16/32");
+  assert.equal(onDisk.length, 100, "wordmark, logo 16/32, 5 popup + 5 page + 5 legend pictures, 4 x 10 x 2 frames + unknown 16/32");
   assert.deepEqual(packagedBrand, onDisk);
   for (const name of SOURCE_ONLY_BRAND_FILES) {
     assert.equal(entries.has(name), false, name);
@@ -149,7 +149,7 @@ test("the packager follows <img src> and CSS url() references, so a missing pict
     ["icons/icon-16.png", "src/brand/logo-wordmark.svg", "src/welcome.js"]
   );
   // The brand pictures are listed explicitly and are part of the package list.
-  assert.equal(BRAND_FILES.length, 95);
+  assert.equal(BRAND_FILES.length, 100);
   for (const name of BRAND_FILES) assert.ok(EXTENSION_FILES.includes(name), name);
   assert.deepEqual([...EXTENSION_FILES].sort(), [...EXTENSION_FILES]);
 });
