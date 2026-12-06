@@ -1245,14 +1245,40 @@
     return rect.width > 0 && rect.height > 0;
   }
 
+  // The last controls on the page, last first, where footers sit. A fixed
+  // node budget keeps the backward walk bounded on a huge page.
+  function tailControls(maxMatches, maxVisited, context) {
+    const controls = [];
+    const root = document.body || document.documentElement;
+    if (!(root instanceof Element)) return controls;
+    try {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+      let visited = 0;
+      while (visited < maxVisited && walker.lastChild()) visited += 1;
+      for (
+        let node = walker.currentNode;
+        node && node !== root && visited < maxVisited && controls.length < maxMatches;
+        node = walker.previousNode()
+      ) {
+        visited += 1;
+        if (!takeDomNode(context)) break;
+        if (node.nodeType === 1 && node.matches("button, [role='button'], a")) controls.push(node);
+      }
+    } catch {
+      // Keep the controls collected so far.
+    }
+    return controls;
+  }
+
   function findCookieSettingsLink(context) {
-    for (const control of boundedElements(
-      document,
-      "button, [role='button'], a",
-      MAX_SETTINGS_LINK_SCAN,
-      MAX_DOM_NODES_VISITED,
-      context
-    )) {
+    const seen = new Set();
+    const lists = [
+      tailControls(MAX_SETTINGS_LINK_SCAN, MAX_DOCUMENT_LINK_NODES, context),
+      boundedElements(document, "button, [role='button'], a", MAX_SETTINGS_LINK_SCAN, MAX_DOM_NODES_VISITED, context)
+    ];
+    for (const control of lists.flat()) {
+      if (seen.has(control)) continue;
+      seen.add(control);
       const label = consentOptionLabel(control, context);
       const compact = compactConsentLabel(label);
       if (!compact || !COOKIE_SETTINGS_LABELS.some((known) => compact.startsWith(known))) continue;

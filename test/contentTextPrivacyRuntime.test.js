@@ -1357,3 +1357,21 @@ test("consent control locator prefers a true reject-all over necessary-only", ()
   assert.equal(elements[0].scrolledIntoView, undefined);
   assert.ok(elements[1].scrolledIntoView);
 });
+
+test("consent options find a footer cookie settings button after more than 400 anchors", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  for (let index = 0; index < 450; index += 1) {
+    consentButton(body, `Story ${index}`, { tag: "a", href: `/story-${index}` });
+  }
+  const footer = body.appendChild(new MockElement("footer"));
+  const button = consentButton(footer, "쿠키 설정");
+  const runtime = loadContentRuntime(new MockDocument(html, body));
+
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+
+  assert.equal(response.source, "settings_link");
+  assert.equal(response.settingsLink.label, "쿠키 설정");
+  runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id });
+  assert.equal(button.clicks, 1);
+});
