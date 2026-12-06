@@ -2,12 +2,13 @@
 
 Everything the Chrome Web Store dashboard asks for, ready to paste. The package itself is `dist/unveily-<version>.zip` from `npm run package:extension` (verify with `npm run test:package`).
 
+unveily 0.1.0 passed review and is live at https://chromewebstore.google.com/detail/unveily/okjdaoihjkhhahcbbnmbbhneildnfbke (item ID `okjdaoihjkhhahcbbnmbbhneildnfbke`). Every later version is an **update to that item**: open it in the dashboard and upload a new package there. Never create a new item for a new version.
+
 Steps that only the publisher can do are marked ☐.
 
-## 1. Before the first submission
+## 1. Account and privacy policy URL
 
-- ☐ Register a Chrome Web Store developer account at https://chrome.google.com/webstore/devconsole (one-time registration fee, paid by the publisher) and turn on 2-step verification for the Google account.
-- ☐ Decide the publisher display name and contact email shown on the listing.
+- The developer account is registered and 2-step verification is on. Uploads fail with only a generic "problem uploading the file" error if 2-step verification is ever turned off.
 - Privacy policy URL: `https://wnsdy95.github.io/unveily/privacy.html`. The store rejected the github.com file view (`/blob/main/PRIVACY.md`) as "not reachable", so the same text is published as a plain page from the `gh-pages` branch. When `PRIVACY.md` changes, update `privacy.html` on `gh-pages` too (render it with `gh api markdown -f mode=gfm -f text="$(cat PRIVACY.md)"`).
 
 ## 2. Store listing
@@ -113,17 +114,27 @@ The last paragraph points site operators to the paid self-serve audit. It is the
 
 If the current dashboard text says on-device-only handling is not "collection", declaring nothing is also accurate. Keep the choice consistent with `PRIVACY.md`.
 
-## 4. Distribution and submit
+## 4. Upload the update and submit
 
-- Visibility: start with **Unlisted** to check the review result and the installed build, then switch to Public.
-- Regions: all regions.
-- ☐ Upload `dist/unveily-<version>.zip`, fill sections 2 and 3, and submit for review. Reviews for extensions with broad host permissions usually take longer than a few days.
+- ☐ In the dashboard open **unveily**, then **Package** → **Upload new package**, and choose `dist/unveily-<version>.zip`. The version in `manifest.json` must be higher than the live one, or the upload is refused. The name and summary update from the package.
+- ☐ Paste the section 2 descriptions (ko and en), replace the icon, screenshots and promo tiles, and update the section 3 justifications that changed.
+- ☐ Leave visibility and regions as they are, and **Submit for review**. The submit dialog asks whether to publish as soon as the review passes. If you choose not to, press **Publish** in the dashboard after approval.
+- While the update is in review, the live version stays published. Reviews for extensions with broad host permissions can take a few days.
+- Existing users update silently only while the permissions stay the same. If a version adds a permission or host, Chrome disables the extension for existing users until each of them accepts the new warning. Call that out before submitting such a version.
 
-## 5. Release checklist (0.2.0)
+## 5. Release checklist (0.2.0 update)
 
-The text above is final for 0.2.0, including the mascot and logo branding (the store icon `icons/icon.png` is now the mascot). These steps wait for the user's go-ahead to publish:
+The text above is final for 0.2.0, including the mascot and logo branding (the store icon `icons/icon.png` is now the mascot). 0.2.0 keeps the 0.1.0 permissions and host permissions exactly. What changes on the live item:
+
+| Dashboard field | 0.2.0 |
+| --- | --- |
+| Package | new zip |
+| Descriptions (ko, en) | replaced (answer-first popup, mascot, the site's own policy and terms read when the popup opens) |
+| Store icon, screenshots, small promo tile | replaced; marquee tile optional |
+| Justifications for `activeTab`, `scripting`, `webRequest`, `cookies`, host permissions | replaced (the policy and terms fetch is new) |
+| Category, languages, single purpose, remote code, data usage, privacy policy URL, visibility, regions | unchanged |
 
 - Done: the 1280×800 screenshots (ko/en: popup verdict with the mascot, expanded behavior area, expanded policy area, welcome page), the 440×280 promo tiles and the 1400×560 marquee tiles, made with `scripts/store/capture-store.mjs`. Run it again if the popup or welcome page changes before release.
-- ☐ `npm run package:extension`, then `npm run test:package` (creates and verifies `dist/unveily-0.2.0.zip`).
-- ☐ Render `PRIVACY.md` to `privacy.html` on the `gh-pages` branch with `gh api markdown -f mode=gfm -f text="$(cat PRIVACY.md)"`, commit and push it. This publishes a public page, so do it at release with the user's go-ahead.
-- ☐ Upload the zip, fill sections 2 and 3 from this file, and submit for review.
+- Done: `npm run package:extension` and `npm run test:package` (`dist/unveily-0.2.0.zip`, 150 files). Rebuild if any packaged file changes.
+- Done: `privacy.html` on `gh-pages` shows the 0.2.0 `PRIVACY.md`.
+- ☐ Upload the zip to the existing item, fill sections 2 and 3 from this file, and submit for review (section 4).
