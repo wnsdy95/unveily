@@ -185,6 +185,16 @@
   // What may stand next to a necessary-only phrase in a real button label.
   const NECESSARY_LABEL_EXTRA_WORDS = new Set(["cookies", "cookie", "쿠키", "only", "please", "use", "만", "하기"]);
   const HANGUL_PATTERN = /[\uac00-\ud7a3]/u;
+  // A label without any of these has no negation to read.
+  const MAY_NEGATE_PATTERN = /[않안미비부불]|\bnot\b|n['’]?t\b|\bnever\b/i;
+  const NO_NEGATION_READING = Object.freeze({
+    refused: false,
+    negatedRefusal: false,
+    negatedKoreanAccept: false,
+    negatedAccept: false,
+    negation: false,
+    accepted: false
+  });
   // A consent tool's name in an element's id, class, label or title.
   const CONSENT_TOOL_MARKER_PATTERN = /(?:^|[^a-z])(?:cmp|cookiebot|didomi|onetrust|quantcast|trustarc)(?:$|[^a-z])/;
   const CONSENT_CANDIDATE_SELECTOR = [
@@ -1090,8 +1100,9 @@
     }
     // Negations in the visible label read as the strict reading does:
     // "거절하지 않음" and "Don't reject" refuse nothing; "허용 안 함" and
-    // "미동의" refuse.
-    const reading = readConsentLabel(labelText || controlText);
+    // "미동의" refuse. Read in full only when a negation could be there.
+    const negationText = (labelText || controlText).slice(0, MAX_CONSENT_OPTION_MATCH_LENGTH);
+    const reading = MAY_NEGATE_PATTERN.test(negationText) ? readConsentLabel(negationText) : NO_NEGATION_READING;
     if (
       !reading.negatedRefusal &&
       /\b(?:reject|reject all|decline|decline all|deny|deny all|refuse|do not accept|opt[ -]?out)\b|(?:모두|전체)?\s*(?:거부|거절)/.test(
@@ -1269,9 +1280,10 @@
   // Audit runners drive consent banners with real pointer input, so they need
   // to know where each choice control is. Classification stays here so the
   // runner and the extension agree on what counts as accept or reject.
-  // `everyControl`: also the controls consentChoiceKind leaves without a kind
-  // (kind ""), for the popup's own strict reading ("Disagree").
-  function visibleConsentControls(context, everyControl = false) {
+  // `otherKind(control)`: a kind for a control consentChoiceKind leaves
+  // without one, for the popup's own strict reading ("Disagree"). Only
+  // classified controls count towards the cap.
+  function visibleConsentControls(context, otherKind = null) {
     const candidates = boundedElements(
       document,
       CONSENT_CANDIDATE_SELECTOR,
@@ -1299,8 +1311,8 @@
         if (controls.length >= 16) break;
         if (seen.has(control) || !isVisible(control, context)) continue;
         seen.add(control);
-        const kind = consentChoiceKind(control, context);
-        if (kind || everyControl) controls.push({ element: control, kind, container });
+        const kind = consentChoiceKind(control, context) || (otherKind ? otherKind(control) : "");
+        if (kind) controls.push({ element: control, kind, container });
       }
     }
     return controls;
@@ -1548,7 +1560,8 @@
       add(element, kind, true);
     }
     const evidence = new Map();
-    for (const { element, container } of visibleConsentControls(context, true)) {
+    const strictKind = (control) => strictConsentLabelKind(consentOptionLabel(control, context));
+    for (const { element, container } of visibleConsentControls(context, strictKind)) {
       const kind = strictConsentLabelKind(consentOptionLabel(element, context));
       if (!kind) continue;
       if (!evidence.has(container)) evidence.set(container, hasCookieEvidence(container, context));
