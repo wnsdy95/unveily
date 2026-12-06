@@ -2509,19 +2509,39 @@ async function turnOffAutoCookieBlockWithoutPermission(change) {
   }
 }
 
-// Chrome's rules re-applied where an earlier worker stopped half way through.
+// Chrome's rules re-applied where an earlier worker stopped half way through,
+// and the automatic blocks of sites left out of watching removed: a change
+// saved while this worker was stopped may never have reached a running one.
 async function resyncCookieBlocksAtStart() {
   try {
     await observationStateReady;
-    if (localStorageTrustedContextsOnly) await cookieBlocks.resyncIfNeeded();
+    if (!localStorageTrustedContextsOnly) return;
+    await cookieBlocks.resyncIfNeeded();
+    await unblockExcludedAutomaticBlocks();
   } catch {
     // The next change repairs them.
   }
 }
 void resyncCookieBlocksAtStart();
 
+// Review Focus 5: a site left out loses its automatic block; the user's own
+// stays, and nothing goes on the skip list. Runs once trusted storage and the
+// saved settings are ready.
+async function unblockExcludedAutomaticBlocks() {
+  await observationStateReady;
+  if (!localStorageTrustedContextsOnly || excludedCookieBlockSites.size === 0) return null;
+  return cookieBlocks.unblockAutomatic([...excludedCookieBlockSites]);
+}
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
-  if (areaName !== "local" || !localStorageTrustedContextsOnly) return;
+  if (areaName !== "local") return;
+  if (!localStorageTrustedContextsOnly) {
+    // A save that woke a stopped worker arrives before trusted storage is
+    // ready. The worker reads the saved settings as it starts; the one-time
+    // cleanup for a newly left-out site runs once that is done.
+    if (changes[OBSERVATION_SETTINGS_KEY]) void unblockExcludedAutomaticBlocks().catch(() => {});
+    return;
+  }
   if (changes[OBSERVATION_SETTINGS_KEY]) {
     applyObservationSettings(
       localStorageTrustedContextsOnly
@@ -2542,9 +2562,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
       purgeDisallowedObservationState();
       void broadcastObservationSettings();
     }).catch(() => {});
-    // A site left out loses its automatic block; the user's own stays, and
-    // nothing goes on the skip list (Review Focus 5).
-    if (excludedCookieBlockSites.size > 0) void cookieBlocks.unblockAutomatic([...excludedCookieBlockSites]);
+    void unblockExcludedAutomaticBlocks().catch(() => {});
   }
   if (changes[CONSENT_AUTO_REJECT_KEY]) {
     const next = normalizeConsentAutoReject(changes[CONSENT_AUTO_REJECT_KEY].newValue);
@@ -2909,7 +2927,14 @@ async function blockAdCookiesForDocument(tabId, documentId, via = "button") {
       })
     : [];
   if (domains.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
-  const result = await cookieBlocks.block(site, domains, via);
+  // An automatic block waits its turn behind other changes; a site left out
+  // (or the setting turned off) meanwhile is not blocked when the turn comes.
+  const result = await cookieBlocks.block(
+    site,
+    domains,
+    via,
+    via === "auto" ? { stillWanted: () => cookieBlockAutoAppliesTo(page.pageUrl) } : {}
+  );
   // The user's press is done: a grant arriving later must not run it again.
   if (result.ok && via === "button") await forgetPendingAdCookieBlock(tabId, documentId);
   return result;

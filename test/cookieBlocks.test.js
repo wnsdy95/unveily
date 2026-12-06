@@ -382,6 +382,29 @@ test("removing the automatic blocks of left-out sites keeps the user's own block
   assert.ok(stored().sites["c.example"]);
 });
 
+// Final review: an automatic block that passed the worker's gate and waits
+// behind a left-out site's cleanup is asked again when its turn comes.
+test("an automatic block asks again whether it is still wanted once its turn comes", async () => {
+  const { blocks, settings, stored } = setup();
+  let wanted = true;
+  const stillWanted = () => wanted;
+  const queued = [
+    blocks.block("a.example", ["criteo.net"], "button"),
+    blocks.block("left-out.example", ["facebook.net"], "auto", { stillWanted })
+  ];
+  // The site is left out while the automatic block waits its turn.
+  wanted = false;
+  const [, automatic] = await Promise.all(queued);
+  assert.deepEqual(automatic, { ok: false, code: "NOT_AUTOMATIC" });
+  assert.deepEqual(Object.keys(stored().sites), ["a.example"]);
+  assert.deepEqual(settings.trace(), ["set:criteo.net@a.example"]);
+  // A press of the user's is never asked: the question is for automatic blocks.
+  const pressed = await blocks.block("left-out.example", ["facebook.net"], "button", { stillWanted });
+  assert.equal(pressed.ok, true);
+  wanted = true;
+  assert.equal((await blocks.block("other.example", ["criteo.net"], "auto", { stillWanted })).ok, true);
+});
+
 test("the skip list keeps the newest 300 sites and reads back only plain site names", async () => {
   assert.equal(MAX_COOKIE_BLOCK_AUTO_SKIP_SITES, 300);
   const many = Array.from({ length: MAX_COOKIE_BLOCK_AUTO_SKIP_SITES }, (_, index) => `old${index}.example`);

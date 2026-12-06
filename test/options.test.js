@@ -184,6 +184,8 @@ async function openOptions({
   grant = true,
   cookieBlocks = [],
   unblock,
+  unblockAll,
+  removeAnswer = true,
   confirmAnswer = true
 } = {}) {
   const elements = new Map();
@@ -257,6 +259,12 @@ async function openOptions({
         state.events.push("permission-prompt");
         if (grant) state.permission = true;
         return Promise.resolve(grant);
+      },
+      async remove(details) {
+        assert.equal(JSON.stringify(details), '{"permissions":["contentSettings"]}');
+        state.events.push("permission-remove");
+        if (removeAnswer) state.permission = false;
+        return removeAnswer;
       }
     },
     runtime: {
@@ -284,6 +292,8 @@ async function openOptions({
           return { ok: true };
         }
         if (message.type === "UNBLOCK_ALL_AD_COOKIES") {
+          state.events.push("unblock-all");
+          if (unblockAll) return unblockAll(message);
           state.cookieBlocks = [];
           return { ok: true };
         }
@@ -683,6 +693,63 @@ test("the blocked-site list shows one row per site, undoes one through the worke
   } finally {
     closeOptions();
   }
+});
+
+// Ruling R-FR3: settings can give Chrome's permission back, lifting every
+// block first, and shows the control only while the permission is granted.
+test("‘권한 해제’ shows only while the permission is granted, lifts every block, then gives the permission back", async () => {
+  const sites = [{ site: "news.example", count: 3, via: "auto", at: "2026-12-06T03:00:00.000Z" }];
+  assert.match(tagWithId(optionsHtml, "cookieBlockReleasePermission"), /\bhidden\b/, "hidden until the permission is known");
+  try {
+    const without = await openOptions({ permission: false, cookieBlocks: sites });
+    assert.equal(without.element("cookieBlockReleasePermission").hidden, true);
+    closeOptions();
+
+    const page = await openOptions({ permission: true, cookieBlocks: sites });
+    const release = page.element("cookieBlockReleasePermission");
+    assert.equal(release.hidden, false);
+    assert.match(tagWithId(optionsHtml, "cookieBlockReleasePermission"), /data-i18n="settingsCookieBlockReleasePermission"/);
+    page.state.events.length = 0;
+    await release.dispatch("click");
+    assert.deepEqual(page.state.events, ["unblock-all", "permission-remove"], "the blocks go while the permission still lets them");
+    assert.equal(page.element("status").textContent, realT("statusCookieBlockPermissionReleased"));
+    assert.equal(release.hidden, true, "nothing left to release");
+    assert.equal(visibleText(page.element("cookieBlockList").innerHTML), realT("cookieBlockListEmpty"));
+    closeOptions();
+
+    // Unblocking fails: the permission is kept, so the rules can still go later.
+    const failing = await openOptions({ permission: true, cookieBlocks: sites, unblockAll: () => ({ ok: false, code: "UNBLOCK_FAILED" }) });
+    failing.state.events.length = 0;
+    await failing.element("cookieBlockReleasePermission").dispatch("click");
+    assert.deepEqual(failing.state.events, ["unblock-all"]);
+    assert.equal(failing.element("status").textContent, realT("statusCookieBlockPermissionReleaseFailed"));
+    assert.equal(failing.element("status").classList.contains("error"), true);
+    assert.equal(failing.element("cookieBlockReleasePermission").hidden, false);
+    closeOptions();
+
+    // Asked first; a no does nothing.
+    const declined = await openOptions({ permission: true, cookieBlocks: sites, confirmAnswer: false });
+    declined.state.events.length = 0;
+    await declined.element("cookieBlockReleasePermission").dispatch("click");
+    assert.deepEqual(declined.state.events, []);
+    closeOptions();
+
+    // Turning automatic blocking on grants it: the control appears.
+    const granting = await openOptions({ permission: false });
+    assert.equal(granting.element("cookieBlockReleasePermission").hidden, true);
+    granting.element("cookieBlockAuto").checked = true;
+    await granting.element("cookieBlockAuto").dispatch("change");
+    assert.equal(granting.element("cookieBlockReleasePermission").hidden, false);
+  } finally {
+    closeOptions();
+  }
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    const note = realT("settingsCookieBlockNote");
+    assert.match(note, locale === "ko" ? /‘권한 해제’/ : /‘Release permission’/);
+    assert.doesNotMatch(note, locale === "ko" ? /확장 프로그램 관리 화면/ : /extensions page/);
+  }
+  await setLocalePreference("auto");
 });
 
 test("the page-badge switch reads and saves the preference through the worker", async () => {

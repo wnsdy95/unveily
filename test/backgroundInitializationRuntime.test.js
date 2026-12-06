@@ -733,6 +733,50 @@ test("automatic refusal reaches pages from the worker: saved, changed, and never
   assert.deepEqual((await ask()).settings, { enabled: false, allowed: false, consentAutoReject: true });
 });
 
+// Final review: leaving a site out wakes a stopped worker with a storage
+// change that arrives before trusted storage is ready. The site's automatic
+// block still goes once the worker is ready; the user's own block stays.
+test("a site left out while the worker was stopped loses its automatic block once the worker is ready", async () => {
+  const fixture = tabFixture(96, "cold-exclusion.example");
+  const excluded = { enabled: true, excludedOrigins: ["https://news.example.org"] };
+  const mock = createChromeMock({
+    localData: {
+      [OBSERVATION_SETTINGS_KEY]: excluded,
+      cookieBlockRules: {
+        sites: {
+          "example.org": { domains: ["facebook.net"], at: "2026-12-06T01:00:00.000Z", via: "auto" },
+          "example.net": { domains: ["criteo.net"], at: "2026-12-06T02:00:00.000Z", via: "button" }
+        }
+      }
+    },
+    tabs: [fixture.tab],
+    frames: [[fixture.tab.id, fixture.frames]]
+  });
+  const calls = [];
+  mock.chrome.contentSettings = {
+    cookies: {
+      async set(details) {
+        calls.push(`set:${details.primaryPattern}@${details.secondaryPattern}`);
+      },
+      async clear() {
+        calls.push("clear");
+      }
+    }
+  };
+  await loadBackground(mock);
+  mock.channels.storageChanged.listeners[0]({ [OBSERVATION_SETTINGS_KEY]: { newValue: excluded } }, "local");
+  await flushBackgroundWork();
+  assert.ok(mock.localData.cookieBlockRules.sites["example.org"], "nothing is touched before trusted storage is ready");
+  assert.deepEqual(calls, []);
+
+  mock.initializationGate.release();
+  for (let round = 0; round < 30 && mock.localData.cookieBlockRules.sites["example.org"]; round += 1) await flushBackgroundWork();
+  for (let round = 0; round < 5; round += 1) await flushBackgroundWork();
+  assert.deepEqual(Object.keys(mock.localData.cookieBlockRules.sites), ["example.net"]);
+  assert.deepEqual(calls, ["clear", "set:*://*.criteo.net/*@*://*.example.net/*"]);
+  assert.equal(mock.localData.cookieBlockAutoSkip, undefined, "nothing is put on the skip list");
+});
+
 test("delayed storage isolation failure discards startup queues and policy work", async () => {
   const fixture = tabFixture(19, "storage-access-failure.example");
   const policyUrl = "https://storage-access-failure.example/privacy";

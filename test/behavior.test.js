@@ -594,7 +594,8 @@ test("adCookieDomains names the ad companies' registrable domains in first-seen 
   // even when a rule of the user's own calls them advertising.
   assert.deepEqual(PROTECTED_COOKIE_DOMAINS, [
     "google.com", "gstatic.com", "recaptcha.net", "hcaptcha.com", "apple.com", "microsoft.com", "live.com",
-    "kakao.com", "naver.com", "kakaopay.com", "payco.com", "paypal.com", "stripe.com", "tosspayments.com",
+    "kakao.com", "daum.net", "daumcdn.net", "kakaocdn.net", "naver.com", "kakaopay.com", "payco.com", "paypal.com",
+    "stripe.com", "tosspayments.com",
     "inicis.com", "nicepay.co.kr", "kcp.co.kr", "cloudflare.com"
   ]);
   const everyAd = [{ vendor: "Everything", patterns: PROTECTED_COOKIE_DOMAINS, category: "advertising" }];
@@ -625,7 +626,7 @@ test("adCookieDomains names the ad companies' registrable domains in first-seen 
       requests: [request("ads.coupangcdn.com"), request("www.coupang.com"), request("ad.daum.net")],
       customVendorRules: ownAds
     }),
-    ["daum.net"]
+    ["ad.daum.net"]
   );
   // The user's own rules add ad companies.
   assert.deepEqual(
@@ -667,6 +668,28 @@ test("adCookieDomains blocks Kakao's and Naver's ad hosts, not kakao.com or nave
   assert.equal(adCookieCompanyCount(entries), 3);
   // A page of Kakao's own family is Kakao talking to itself.
   assert.deepEqual(adCookieDomains({ pageUrl: "https://www.daum.net/", requests }), ["siape.veta.naver.com"]);
+});
+
+// Ruling R-FR1: Kakao's ad host on daum.net is blocked as that host, never
+// all of daum.net, whose address search (postcode.map.daum.net) most Korean
+// checkouts use; Daum's and Kakao's CDNs are protected the same way.
+test("adCookieDomains blocks Daum's ad host, never daum.net, daumcdn.net or kakaocdn.net", () => {
+  const custom = [{ vendor: "Kakao CDN ads", patterns: ["daumcdn.net", "kakaocdn.net"], category: "advertising" }];
+  const entries = adCookieDomains({
+    pageUrl: "https://www.myshop.co.kr/checkout",
+    requests: [
+      request("display.ad.daum.net"),
+      request("postcode.map.daum.net"),
+      request("t1.daumcdn.net"),
+      request("k.kakaocdn.net"),
+      request("daumcdn.net")
+    ],
+    customVendorRules: custom
+  });
+  assert.deepEqual(entries, ["display.ad.daum.net", "t1.daumcdn.net", "k.kakaocdn.net"]);
+  for (const domain of ["daum.net", "daumcdn.net", "kakaocdn.net", "postcode.map.daum.net"]) {
+    assert.equal(entries.includes(domain), false, domain);
+  }
 });
 
 test("adCookieDomains keeps at most 16 domains and ignores hosts that cannot be a cookie rule", () => {

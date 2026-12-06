@@ -54,6 +54,7 @@ const consentAutoRejectToggle = document.querySelector("#consentAutoReject");
 const cookieBlockAutoToggle = document.querySelector("#cookieBlockAuto");
 const cookieBlockList = document.querySelector("#cookieBlockList");
 const cookieBlockClearAllButton = document.querySelector("#cookieBlockClearAll");
+const cookieBlockReleaseButton = document.querySelector("#cookieBlockReleasePermission");
 const checkPoliciesButton = document.querySelector("#checkPoliciesButton");
 const siteAuditLink = document.querySelector("#siteAuditLink");
 
@@ -496,6 +497,7 @@ async function handleCookieBlockAutoChange() {
     if (await permitted) {
       await saveCookieBlockAuto(enabled);
       setStatus(t(enabled ? "statusCookieBlockAutoOn" : "statusCookieBlockAutoOff"));
+      if (enabled) await loadCookieBlockPermissionControl();
     } else {
       cookieBlockAutoToggle.checked = false;
       setStatus(t("cookieBlockNeedsPermission"), true);
@@ -584,6 +586,31 @@ async function handleCookieBlockClearAll() {
   if (response?.ok === true) setStatus(t("statusCookieBlockClearedAll"));
   else setStatus(t("cookieBlockUndoFailed"), true);
   cookieBlockClearAllButton.disabled = false;
+  await loadCookieBlockList();
+}
+
+// Ruling R-FR3: Chrome's own pages may offer no way to take back an optional
+// permission, so settings does, while it is granted. Every block is lifted
+// first (Chrome's rules can only be cleared while the permission is held),
+// then the permission is given back; the worker then forgets the list and
+// turns automatic blocking off.
+async function loadCookieBlockPermissionControl() {
+  cookieBlockReleaseButton.hidden = !(await hasContentSettingsPermission());
+}
+
+async function handleCookieBlockReleasePermission() {
+  if (!globalThis.confirm(t("confirmCookieBlockReleasePermission"))) return;
+  cookieBlockReleaseButton.disabled = true;
+  let released = false;
+  try {
+    const cleared = await chrome.runtime.sendMessage({ type: "UNBLOCK_ALL_AD_COOKIES" });
+    if (cleared?.ok === true) released = (await chrome.permissions.remove(CONTENT_SETTINGS_PERMISSION)) === true;
+  } catch {
+    released = false;
+  }
+  setStatus(t(released ? "statusCookieBlockPermissionReleased" : "statusCookieBlockPermissionReleaseFailed"), !released);
+  cookieBlockReleaseButton.disabled = false;
+  await loadCookieBlockPermissionControl();
   await loadCookieBlockList();
 }
 
@@ -684,6 +711,10 @@ function bindOptionsEvents() {
   cookieBlockAutoToggle.addEventListener("change", handleCookieBlockAutoChange);
   cookieBlockList.addEventListener("click", handleCookieBlockListClick);
   cookieBlockClearAllButton.addEventListener("click", handleCookieBlockClearAll);
+  cookieBlockReleaseButton.addEventListener("click", handleCookieBlockReleasePermission);
+  // The permission granted from the popup, or taken back, shows here too.
+  chrome.permissions?.onAdded?.addListener?.(() => void loadCookieBlockPermissionControl());
+  chrome.permissions?.onRemoved?.addListener?.(() => void loadCookieBlockPermissionControl());
   checkPoliciesButton.addEventListener("click", checkWatchedPoliciesNow);
   chrome.storage.onChanged?.addListener?.(handleStorageChanged);
 }
@@ -700,6 +731,7 @@ async function startOptions() {
     consentAutoRejectToggle.checked = false;
     cookieBlockAutoToggle.checked = false;
     cookieBlockClearAllButton.hidden = true;
+    cookieBlockReleaseButton.hidden = true;
     setStatus(t("statusStorageIsolationUnavailable"), true);
     return;
   }
@@ -719,6 +751,7 @@ async function startOptions() {
     await loadOverlayPreference();
     await loadConsentAutoRejectControl();
     await loadCookieBlockAutoControl();
+    await loadCookieBlockPermissionControl();
     await loadCookieBlockList();
   } catch {
     setStatus(t("statusStorageFailed"), true);

@@ -400,6 +400,7 @@ test("options fails closed before local reads and leaves every form control iner
     "cookieBlockAuto",
     "cookieBlockList",
     "cookieBlockClearAll",
+    "cookieBlockReleasePermission",
     "checkPoliciesButton",
     "siteAuditLink"
   ];
@@ -427,6 +428,7 @@ test("options fails closed before local reads and leaves every form control iner
     elements.get("consentAutoReject"),
     elements.get("cookieBlockAuto"),
     elements.get("cookieBlockClearAll"),
+    elements.get("cookieBlockReleasePermission"),
     elements.get("checkPoliciesButton")
   ];
   const originalQuerySelectorAll = document.querySelectorAll;
@@ -546,6 +548,8 @@ test("options fails closed before local reads and leaves every form control iner
   assert.equal(elements.get("cookieBlockList").listenerCount("click"), 0);
   assert.equal(elements.get("cookieBlockClearAll").listenerCount("click"), 0);
   assert.equal(elements.get("cookieBlockClearAll").hidden, true);
+  assert.equal(elements.get("cookieBlockReleasePermission").listenerCount("click"), 0);
+  assert.equal(elements.get("cookieBlockReleasePermission").hidden, true);
   assert.equal(elements.get("checkPoliciesButton").listenerCount("click"), 0);
   // The site-operator link needs no stored data and still follows the language.
   assert.equal(elements.get("siteAuditLink").getAttribute("href"), "https://unveily-audit-trial.onrender.com/?hl=en");

@@ -310,13 +310,18 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
     await storage.set({ [COOKIE_BLOCK_AUTO_SKIP_KEY]: sites.filter((other) => other !== site) });
   }
 
-  function block(site, domains, via = "button") {
+  // `stillWanted`: asked again for an automatic block once its turn comes,
+  // so a site left out while it waited is not blocked after its cleanup.
+  function block(site, domains, via = "button", { stillWanted } = {}) {
     return serialized(async () => {
       const wanted = blockableDomains(domains);
       if (!isBlockableDomain(site) || wanted.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
       const cookies = cookieSettings();
       if (!cookies) return { ok: false, code: "NO_PERMISSION" };
       const requestedVia = COOKIE_BLOCK_VIAS.has(via) ? via : "button";
+      if (requestedVia === "auto" && typeof stillWanted === "function" && stillWanted() !== true) {
+        return { ok: false, code: "NOT_AUTOMATIC" };
+      }
       // Ruling R-T6a: a site the user undid is never blocked automatically.
       if (requestedVia === "auto" && (await loadAutoSkip()).includes(site)) return { ok: false, code: "SKIPPED" };
       const rules = await load();

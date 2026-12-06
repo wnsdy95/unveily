@@ -86,7 +86,9 @@ const ANALYTICS_COMPANION_HOSTS = new Map([
 
 // Spec §4: domains whose cookies are never blocked as a whole, ad company or
 // not. They carry logins, payments, captchas and CDNs that sites need to
-// work; only a dedicated ad host of theirs is blocked (ruling R-T5a).
+// work; only a dedicated ad host of theirs is blocked (ruling R-T5a). Daum's
+// and Kakao's own domains (ruling R-FR1) also carry the address search most
+// Korean checkouts use (postcode.map.daum.net).
 export const PROTECTED_COOKIE_DOMAINS = Object.freeze([
   "google.com",
   "gstatic.com",
@@ -96,6 +98,9 @@ export const PROTECTED_COOKIE_DOMAINS = Object.freeze([
   "microsoft.com",
   "live.com",
   "kakao.com",
+  "daum.net",
+  "daumcdn.net",
+  "kakaocdn.net",
   "naver.com",
   "kakaopay.com",
   "payco.com",
