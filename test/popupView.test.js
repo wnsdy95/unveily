@@ -12,7 +12,8 @@ import {
   renderLoading,
   renderMessage,
   renderMoreMenu,
-  renderVerdict
+  renderVerdict,
+  verdictMascotState
 } from "../src/popupView.js";
 
 // A stub that shows which key and params a renderer asked for.
@@ -483,4 +484,66 @@ test("a first-party-only visit shows that fact in the behavior details", () => {
     { t, tA, expanded: true }
   );
   assert.match(html, /behaviorFact_firstPartyOnly\|/);
+});
+
+// --- The mascot on the verdict card (design: mascot brand) ------------------
+
+function mascotTag(html) {
+  return /<span class="verdict-mascot[^"]*"[^>]*><\/span>/.exec(html)?.[0] || "";
+}
+
+test("the verdict card shows the mascot for its level, beside the level word, hidden from screen readers", () => {
+  for (const level of ["low", "medium", "high", "unknown"]) {
+    const verdict = verdictOf(level === "unknown" ? [] : [behaviorArea({ level })], { level, areaId: level === "unknown" ? null : "behavior", findingId: null });
+    const html = renderVerdict(verdict, { t, tA });
+    const mascot = mascotTag(html);
+    assert.equal(mascot, `<span class="verdict-mascot mascot-${level}" data-mascot="${level}" aria-hidden="true"></span>`, level);
+    assert.equal(verdictMascotState(verdict), level);
+    // The mascot comes first, then the level word and the sentence, which
+    // stay the card's readable content.
+    assert.ok(html.indexOf("verdict-mascot") < html.indexOf("level-word"), level);
+    assert.match(html, /class="verdict-body"/);
+    assert.match(html, new RegExp(`verdictLevel_${level}\\|`));
+  }
+  // Anything else is "unknown": no class or file name comes from the input.
+  for (const level of ["critical", "<img>", undefined]) {
+    const verdict = verdictOf([], { level, areaId: null, findingId: null });
+    assert.equal(verdictMascotState(verdict), "unknown");
+    assert.match(mascotTag(renderVerdict(verdict, { t, tA })), /mascot-unknown/);
+  }
+  assert.equal(verdictMascotState(null), "unknown");
+});
+
+test("the loading card shows the analyzing mascot and a message card the unknown one", () => {
+  assert.equal(mascotTag(renderLoading({ t })), '<span class="verdict-mascot mascot-analyzing" data-mascot="analyzing" aria-hidden="true"></span>');
+  assert.equal(mascotTag(renderMessage({ title: "x", detail: "y" })), '<span class="verdict-mascot mascot-unknown" data-mascot="unknown" aria-hidden="true"></span>');
+});
+
+test("a card re-rendered with the same mascot asks it not to play again", () => {
+  const verdict = verdictOf([behaviorArea({ level: "high" })], { level: "high", areaId: "behavior", findingId: null });
+  assert.match(mascotTag(renderVerdict(verdict, { t, tA, mascotSettled: true })), /class="verdict-mascot mascot-high is-settled"/);
+  assert.doesNotMatch(mascotTag(renderVerdict(verdict, { t, tA, mascotSettled: false })), /is-settled/);
+  assert.match(mascotTag(renderLoading({ t, mascotSettled: true })), /mascot-analyzing is-settled/);
+  assert.match(mascotTag(renderMessage({ title: "x", mascotSettled: true })), /mascot-unknown is-settled/);
+});
+
+test("the popup CSS plays each sprite once in ten steps and holds the last frame, still under reduced motion", async () => {
+  const css = await readFile(new URL("../src/popup.css", import.meta.url), "utf8");
+  const rule = (selector) => new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`).exec(css)?.[1] || "";
+  const mascot = rule(".verdict-mascot");
+  assert.match(mascot, /width:\s*96px/);
+  assert.match(mascot, /height:\s*96px/);
+  assert.match(mascot, /background-size:\s*auto 96px/);
+  assert.match(mascot, /animation:\s*mascot-play 1s steps\(10, jump-none\) forwards/);
+  for (const state of ["analyzing", "low", "medium", "high", "unknown"]) {
+    assert.match(rule(`.mascot-${state}`), new RegExp(`background-image:\\s*url\\("\\./brand/popup/${state}\\.webp"\\)`), state);
+  }
+  // The sprite slides from the first to the last frame.
+  assert.match(css, /@keyframes mascot-play\s*\{\s*from\s*\{\s*background-position:\s*0 0;\s*\}\s*to\s*\{\s*background-position:\s*100% 0;\s*\}\s*\}/);
+  // unknown is one frame; a settled card and reduced motion show the last frame.
+  assert.match(rule(".verdict-mascot.mascot-unknown"), /animation:\s*none/);
+  assert.match(rule(".verdict-mascot.is-settled"), /animation:\s*none/);
+  assert.match(rule(".verdict-mascot.is-settled"), /background-position:\s*100% 0/);
+  const reduced = css.slice(css.indexOf("@media (prefers-reduced-motion: reduce)"));
+  assert.match(reduced, /\.verdict-mascot\s*\{[^}]*animation:\s*none[^}]*background-position:\s*100% 0/);
 });

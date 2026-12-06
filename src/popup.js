@@ -8,7 +8,8 @@ import {
   renderMessage,
   renderMoreMenu,
   renderVerdict,
-  safeDocumentUrl
+  safeDocumentUrl,
+  verdictMascotState
 } from "./popupView.js";
 import { loadCustomVendorRules } from "./customRulesStorage.js";
 import {
@@ -54,6 +55,9 @@ let pasteAnalysisOk = false;
 let pastedAnalysisTimer = null;
 let trustedLocalStorageAvailable = false;
 let localePreference = "auto";
+// The mascot on the verdict card plays once when it changes (popup.css);
+// drawn again unchanged, it holds its last frame.
+let lastMascotState = "";
 const expandedAreas = new Set();
 
 const MAX_PASTED_POLICY_LENGTH = 120_000;
@@ -116,6 +120,12 @@ function setSiteHost(url) {
 }
 
 // --- Rendering -------------------------------------------------------------
+
+function mascotSettled(state) {
+  const settled = state === lastMascotState;
+  lastMascotState = state;
+  return settled;
+}
 
 function analyzeDocument(entry, areaKind) {
   if (!entry) return { state: "not_found" };
@@ -189,7 +199,7 @@ function renderSite() {
   const { verdict } = computeSiteAnalysis(lastInputs);
   if (viewMode === "site") {
     const view = viewOptions();
-    verdictEl.innerHTML = renderVerdict(verdict, view);
+    verdictEl.innerHTML = renderVerdict(verdict, { ...view, mascotSettled: mascotSettled(verdictMascotState(verdict)) });
     areasEl.innerHTML = verdict.areas
       .map((area) => renderArea(area, { ...view, expanded: expandedAreas.has(area.id) }))
       .join("");
@@ -203,7 +213,8 @@ function renderSiteMessage() {
   if (!siteMessage || viewMode !== "site") return;
   verdictEl.innerHTML = renderMessage({
     title: t(siteMessage.titleKey),
-    detail: t(siteMessage.detailKey)
+    detail: t(siteMessage.detailKey),
+    mascotSettled: mascotSettled("unknown")
   });
   areasEl.innerHTML = "";
   actionsEl.innerHTML = "";
@@ -217,7 +228,7 @@ function showSiteMessage(titleKey, detailKey) {
 
 function renderLoadingState() {
   const view = viewOptions();
-  verdictEl.innerHTML = renderLoading(view);
+  verdictEl.innerHTML = renderLoading({ ...view, mascotSettled: mascotSettled("analyzing") });
   areasEl.innerHTML = ["behavior", "policy", "terms"]
     .map((id) => renderArea({ id, level: "unknown", state: "loading", facts: [], findings: [], positives: [] }, view))
     .join("");
@@ -1712,6 +1723,7 @@ function renderPaste() {
   pasteAnalysisOk = analysis?.ok === true;
   if (!analysis) {
     verdictEl.innerHTML = "";
+    lastMascotState = "";
     areasEl.innerHTML = "";
     actionsEl.innerHTML = "";
     renderMenu();
@@ -1720,7 +1732,10 @@ function renderPaste() {
   const documentVerdict = pasteDocumentVerdict(analysis);
   const [area] = documentVerdict.areas;
   const view = viewOptions();
-  verdictEl.innerHTML = renderVerdict(documentVerdict, view);
+  verdictEl.innerHTML = renderVerdict(documentVerdict, {
+    ...view,
+    mascotSettled: mascotSettled(verdictMascotState(documentVerdict))
+  });
   areasEl.innerHTML = renderArea(area, { ...view, expanded: true });
   actionsEl.innerHTML = renderActions(documentVerdict, view);
   renderMenu();

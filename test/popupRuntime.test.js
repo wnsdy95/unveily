@@ -83,11 +83,20 @@ class FakeElement {
     this.disabled = false;
     this.value = "";
     this.textContent = "";
-    this.innerHTML = "";
+    this.html = "";
+    // Every HTML string the popup wrote, in order.
+    this.htmlHistory = [];
     this.dataset = {};
     this.attributes = new Map();
     this.listeners = new Map();
     this.classList = new FakeClassList();
+  }
+  get innerHTML() {
+    return this.html;
+  }
+  set innerHTML(value) {
+    this.html = String(value);
+    this.htmlHistory.push(this.html);
   }
   addEventListener(type, listener) {
     const list = this.listeners.get(type) || [];
@@ -771,6 +780,47 @@ test("the popup records the reduce-motion setting for the toolbar icon", async (
     const untrusted = await startPopup({ locale: "en", storageTrusted: false, matchMedia: () => query });
     await waitUntil(() => /data-level=/.test(untrusted.element("verdict").innerHTML), "the untrusted popup to render");
     assert.equal(Object.hasOwn(untrusted.storageData, "prefersReducedMotion"), false);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// The verdict card's mascot plays once per change of answer: a redraw with
+// the same answer (a language switch, a document that changes nothing) holds
+// the last frame instead of replaying.
+test("the verdict mascot plays on a new answer and holds on a redraw of the same one", async () => {
+  try {
+    const popup = await startPopup({ locale: "en" });
+    const mascot = () => /<span class="verdict-mascot[^"]*"/.exec(popup.element("verdict").innerHTML)?.[0] || "";
+    await waitUntil(() => /mascot-(?:low|medium|high|unknown)/.test(mascot()) && areaState(popup, "policy") !== "loading" && areaState(popup, "terms") !== "loading", "the final verdict");
+    const state = /mascot-([a-z]+)/.exec(mascot())[1];
+    await popup.element("moreMenu").dispatch("change", { target: control({ action: "language" }, { value: "ko" }) });
+    await waitUntil(() => /[가-힣]/.test(popup.element("verdict").innerHTML), "the Korean redraw");
+    assert.equal(mascot(), `<span class="verdict-mascot mascot-${state} is-settled"`);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("the loading card's analyzing mascot gives way to the answer's, which plays", async () => {
+  try {
+    const popup = await startPopup({ locale: "en" });
+    await waitUntil(
+      () => /data-area="policy"/.test(popup.element("areas").innerHTML) && areaState(popup, "policy") !== "loading" && areaState(popup, "terms") !== "loading",
+      "both documents to settle"
+    );
+    const mascots = popup.element("verdict").htmlHistory
+      .map((html) => /<span class="verdict-mascot ([^"]*)"/.exec(html)?.[1])
+      .filter(Boolean);
+    assert.equal(mascots[0], "mascot-analyzing", "the loading card plays the analyzing mascot");
+    const firstAnswer = mascots.findIndex((name) => !name.startsWith("mascot-analyzing"));
+    assert.ok(firstAnswer > 0, JSON.stringify(mascots));
+    assert.doesNotMatch(mascots[firstAnswer], /is-settled/, "the first answer plays");
+    // Afterwards only a change of answer plays again.
+    for (let index = firstAnswer + 1; index < mascots.length; index += 1) {
+      const changed = mascots[index].split(" ")[0] !== mascots[index - 1].split(" ")[0];
+      assert.equal(mascots[index].includes("is-settled"), !changed, JSON.stringify(mascots));
+    }
   } finally {
     await setLocalePreference("auto");
   }

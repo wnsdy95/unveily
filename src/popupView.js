@@ -151,7 +151,24 @@ function headline(verdict, t) {
   return findingText(area.id, finding, t)?.title || "";
 }
 
-export function renderVerdict(verdict, { t } = {}) {
+// The mascot for the overall answer. Only these names reach a class (and,
+// through popup.css, a file name).
+const MASCOT_STATES = new Set(["analyzing", "low", "medium", "high", "unknown"]);
+
+export function verdictMascotState(verdict) {
+  return normalizeLevel(verdict?.overall?.level);
+}
+
+// Decorative: the level word and the sentence beside it are what is read.
+// popup.css plays the sprite once; `settled` holds its last frame when the
+// card is drawn again with the same mascot (a document landed, the language
+// changed).
+function renderMascot(state, settled) {
+  const name = MASCOT_STATES.has(state) ? state : "unknown";
+  return `<span class="verdict-mascot mascot-${name}${settled ? " is-settled" : ""}" data-mascot="${name}" aria-hidden="true"></span>`;
+}
+
+export function renderVerdict(verdict, { t, mascotSettled = false } = {}) {
   const level = normalizeLevel(verdict?.overall?.level);
   const areas = Array.isArray(verdict?.areas) ? verdict.areas : [];
   const pending = areas.some((area) => area?.state === "loading");
@@ -163,25 +180,34 @@ export function renderVerdict(verdict, { t } = {}) {
     areas.some((area) => DOCUMENT_AREA_IDS.has(area?.id) && ["unreadable", "not_found", "not_policy"].includes(area.state));
   const sentence = headline(verdict || {}, t);
   return `<div class="verdict-card level-${level}" data-level="${level}">
+  ${renderMascot(level, mascotSettled)}
+  <div class="verdict-body">
   <h2 class="verdict-level"><span class="level-dot" aria-hidden="true"></span><span class="level-word">${escapeHtml(levelWord(level, t))}</span></h2>
   ${sentence ? `<p class="verdict-sentence">${escapeHtml(sentence)}</p>` : ""}
   ${pending ? `<p class="verdict-pending"><span class="spinner" aria-hidden="true"></span>${escapeHtml(t("verdictPending"))}</p>` : ""}
   ${partial ? `<p class="verdict-detail">${escapeHtml(t("verdictPartial"))}</p>` : ""}
+  </div>
 </div>`;
 }
 
 // The card shown while the page is being read.
-export function renderLoading({ t } = {}) {
+export function renderLoading({ t, mascotSettled = false } = {}) {
   return `<div class="verdict-card is-loading" data-level="loading">
+  ${renderMascot("analyzing", mascotSettled)}
+  <div class="verdict-body">
   <p class="verdict-sentence"><span class="spinner" aria-hidden="true"></span>${escapeHtml(t("verdictLoading"))}</p>
+  </div>
 </div>`;
 }
 
 // A card for a page that cannot be judged (unsupported tab, read failure).
-export function renderMessage({ title = "", detail = "" } = {}) {
+export function renderMessage({ title = "", detail = "", mascotSettled = false } = {}) {
   return `<div class="verdict-card is-message" data-level="unknown">
+  ${renderMascot("unknown", mascotSettled)}
+  <div class="verdict-body">
   <h2 class="verdict-level"><span class="level-word">${escapeHtml(title)}</span></h2>
   ${detail ? `<p class="verdict-detail">${escapeHtml(detail)}</p>` : ""}
+  </div>
 </div>`;
 }
 

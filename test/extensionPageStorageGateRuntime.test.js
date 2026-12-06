@@ -11,7 +11,8 @@ import {
   renderMessage,
   renderMoreMenu,
   renderVerdict,
-  safeDocumentUrl
+  safeDocumentUrl,
+  verdictMascotState
 } from "../src/popupView.js";
 
 const popupSource = await readFile(new URL("../src/popup.js", import.meta.url), "utf8");
@@ -304,6 +305,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
     renderMoreMenu,
     renderVerdict,
     safeDocumentUrl,
+    verdictMascotState,
     buildReportPayload: () => ({}),
     buildJsonReport: () => "",
     buildMarkdownReport: () => "",
