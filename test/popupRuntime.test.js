@@ -1164,6 +1164,91 @@ test("a failed press shows a short error, reads the choices again, and leaves th
   }
 });
 
+// Final review: what the "현재" line may claim, and a consent tool's screen.
+test("with no banner showing, what is chosen now is unknown, and a consent tool seen on the page is not called absent", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [], current: "unknown" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /지금 무엇을 골랐는지는 알 수 없어요/.test(behaviorText(popup)), "the unknown current line");
+    assert.doesNotMatch(behaviorText(popup), /아직 고르지 않았어요/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+  try {
+    // A Sourcepoint banner drawn in its own frame: behavior saw the tool.
+    const popup = await startPopup({
+      locale: "ko",
+      page: { consent: { detected: true, containers: [], cmpFrames: ["Sourcepoint"] } },
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [], current: "unknown" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /사이트의 쿠키 선택 화면을 여기서 읽을 수 없어요/.test(behaviorText(popup)), "the neutral line");
+    assert.doesNotMatch(behaviorText(popup), /쿠키 선택 화면이 없어요/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a consent tool's stored choice makes the current choice unknown, and one from an earlier visit says so", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      pageWorld: { OneTrust: { RejectAll() {}, AllowAll() {}, IsAlertBoxClosed: () => true } },
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [], current: "unknown" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 2, "the platform's choices");
+    assert.match(behaviorText(popup), /지금 무엇을 골랐는지는 알 수 없어요/);
+    assert.doesNotMatch(behaviorText(popup), /아직 고르지 않았어요/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      network: {
+        cookies: [{ name: "OptanonAlertBoxClosed", domain: "www.example.com", path: "/", changedThisSession: false }]
+      },
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [], current: "unknown" }) : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /현재: 이전 방문에서 이미 골랐어요/.test(behaviorText(popup)), "the earlier-visit line");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// Ruling R-FR4: the content script answers NOT_CONFIRMED when the banner
+// stayed after the press.
+test("a press the site ignored is reported as not applied, with no check of the page afterwards", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") return consentOptions();
+        if (message.type === "APPLY_CONSENT_CHOICE") return { ok: false, code: "NOT_CONFIRMED" };
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-1" }) });
+    await waitUntil(() => /사이트에 적용하지 못했어요/.test(behaviorText(popup)), "the error");
+    assert.doesNotMatch(behaviorText(popup), /모두 거절을 적용했어요/);
+    assert.equal(popup.state.timers.filter((timer) => timer.delay === 4_000).length, 0);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
 // Fix round 1: option ids are positions in the content script's latest read.
 // While a fresh read is in flight the ids on screen may name other buttons,
 // so nothing can be pressed until it lands.

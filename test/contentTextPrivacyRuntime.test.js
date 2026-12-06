@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
+import { analyzeBehavior } from "../src/behavior.js";
 import { rankDocumentLinks } from "../src/documentLinks.js";
 
 const contentSource = await readFile(new URL("../src/content.js", import.meta.url), "utf8");
@@ -34,6 +35,7 @@ class MockElement {
     node.parentNode = this;
     node.parentElement = this;
     this.childNodes.push(node);
+    setConnected(node, this.isConnected);
     return node;
   }
 
@@ -61,7 +63,7 @@ class MockElement {
     if (index >= 0) this.parentNode.childNodes.splice(index, 1);
     this.parentNode = null;
     this.parentElement = null;
-    this.isConnected = false;
+    setConnected(this, false);
   }
 
   getRootNode() {
@@ -97,8 +99,10 @@ class MockElement {
     this.scrolledIntoView = options;
   }
 
+  // A site's own click handler runs inside click(), as in a browser.
   click() {
     this.clicks = (this.clicks || 0) + 1;
+    this.onClick?.();
   }
 
   matches(selector) {
@@ -120,6 +124,13 @@ class MockElement {
     }
     return false;
   }
+}
+
+// Like the DOM: a removed subtree is disconnected, and one added back is not.
+function setConnected(node, connected) {
+  if (node.nodeType !== 1) return;
+  node.isConnected = connected;
+  for (const child of node.childNodes) setConnected(child, connected);
 }
 
 class MockText {
@@ -371,12 +382,18 @@ function loadContentRuntime(
     messages,
     mutationObservers,
     timers,
+    // `response` is read when asked, so an answer sent later shows too.
     dispatchMessage(message) {
       let response = null;
       const asynchronous = messageListener(message, {}, (value) => {
         response = value;
       });
-      return { asynchronous, response };
+      return {
+        asynchronous,
+        get response() {
+          return response;
+        }
+      };
     },
     dispatchWindow(type, event = {}) {
       for (const listener of windowEventListeners.get(type) || []) listener(event);
@@ -1081,7 +1098,9 @@ function consentButton(parent, text, attributes = {}) {
   return button;
 }
 
-function consentBanner(buttons) {
+// Like a real banner, it closes when one of its buttons is pressed, unless
+// `closes` is false (a site that ignores the click).
+function consentBanner(buttons, { closes = true } = {}) {
   const html = new MockElement("html");
   const body = html.appendChild(new MockElement("body"));
   const dialog = body.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
@@ -1089,6 +1108,7 @@ function consentBanner(buttons) {
   const elements = buttons.map((entry) =>
     typeof entry === "string" ? consentButton(dialog, entry) : consentButton(dialog, entry.text, entry.attributes)
   );
+  if (closes) for (const element of elements) element.onClick = () => dialog.remove();
   return { html, body, dialog, elements, document: new MockDocument(html, body) };
 }
 
@@ -1271,12 +1291,14 @@ test("applying an unknown consent option id answers NOT_FOUND", () => {
 });
 
 test("applying a consent choice presses once, records it as unveily's own, and reports it as current", () => {
-  const { document, elements } = consentBanner(["모두 거절", "필수만 허용", "모두 허용"]);
+  const { document, body, dialog, elements } = consentBanner(["모두 거절", "필수만 허용", "모두 허용"]);
   const runtime = loadContentRuntime(document);
   const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
 
   const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: "reject_all" });
 
+  // The banner closed on the press: confirmed at once, answered at once.
+  assert.equal(applied.asynchronous, false);
   assert.deepEqual(plain(applied.response), { ok: true, kind: "reject_all" });
   assert.equal(elements[0].clicks, 1);
   assert.equal(elements[1].clicks, undefined);
@@ -1285,9 +1307,13 @@ test("applying a consent choice presses once, records it as unveily's own, and r
   assert.equal(consent.choiceKind, "reject_all");
   assert.equal(consent.choice.via, "unveily");
 
+  // The site's settings link opens the banner again.
+  const reopen = () => body.appendChild(dialog);
+  reopen();
   const second = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
   runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: second.options[1].id, kind: second.options[1].kind });
   assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "necessary_only");
+  reopen();
   const third = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
   runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: third.options[2].id, kind: third.options[2].kind });
   assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "accepted");
@@ -1330,8 +1356,16 @@ test("opening cookie settings never follows a link to another page", () => {
   const body = html.appendChild(new MockElement("body"));
   const link = consentButton(body, "Cookie settings", { tag: "a", href: "https://other.example/cookies" });
   const runtime = loadContentRuntime(new MockDocument(html, body));
+  // Such a link is never offered: the popup could not open it anyway.
+  const offered = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.equal(offered.source, "none");
+  assert.equal(offered.settingsLink, null);
+
+  // One that leads elsewhere only after it was listed is still not followed.
+  link.setAttribute("href", "#cookies");
   const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
   assert.equal(response.source, "settings_link");
+  link.setAttribute("href", "https://other.example/cookies");
 
   const opened = runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id });
 
@@ -1631,7 +1665,10 @@ test("automatic refusal waits for a banner that appears later", () => {
   const accept = consentButton(dialog, "Accept all");
   const reject = consentButton(dialog, "Reject all");
   observer.callback([{ type: "childList", addedNodes: [dialog], target: body }]);
-  runtime.runTimerWithDelay(200);
+  // A burst of page changes is read at most once a second.
+  observer.callback([{ type: "childList", addedNodes: [accept], target: dialog }]);
+  assert.equal(Array.from(runtime.timers.values()).filter((timer) => timer.delay === 1000).length, 1);
+  runtime.runTimerWithDelay(1000);
   pressAuto(runtime);
 
   assert.equal(reject.clicks, 1);
@@ -1745,4 +1782,299 @@ test("the watch for a banner ends after 30 seconds, and a later update does not 
   runtime.dispatchWindow("pagehide", { isTrusted: true, persisted: true });
   runtime.dispatchWindow("pageshow", { isTrusted: true, persisted: true });
   noNewWindow();
+});
+
+// --- Final review fixes ---------------------------------------------------------
+
+function koreanModal(text, buttons) {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const dialog = body.appendChild(new MockElement("div", { role: "dialog" }));
+  dialog.appendChild(new MockText(text));
+  const elements = buttons.map((label) => consentButton(dialog, label));
+  for (const element of elements) element.onClick = () => dialog.remove();
+  return { elements, document: new MockDocument(html, body) };
+}
+
+// Runs the press checks (every 250 ms, about 2 s) until none is left.
+function runPressChecks(runtime) {
+  let runs = 0;
+  while (Array.from(runtime.timers.values()).some((timer) => timer.delay === 250)) {
+    runtime.runTimerWithDelay(250);
+    runs += 1;
+    assert.ok(runs <= 8, "the checks end after about 2 seconds");
+  }
+  return runs;
+}
+
+// Ruling R-FR5: agreeing to marketing messages, a third party's use of an
+// order or location access is not a cookie choice.
+test("dialogs about other agreements are never refused automatically nor offered as cookie choices", () => {
+  for (const [text, buttons] of [
+    ["광고성 정보(SMS·이메일) 수신에 동의하시겠어요?", ["동의", "거부"]],
+    ["주문을 위해 개인정보 제3자 제공에 동의해 주세요.", ["동의", "거부"]],
+    ["위치 정보 이용에 동의하시겠어요?", ["거절", "허용"]],
+    ["Do you consent to receive our newsletter?", ["Agree", "Decline"]]
+  ]) {
+    const modal = koreanModal(text, buttons);
+    const runtime = autoRuntime(modal.document);
+    assert.equal(autoPressTimers(runtime).length, 0, text);
+    for (const timer of Array.from(runtime.timers.values())) if (timer.delay === 600) timer.callback();
+    assert.deepEqual(modal.elements.map((element) => element.clicks), [undefined, undefined], text);
+    const options = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+    assert.equal(options.source, "none", text);
+    assert.deepEqual(plain(options.options), [], text);
+  }
+});
+
+test("a cookie banner still counts by its cookie word, a consent tool's marker or a platform's button", () => {
+  const byWord = koreanModal("이 사이트는 쿠키를 사용해요. 동의하시겠어요?", ["동의", "거부"]);
+  const wordRuntime = autoRuntime(byWord.document);
+  pressAuto(wordRuntime);
+  assert.equal(byWord.elements[1].clicks, 1);
+  assert.equal(wordRuntime.readPage().consent.choice.kind, "reject_all");
+
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const marked = body.appendChild(new MockElement("div", { role: "dialog", class: "didomi-popup" }));
+  marked.appendChild(new MockText("We and our partners ask for your consent."));
+  const markedButtons = ["Agree", "Disagree"].map((label) => consentButton(marked, label));
+  const markedOptions = loadContentRuntime(new MockDocument(html, body)).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.deepEqual(plain(markedOptions.options.map((option) => option.kind)), ["reject_all", "accept_all"]);
+  assert.equal(markedButtons[1].clicks, undefined);
+
+  const platform = koreanModal("서비스 이용에 동의하시겠어요?", []);
+  const dialog = platform.document.body.childNodes[0];
+  consentButton(dialog, "Reject", { id: "onetrust-reject-all-handler" });
+  consentButton(dialog, "동의", {});
+  const platformOptions = loadContentRuntime(platform.document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.deepEqual(plain(platformOptions.options.map((option) => option.kind)), ["reject_all", "accept_all"]);
+});
+
+test("Korean and English refusals, negations and necessary-only wordings are read strictly", () => {
+  const expected = {
+    reject_all: [
+      "미동의",
+      "비동의",
+      "부동의",
+      "동의 안 함",
+      "동의안함",
+      "동의 안함",
+      "허용 안 함",
+      "허용안함",
+      "쿠키 허용 안 함",
+      "동의하지 않음",
+      "허용하지 않음",
+      "수락 안 함",
+      "Disagree",
+      "I disagree",
+      "Do not agree",
+      "Continue without accepting",
+      "Do not accept",
+      "Deny"
+    ],
+    necessary_only: [
+      "Allow necessary cookies",
+      "Allow essential cookies only",
+      "Accept only necessary",
+      "Use necessary cookies only",
+      "Necessary cookies only",
+      "필수 쿠키만 허용하기",
+      "필수만 허용"
+    ],
+    accept_all: ["모두 동의", "전부 동의", "전부동의", "Accept all", "Allow all cookies", "동의"],
+    none: ["거절하지 않음", "Don't reject", "Do not reject", "동의 (거부 시 일부 기능 제한)", "Only necessary cookies are set for this site."]
+  };
+  for (const [kind, labels] of Object.entries(expected)) {
+    for (const label of labels) {
+      const { document } = consentBanner([label]);
+      const { response } = loadContentRuntime(document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+      assert.deepEqual(plain(response.options.map((option) => option.kind)), kind === "none" ? [] : [kind], label);
+    }
+  }
+});
+
+test("a negated accept button is never pressed or offered as allow-all, and a negated refusal is no refusal", () => {
+  // "쿠키 허용 안 함" first: once read as accept, it hid the real refusal.
+  const { document, elements } = consentBanner(["쿠키 허용 안 함", "쿠키 모두 허용"]);
+  const runtime = loadContentRuntime(document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.deepEqual(plain(response.options.map(({ kind, label }) => ({ kind, label }))), [
+    { kind: "reject_all", label: "쿠키 허용 안 함" },
+    { kind: "accept_all", label: "쿠키 모두 허용" }
+  ]);
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: "reject_all" });
+  assert.deepEqual(plain(applied.response), { ok: true, kind: "reject_all" });
+  assert.deepEqual(elements.map((element) => element.clicks), [1, undefined]);
+  assert.equal(runtime.readPage().consent.choice.kind, "reject_all");
+
+  // Automatic refusal never presses "거절하지 않음" (do not refuse).
+  const negated = consentBanner(["거절하지 않음", "모두 허용"]);
+  const auto = autoRuntime(negated.document);
+  assert.equal(autoPressTimers(auto).length, 0);
+
+  // The audit runner's locator reads the negations the same way.
+  const located = loadContentRuntime(consentBanner(["허용 안 함", "거절하지 않음", "모두 허용"]).document).dispatchMessage({
+    type: "LOCATE_CONSENT_CONTROLS",
+    focusKind: "reject_all"
+  }).response;
+  assert.deepEqual(plain(located.controls.map((control) => [control.text, control.kind])), [
+    ["허용 안 함", "reject_all"],
+    ["모두 허용", "accept_all"]
+  ]);
+  // A user's own click on "허용 안 함" is recorded as a refusal.
+  const clicked = consentBanner(["허용 안 함", "모두 허용"]);
+  const watched = loadContentRuntime(clicked.document, { automaticAllowed: true });
+  clicked.document.dispatch("click", { isTrusted: true, target: clicked.elements[0] });
+  assert.equal(watched.readPage().consent.choice.kind, "reject_all");
+});
+
+// Ruling R-FR4: unveily's press is its choice only once the banner goes.
+test("a press the site ignores is not recorded: automatic refusal says nothing and the popup hears it failed", () => {
+  const ignored = consentBanner(["모두 동의", "모두 거절"], { closes: false });
+  const auto = autoRuntime(ignored.document);
+  pressAuto(auto);
+  assert.equal(ignored.elements[1].clicks, 1);
+  assert.equal(runPressChecks(auto), 8);
+  assert.equal(auto.readPage().consent.choice, null);
+  const shown = auto.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.equal(shown.via, null, "the popup does not say it refused automatically");
+  assert.equal(shown.current, "none");
+  assert.equal(autoPressTimers(auto).length, 0, "and it does not press again");
+
+  const popup = consentBanner(["모두 거절", "모두 허용"], { closes: false });
+  const runtime = loadContentRuntime(popup.document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: "reject_all" });
+  assert.equal(applied.asynchronous, true, "the answer waits for the check");
+  assert.equal(applied.response, null);
+  assert.equal(popup.elements[0].clicks, 1);
+  runPressChecks(runtime);
+  assert.deepEqual(plain(applied.response), { ok: false, code: "NOT_CONFIRMED" });
+  assert.equal(runtime.readPage().consent.choice, null);
+});
+
+test("a banner that closes a moment after the press is confirmed then, with the press time kept", () => {
+  const slow = consentBanner(["모두 거절", "모두 허용"], { closes: false });
+  const runtime = loadContentRuntime(slow.document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  const before = Date.now();
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: "reject_all" });
+  runtime.runTimerWithDelay(250);
+  assert.equal(applied.response, null);
+  slow.dialog._style = { display: "none" };
+  runtime.runTimerWithDelay(250);
+  assert.deepEqual(plain(applied.response), { ok: true, kind: "reject_all" });
+  const choice = runtime.readPage().consent.choice;
+  assert.equal(choice.kind, "reject_all");
+  assert.ok(Date.parse(choice.at) >= before - 1000 && Date.parse(choice.at) <= Date.now());
+
+  const slowAuto = consentBanner(["Accept all", "Reject all"], { closes: false });
+  const auto = autoRuntime(slowAuto.document);
+  pressAuto(auto);
+  assert.equal(auto.readPage().consent.choice, null);
+  slowAuto.dialog.remove();
+  auto.runTimerWithDelay(250);
+  assert.equal(auto.readPage().consent.choice.via, "auto");
+  assert.equal(auto.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.via, "auto");
+});
+
+test("a listed option that now leads to another page is not pressed", () => {
+  const { document, elements } = consentBanner([{ text: "모두 거절", attributes: { tag: "a", href: "#" } }, "모두 허용"]);
+  const runtime = loadContentRuntime(document);
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.equal(response.options[0].kind, "reject_all");
+  elements[0].setAttribute("href", "https://elsewhere.example/refuse");
+  const applied = runtime.dispatchMessage({ type: "APPLY_CONSENT_CHOICE", optionId: response.options[0].id, kind: "reject_all" });
+  assert.deepEqual(plain(applied.response), { ok: false, code: "STALE" });
+  assert.equal(elements[0].clicks, undefined);
+});
+
+test("the cookie settings opener skips links to other pages and controls that save or accept", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  body.appendChild(new MockText("A news article."));
+  const footer = body.appendChild(new MockElement("footer"));
+  const button = consentButton(footer, "Cookie Settings", { tag: "button" });
+  const link = consentButton(footer, "Your Privacy Choices", { tag: "a", href: "https://content.example/privacy-choices" });
+  const runtime = loadContentRuntime(new MockDocument(html, body));
+  const { response } = runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" });
+  assert.equal(response.source, "settings_link");
+  assert.equal(response.settingsLink.label, "Cookie Settings");
+  const opened = runtime.dispatchMessage({ type: "OPEN_COOKIE_SETTINGS", linkId: response.settingsLink.id }).response;
+  assert.deepEqual(plain(opened), { ok: true });
+  assert.equal(button.clicks, 1);
+  assert.equal(link.clicks, undefined);
+
+  // Only a link elsewhere, or a control that saves: nothing is offered.
+  const onlyLink = new MockElement("html");
+  const onlyLinkBody = onlyLink.appendChild(new MockElement("body"));
+  consentButton(onlyLinkBody, "Your Privacy Choices", { tag: "a", href: "https://content.example/privacy-choices" });
+  consentButton(onlyLinkBody, "쿠키 설정 저장");
+  consentButton(onlyLinkBody, "Cookie settings: accept all");
+  const none = loadContentRuntime(new MockDocument(onlyLink, onlyLinkBody)).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.equal(none.source, "none");
+  assert.equal(none.settingsLink, null);
+});
+
+test("what is chosen now is unknown without a banner, after saved preferences, and only none while a banner asks", () => {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  body.appendChild(new MockText("A news article."));
+  const noBanner = loadContentRuntime(new MockDocument(html, body)).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response;
+  assert.equal(noBanner.current, "unknown");
+
+  const asking = consentBanner(["모두 거절", "모두 허용"]);
+  assert.equal(loadContentRuntime(asking.document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "none");
+
+  const saved = consentBanner(["설정 저장", "모두 허용"], { closes: false });
+  const runtime = loadContentRuntime(saved.document, { automaticAllowed: true });
+  saved.document.dispatch("click", { isTrusted: true, target: saved.elements[0] });
+  assert.equal(runtime.readPage().consent.choice.kind, "save_preferences");
+  assert.equal(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.current, "unknown");
+});
+
+test("any click of the user's inside a banner stops automatic refusal, inside a shadow root too", () => {
+  // Opening the banner's own settings is the user taking over.
+  const settings = consentBanner(["Accept all", "Reject all", "Cookie settings"]);
+  const runtime = autoRuntime(settings.document);
+  assert.equal(autoPressTimers(runtime).length, 1);
+  settings.document.dispatch("click", { isTrusted: true, target: settings.elements[2] });
+  for (const timer of Array.from(runtime.timers.values())) if (timer.delay === 600) timer.callback();
+  assert.equal(settings.elements[1].clicks, undefined);
+
+  // A banner inside an open shadow root: the event's target is the host.
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const host = body.appendChild(new MockElement("div", { id: "consent-host" }));
+  const shadow = new MockElement("div");
+  shadow.host = host;
+  const banner = shadow.appendChild(new MockElement("div", { role: "dialog", "aria-label": "Cookie consent" }));
+  banner.appendChild(new MockText("We use cookies."));
+  const reject = consentButton(banner, "Reject all");
+  const document = new MockDocument(html, body);
+  const watched = loadContentRuntime(document, { automaticAllowed: true, settingsExtra: AUTO });
+  document.dispatch("click", { isTrusted: true, target: host, composedPath: () => [reject, banner, shadow, host, body, html] });
+  assert.equal(watched.readPage().consent.choice?.kind, "reject_all");
+  assert.equal(watched.readPage().consent.choice?.via, "user");
+});
+
+test("the popup's options and the behavior verdict agree on which labels refuse", () => {
+  const labels = {
+    refusal: ["미동의", "동의 안 함", "허용안함", "동의하지 않음", "모두 거절", "거부", "Disagree", "Do not agree", "Reject all", "Continue without accepting"],
+    notRefusal: ["거절하지 않음", "Don't reject", "모두 동의", "전부동의", "Accept all"]
+  };
+  for (const [group, list] of Object.entries(labels)) {
+    for (const label of list) {
+      const { document } = consentBanner(["모두 허용", label]);
+      const kinds = loadContentRuntime(document).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options.map((option) => option.kind);
+      const behavior = analyzeBehavior({
+        pageUrl: "https://shop.example.co.kr/",
+        pageLanguage: "ko",
+        consent: { detected: true, containers: [{ text: "쿠키", buttons: ["모두 허용", label], toggles: [] }] }
+      });
+      assert.equal(kinds.includes("reject_all"), group === "refusal", `content: ${label}`);
+      assert.equal(behavior.consent.rejectAvailable, group === "refusal", `behavior: ${label}`);
+    }
+  }
 });

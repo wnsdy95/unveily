@@ -8,12 +8,12 @@
 // what the platform object says.
 //
 // Each call below is the one its vendor documents, at the page named above it.
-// Usercentrics: the UC_UI.denyAllConsents() / UC_UI.acceptAllConsents() calls
-// could not be confirmed on a Usercentrics documentation page (its current
-// docs describe a different object), so the platform is named but nothing is
-// applied through it; its banner buttons stay the only path.
+// Other platforms (Usercentrics among them, whose calls its documentation
+// does not confirm) are not probed: their banner buttons are the only path.
 
 // What the page offers: { platform, canReject, canAccept, state }. Reads only.
+// `state` is "none" (no choice stored yet), "rejected", "accepted", "stored"
+// (a choice is stored but which one is not told) or "unknown".
 export function probeConsentPlatforms() {
   const NONE = { platform: null, canReject: false, canAccept: false, state: "unknown" };
   const MAX_PURPOSES = 100;
@@ -45,7 +45,7 @@ export function probeConsentPlatforms() {
   // https://developer.onetrust.com/onetrust/docs/javascript-api
   // OneTrust.RejectAll(), OneTrust.AllowAll(); OneTrust.IsAlertBoxClosed()
   // is false while no valid choice is stored. Which choice it was is not
-  // documented, so a stored one is "unknown".
+  // documented, so a stored one is "stored".
   function oneTrust(page) {
     const api = read(page, "OneTrust");
     if (!isObject(api)) return null;
@@ -54,7 +54,8 @@ export function probeConsentPlatforms() {
     if (!canReject && !canAccept) return null;
     const closed = callState(api, "IsAlertBoxClosed");
     if (!closed.ok) return null;
-    return { platform: "onetrust", canReject, canAccept, state: closed.value === false ? "none" : "unknown" };
+    const state = closed.value === false ? "none" : closed.value === true ? "stored" : "unknown";
+    return { platform: "onetrust", canReject, canAccept, state };
   }
 
   // https://www.cookiebot.com/en/developer/
@@ -70,6 +71,7 @@ export function probeConsentPlatforms() {
     if (read(api, "hasResponse") === false) state = "none";
     else if (read(api, "hasResponse") === true && kinds.every((value) => value === false)) state = "rejected";
     else if (read(api, "hasResponse") === true && kinds.every((value) => value === true)) state = "accepted";
+    else if (read(api, "hasResponse") === true) state = "stored";
     return { platform: "cookiebot", canReject: true, canAccept: true, state };
   }
 
@@ -97,21 +99,14 @@ export function probeConsentPlatforms() {
       } catch {
         keys = [];
       }
-      if (keys.length > 0 && keys.every((key) => read(read(purposes, key), "enabled") === true)) state = "accepted";
+      state = keys.length > 0 && keys.every((key) => read(read(purposes, key), "enabled") === true) ? "accepted" : "stored";
     }
     return { platform: "didomi", canReject, canAccept, state };
   }
 
-  // Named only (see the note at the top of this file).
-  function usercentrics(page) {
-    return isObject(read(page, "UC_UI")) || isObject(read(page, "__ucCmp"))
-      ? { platform: "usercentrics", canReject: false, canAccept: false, state: "unknown" }
-      : null;
-  }
-
   try {
     const page = globalThis;
-    return oneTrust(page) || cookiebot(page) || didomi(page) || usercentrics(page) || NONE;
+    return oneTrust(page) || cookiebot(page) || didomi(page) || NONE;
   } catch {
     return NONE;
   }

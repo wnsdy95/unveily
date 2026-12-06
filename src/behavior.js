@@ -26,6 +26,12 @@ const MAX_HYGIENE_EXAMPLES = 8;
 // A request this close to the consent click may belong to either side of it.
 const CHOICE_AMBIGUITY_MS = 1000;
 const MANY_VENDORS = 4;
+const HANGUL_PATTERN = /[\uac00-\ud7a3]/u;
+
+function deepFreeze(value) {
+  for (const inner of Object.values(value)) if (inner && typeof inner === "object") deepFreeze(inner);
+  return Object.freeze(value);
+}
 
 export const BEHAVIOR_FINDING_IDS = Object.freeze([
   "tracking_after_reject",
@@ -116,6 +122,72 @@ const COOKIE_SYNC_LABELS = new Set([
   "idsync",
   "id-sync"
 ]);
+
+// Consent button wordings, shared with content.js (the popup's options and
+// automatic refusal), which cannot import modules and keeps a copy;
+// test/consentLabelPhrases.test.js keeps both equal. Latin phrases match whole
+// words; Korean ones match inside a word, spaces optional ("허용안함" reads as
+// "허용 안 함"). This file uses the refusals and the negations; its own lists
+// below read the rest.
+export const CONSENT_LABEL_PHRASES = deepFreeze({
+  // A refusal in its own words.
+  refuse: [
+    "reject",
+    "decline",
+    "deny",
+    "refuse",
+    "disagree",
+    "disallow",
+    "do not accept",
+    "don't accept",
+    "do not agree",
+    "don't agree",
+    "do not allow",
+    "don't allow",
+    "do not consent",
+    "don't consent",
+    "continue without accepting",
+    "거부",
+    "거절",
+    "동의 없이"
+  ],
+  // Only the necessary cookies: a refusal of the rest.
+  necessaryOnly: [
+    "necessary only",
+    "essential only",
+    "only necessary",
+    "only essential",
+    "accept necessary",
+    "accept essential",
+    "accept only necessary",
+    "accept only essential",
+    "allow necessary",
+    "allow essential",
+    "allow only necessary",
+    "allow only essential",
+    "use necessary",
+    "use essential",
+    "use only necessary",
+    "use only essential",
+    "necessary cookies only",
+    "essential cookies only",
+    "필수만",
+    "필수 쿠키만",
+    "필수 항목만"
+  ],
+  // Words of acceptance.
+  accept: ["accept", "agree", "allow", "동의", "허용", "수락"],
+  // A word right before an accept or refusal word turns it around ("Don't
+  // reject"); a Korean one is a prefix that starts the word (미동의, 비동의).
+  negationsBefore: ["not", "don't", "never", "미", "비", "부", "불"],
+  // So does a Korean ending right after it (동의 안 함, 허용하지 않음,
+  // 거절하지 않음).
+  negationsAfter: ["않", "안 함", "안 해", "안 할", "안 하", "하지 않", "되지 않"]
+});
+const SHARED_REFUSE_PHRASES = CONSENT_LABEL_PHRASES.refuse.map(consentLabelText);
+const SHARED_KOREAN_ACCEPT_WORDS = CONSENT_LABEL_PHRASES.accept.filter((word) => HANGUL_PATTERN.test(word));
+const NEGATIONS_BEFORE = CONSENT_LABEL_PHRASES.negationsBefore.map(consentLabelText);
+const NEGATIONS_AFTER = CONSENT_LABEL_PHRASES.negationsAfter.map(consentLabelText);
 
 const REJECT_CHOICE_KINDS = new Set(["reject_all", "necessary_only", "reject", "rejected"]);
 const ACCEPT_CHOICE_KINDS = new Set(["accept_all", "accept", "accepted"]);
@@ -340,10 +412,94 @@ function choosesNecessaryOnly(words) {
   return words.some((word) => CHOOSING_WORDS.has(word) || CONSENT_WORD_STEMS.some((stem) => word.startsWith(stem)));
 }
 
+// A label (or any page text) as lower-case words joined by single spaces,
+// apostrophes dropped ("Don’t" reads "dont"), as content.js reads it.
+function consentLabelText(label) {
+  return text(label, MAX_LABEL_CHARS)
+    .toLowerCase()
+    .replace(/['’]/g, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .join(" ");
+}
+
+// [start, end) of the first `phrase` in `labelText` at or after `from`, or
+// null: a Latin phrase as whole words, a Korean one inside a word with or
+// without spaces between its letters. Index scans, as in content.js.
+function consentPhraseAt(labelText, phrase, from = 0) {
+  if (!HANGUL_PATTERN.test(phrase)) {
+    const index = ` ${labelText} `.indexOf(` ${phrase} `, from);
+    return index < 0 ? null : [index, index + phrase.length];
+  }
+  const letters = phrase.replaceAll(" ", "");
+  for (let start = labelText.indexOf(letters[0], from); start >= 0; start = labelText.indexOf(letters[0], start + 1)) {
+    let index = start;
+    let matched = 0;
+    while (index < labelText.length && matched < letters.length) {
+      if (labelText[index] === " " && matched > 0) {
+        index += 1;
+        continue;
+      }
+      if (labelText[index] !== letters[matched]) break;
+      index += 1;
+      matched += 1;
+    }
+    if (matched === letters.length) return [start, index];
+  }
+  return null;
+}
+
+// A negation right before [start, end) ("not", "dont", or a Korean prefix
+// starting the word: 미동의) or a Korean ending right after it (동의 안 함,
+// 거절하지 않음).
+function consentPhraseNegated(labelText, start, end) {
+  const before = labelText.slice(0, start).trimEnd();
+  for (const negation of NEGATIONS_BEFORE) {
+    if (HANGUL_PATTERN.test(negation)) {
+      const at = start - negation.length;
+      if (at >= 0 && labelText.slice(at, start) === negation && (at === 0 || labelText[at - 1] === " ")) return true;
+    } else if (before === negation || before.endsWith(` ${negation}`)) {
+      return true;
+    }
+  }
+  let after = end;
+  while (labelText[after] === " ") after += 1;
+  return NEGATIONS_AFTER.some((negation) => consentPhraseAt(labelText, negation, after)?.[0] === after);
+}
+
+// The shared reading of refusals: one in the label's own words, a negated
+// one ("거절하지 않음", "Don't reject": no refusal) and a negated Korean
+// accept word ("허용 안 함", "미동의": a refusal).
+function readConsentNegations(label) {
+  const labelText = consentLabelText(label);
+  const reading = { refused: false, negatedRefusal: false, negatedKoreanAccept: false };
+  const each = (phrases, found) => {
+    for (const phrase of phrases) {
+      for (let span = consentPhraseAt(labelText, phrase); span; span = consentPhraseAt(labelText, phrase, span[1])) {
+        found(consentPhraseNegated(labelText, span[0], span[1]));
+      }
+    }
+  };
+  each(SHARED_REFUSE_PHRASES, (negated) => {
+    if (negated) reading.negatedRefusal = true;
+    else reading.refused = true;
+  });
+  each(SHARED_KOREAN_ACCEPT_WORDS, (negated) => {
+    if (negated) reading.negatedKoreanAccept = true;
+  });
+  return reading;
+}
+
 function consentButtonKind(label) {
   const normalized = normalizeLabel(label);
   if (!normalized) return "other";
-  if (REJECT_PHRASES.some((phrase) => normalized.includes(phrase))) return "reject";
+  const reading = readConsentNegations(normalized);
+  // "거절하지 않음" and "Don't reject" refuse nothing; "동의 안 함",
+  // "허용 안 함" and "수락 안 함" do.
+  if (reading.negatedKoreanAccept) return "reject";
+  if (!reading.negatedRefusal && (reading.refused || REJECT_PHRASES.some((phrase) => normalized.includes(phrase)))) {
+    return "reject";
+  }
   if (OPT_OUT_PHRASES.some((phrase) => normalized.includes(phrase))) return "optout";
   const words = normalized.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   if (continuesWithoutConsent(words)) return "reject";

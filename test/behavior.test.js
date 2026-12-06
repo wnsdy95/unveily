@@ -226,6 +226,26 @@ test("a Korean banner with accept only has no refusal option, as a note that lea
   assert.equal(analyzeBehavior(inputFor({ ...site, consent: { banner: ["자세히 보기"] } })).consent.noRefusalOption, false);
 });
 
+// Final review: Korean refusals written as a negated accept word, and
+// refusals that are themselves negated.
+test("a Korean banner's negated accept wording counts as a refusal, and a negated refusal does not", () => {
+  const site = { pageUrl: "https://shop.example.co.kr/", pageLanguage: "ko", requests: ["shop.example.co.kr"] };
+  for (const refusal of ["동의 안 함", "동의안함", "동의 안함", "허용 안 함", "허용안함", "수락 안 함", "미동의", "비동의", "부동의", "동의하지 않음", "Disagree", "Don't allow"]) {
+    const offered = analyzeBehavior(inputFor({ ...site, consent: { banner: ["동의", refusal] } }));
+    assert.equal(offered.consent.rejectAvailable, true, refusal);
+    assert.equal(offered.consent.noRefusalOption, false, refusal);
+  }
+  for (const notRefusal of ["거절하지 않음", "Don't reject", "Do not reject"]) {
+    const result = analyzeBehavior(inputFor({ ...site, consent: { banner: ["동의", notRefusal] } }));
+    assert.equal(result.consent.rejectAvailable, false, notRefusal);
+    assert.equal(result.consent.noRefusalOption, true, notRefusal);
+  }
+  // "전부 동의" (agree to all) is acceptance, and "동의 안내" (about consent) no refusal.
+  for (const accept of ["전부 동의", "전부동의", "동의 안내"]) {
+    assert.equal(analyzeBehavior(inputFor({ ...site, consent: { banner: [accept] } })).consent.noRefusalOption, true, accept);
+  }
+});
+
 test("an opt-in site keeps the high no-reject finding instead of the note", () => {
   const result = analyzeBehavior(
     inputFor({

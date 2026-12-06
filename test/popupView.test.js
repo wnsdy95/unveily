@@ -276,6 +276,15 @@ test("without options the block offers the site's cookie settings, or says the s
   assert.match(chosen, /consentNoChoiceNow\|/);
   assert.doesNotMatch(chosen, /consentNoChoiceScreen/);
   assert.equal(renderConsentChoices(null, { t }), "");
+
+  // A consent tool behavior saw has a screen, only not one readable here.
+  for (const current of ["none", "unknown", "earlier"]) {
+    const tool = renderConsentChoices(consentChoices({ source: "none", options: [], current, consentTool: true }), { t });
+    assert.match(tool, /consentChoiceScreenUnreadable\|/, current);
+    assert.doesNotMatch(tool, /consentNoChoiceScreen|consentNoChoiceNow/, current);
+  }
+  const unknown = renderConsentChoices(consentChoices({ source: "none", options: [], current: "unknown" }), { t });
+  assert.match(unknown, /consentCurrent_unknown\|/);
 });
 
 test("while applying, the buttons are disabled; afterwards the block says what was applied or that it failed", () => {

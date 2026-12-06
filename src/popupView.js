@@ -79,8 +79,7 @@ const CONSENT_NOTICES = Object.freeze({
 const CONSENT_PLATFORM_NAMES = Object.freeze({
   onetrust: "OneTrust",
   cookiebot: "Cookiebot",
-  didomi: "Didomi",
-  usercentrics: "Usercentrics"
+  didomi: "Didomi"
 });
 const CONSENT_KIND_ORDER = Object.keys(CONSENT_OPTION_KEYS);
 const MAX_CONSENT_LABEL_CHARS = 60;
@@ -501,7 +500,15 @@ export function renderConsentChoices(state, { t } = {}) {
   } else if (linkId) {
     body = `<div class="consent-options"><button type="button" class="consent-option consent-settings" data-action="open-cookie-settings" data-cookie-settings="${escapeHtml(linkId)}"${disabled}><span class="consent-option-kind">${escapeHtml(t("consentSettingsLink"))}</span></button></div>`;
   } else {
-    body = `<p class="consent-note">${escapeHtml(t(["none", "unknown"].includes(current) ? "consentNoChoiceScreen" : "consentNoChoiceNow"))}</p>`;
+    // A consent tool seen on the page has a choice screen, only not one
+    // readable here.
+    const noScreenKey =
+      state.consentTool === true
+        ? "consentChoiceScreenUnreadable"
+        : ["none", "unknown"].includes(current)
+          ? "consentNoChoiceScreen"
+          : "consentNoChoiceNow";
+    body = `<p class="consent-note">${escapeHtml(t(noScreenKey))}</p>`;
     // Ruling R-P1: no choice to make here, but the ad companies' cookies can
     // be blocked with the action below.
     if (state.adCookieHint === true) body += `<p class="consent-note">${escapeHtml(t("consentNoChoiceAdCookies"))}</p>`;

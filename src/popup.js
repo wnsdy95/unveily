@@ -78,9 +78,9 @@ const KIND_FOR_AREA = Object.freeze({ policy: "privacy", terms: "terms" });
 const LOCALE_PREFERENCES = new Set(["auto", "ko", "en"]);
 const CONSENT_OPTION_KINDS = Object.freeze(["reject_all", "necessary_only", "accept_all"]);
 const CONSENT_SOURCES = new Set(["banner", "settings_link", "none"]);
-const CONSENT_CURRENT = new Set(["none", "rejected", "necessary_only", "accepted"]);
-const CONSENT_PLATFORMS = new Set(["onetrust", "cookiebot", "didomi", "usercentrics"]);
-const CONSENT_PLATFORM_STATES = new Set(["none", "rejected", "accepted", "unknown"]);
+const CONSENT_CURRENT = new Set(["none", "rejected", "necessary_only", "accepted", "unknown"]);
+const CONSENT_PLATFORMS = new Set(["onetrust", "cookiebot", "didomi"]);
+const CONSENT_PLATFORM_STATES = new Set(["none", "rejected", "accepted", "stored", "unknown"]);
 const MAX_CONSENT_OPTION_ID_LENGTH = 16;
 const MAX_CONSENT_LABEL_LENGTH = 60;
 // Spec §2: the page is checked again 4 s after a choice is applied, and the
@@ -477,7 +477,7 @@ function readConsentOptions(response) {
     source: response.source,
     options,
     settingsLink: validId(link?.id) ? { id: link.id } : null,
-    current: CONSENT_CURRENT.has(response.current) ? response.current : "none",
+    current: CONSENT_CURRENT.has(response.current) ? response.current : "unknown",
     // Only the one value the view knows how to word.
     via: response.via === "auto" ? "auto" : null
   };
@@ -507,15 +507,23 @@ function consentChoicesView(state, behavior, adCookiesBlockable = false, cookieB
   const options = CONSENT_OPTION_KINDS.filter((kind) => byKind.has(kind)).map((kind) => byKind.get(kind));
   // Neither the page nor a platform answered: nothing to show.
   if (!state.readable && options.length === 0) return null;
+  // "Nothing chosen yet" only while the page's banner asks and nothing says
+  // otherwise: a consent tool's stored choice, or one behavior saw made on an
+  // earlier visit, wins; with no banner the content script already says
+  // "unknown".
   let current = state.readable ? state.current : "unknown";
   if (current === "none" || current === "unknown") {
-    if (platform?.state === "rejected" || platform?.state === "accepted") current = platform.state;
-    else if (current === "none" && behavior?.consent?.choice === "earlier") current = "earlier";
+    if (["rejected", "accepted"].includes(platform?.state)) current = platform.state;
+    else if (platform?.state === "stored") current = "unknown";
+    else if (behavior?.consent?.choice === "earlier") current = "earlier";
   }
   const source = platform ? "platform" : state.source;
   return {
     source,
     current,
+    // Behavior saw a consent tool (by its requests or its frame): its choice
+    // screen exists even when it cannot be read here.
+    consentTool: Boolean(behavior?.consent?.cmp),
     via: state.via === "auto" && (current === "rejected" || current === "necessary_only") ? "auto" : null,
     options,
     settingsLink: state.settingsLink,

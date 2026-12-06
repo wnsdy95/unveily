@@ -46,7 +46,8 @@ test("a real-shaped OneTrust is named, with both calls and the banner state", ()
     canAccept: true,
     state: "none"
   });
-  assert.equal(runInPage(probeConsentPlatforms, { OneTrust: realOneTrust({ closed: true }) }).state, "unknown");
+  // A choice is stored, which one OneTrust does not tell.
+  assert.equal(runInPage(probeConsentPlatforms, { OneTrust: realOneTrust({ closed: true }) }).state, "stored");
 });
 
 // Review Focus 4: a page's fake platform object gives a platform-free answer.
@@ -116,7 +117,8 @@ test("Cookiebot and Didomi are named with the state their API reports", () => {
     runInPage(probeConsentPlatforms, { Cookiebot: cookiebot({ preferences: true, statistics: true, marketing: true }) }).state,
     "accepted"
   );
-  assert.equal(runInPage(probeConsentPlatforms, { Cookiebot: cookiebot({ statistics: true }) }).state, "unknown");
+  assert.equal(runInPage(probeConsentPlatforms, { Cookiebot: cookiebot({ statistics: true }) }).state, "stored");
+  assert.equal(runInPage(probeConsentPlatforms, { Cookiebot: cookiebot({}, { hasResponse: undefined }) }).state, "unknown");
   assert.equal(runInPage(probeConsentPlatforms, { Cookiebot: cookiebot({}, { hasResponse: false }) }).state, "none");
   assert.deepEqual(runInPage(probeConsentPlatforms, { Cookiebot: { submitCustomConsent: "no" } }), NO_PLATFORM);
 
@@ -136,20 +138,16 @@ test("Cookiebot and Didomi are named with the state their API reports", () => {
   assert.equal(runInPage(probeConsentPlatforms, { Didomi: didomi(allOn, true) }).state, "none");
   assert.equal(
     runInPage(probeConsentPlatforms, { Didomi: didomi({ ...allOn, analytics: { id: "analytics", enabled: false } }) }).state,
-    "unknown"
+    "stored"
   );
 });
 
-// Usercentrics' UC_UI calls are not confirmed by its documentation: the
-// platform is named, but nothing is offered through it.
-test("Usercentrics is named but offers no call", () => {
+// Usercentrics' UC_UI calls are not confirmed by its documentation: it is
+// not probed at all, and nothing is applied through it.
+test("Usercentrics is not probed and offers no call", () => {
   const ucUi = { acceptAllConsents() {}, denyAllConsents() {} };
-  assert.deepEqual(runInPage(probeConsentPlatforms, { UC_UI: ucUi }), {
-    platform: "usercentrics",
-    canReject: false,
-    canAccept: false,
-    state: "unknown"
-  });
+  assert.deepEqual(runInPage(probeConsentPlatforms, { UC_UI: ucUi }), NO_PLATFORM);
+  assert.deepEqual(runInPage(probeConsentPlatforms, { __ucCmp: {} }), NO_PLATFORM);
   assert.deepEqual(runInPage(applyConsentPlatformChoice, { UC_UI: ucUi }, ["usercentrics", "reject_all"]), {
     ok: false,
     code: "UNSUPPORTED"

@@ -72,7 +72,12 @@
   const CONSENT_OPTION_KINDS = ["reject_all", "necessary_only", "accept_all"];
   // Automatic refusal (opt-in): press once, a moment after the banner is seen.
   const AUTO_REJECT_DELAY_MS = 600;
-  const AUTO_REJECT_CHECK_DELAY_MS = 200;
+  // Page changes are checked at most once a second: each check reads the
+  // whole consent area.
+  const AUTO_REJECT_CHECK_DELAY_MS = 1000;
+  // Ruling R-FR4: a press is confirmed when the banner goes within ~2 s.
+  const CONSENT_PRESS_CHECK_MS = 250;
+  const CONSENT_PRESS_CHECKS = 8;
   const AUTO_REJECT_WATCH_MS = 30000;
   const MAX_AUTO_REJECT_LABEL_LENGTH = 40;
   const MAX_AUTO_REJECT_LABEL_WORDS = 6;
@@ -107,6 +112,81 @@
   ].map(compactConsentLabel);
   // A control with one of these words saves or opens settings, never a choice.
   const CONSENT_SETTINGS_WORD_PATTERN = /설정|저장|save|manage|preferences|settings|customi[sz]e/i;
+  // A settings opener never saves, applies or accepts ("쿠키 설정 저장").
+  const COOKIE_SETTINGS_ACTION_PATTERN = /저장|적용|허용|동의|수락|save|apply|accept|allow|agree|confirm/i;
+  // Consent button wordings, shared with behavior.js (CONSENT_LABEL_PHRASES).
+  // Content scripts cannot import modules, so this is a copy, and
+  // test/consentLabelPhrases.test.js keeps both equal. Latin phrases match
+  // whole words; Korean ones match inside a word, spaces optional ("허용안함"
+  // reads as "허용 안 함").
+  const CONSENT_LABEL_PHRASES = {
+    // A refusal in its own words.
+    refuse: [
+      "reject",
+      "decline",
+      "deny",
+      "refuse",
+      "disagree",
+      "disallow",
+      "do not accept",
+      "don't accept",
+      "do not agree",
+      "don't agree",
+      "do not allow",
+      "don't allow",
+      "do not consent",
+      "don't consent",
+      "continue without accepting",
+      "거부",
+      "거절",
+      "동의 없이"
+    ],
+    // Only the necessary cookies: a refusal of the rest.
+    necessaryOnly: [
+      "necessary only",
+      "essential only",
+      "only necessary",
+      "only essential",
+      "accept necessary",
+      "accept essential",
+      "accept only necessary",
+      "accept only essential",
+      "allow necessary",
+      "allow essential",
+      "allow only necessary",
+      "allow only essential",
+      "use necessary",
+      "use essential",
+      "use only necessary",
+      "use only essential",
+      "necessary cookies only",
+      "essential cookies only",
+      "필수만",
+      "필수 쿠키만",
+      "필수 항목만"
+    ],
+    // Words of acceptance.
+    accept: ["accept", "agree", "allow", "동의", "허용", "수락"],
+    // A word right before an accept or refusal word turns it around ("Don't
+    // reject"); a Korean one is a prefix that starts the word (미동의, 비동의).
+    negationsBefore: ["not", "don't", "never", "미", "비", "부", "불"],
+    // So does a Korean ending right after it (동의 안 함, 허용하지 않음,
+    // 거절하지 않음).
+    negationsAfter: ["않", "안 함", "안 해", "안 할", "안 하", "하지 않", "되지 않"]
+  };
+  // The phrases as labels are read (consentLabelText), longest first, so
+  // "do not accept" is taken before "accept". "Opt out" is a refusal among the
+  // popup's options; behavior.js tells it apart as a US opt-out.
+  const CONSENT_REFUSE_PHRASES = consentPhraseList([...CONSENT_LABEL_PHRASES.refuse, "opt out"]);
+  const CONSENT_NECESSARY_PHRASES = consentPhraseList(CONSENT_LABEL_PHRASES.necessaryOnly);
+  const CONSENT_ACCEPT_WORDS = consentPhraseList(CONSENT_LABEL_PHRASES.accept);
+  const CONSENT_NEGATIONS_BEFORE = consentPhraseList(CONSENT_LABEL_PHRASES.negationsBefore);
+  const CONSENT_NEGATIONS_AFTER = consentPhraseList(CONSENT_LABEL_PHRASES.negationsAfter);
+  // What may stand next to a necessary-only phrase in a real button label.
+  const NECESSARY_LABEL_EXTRA_WORDS = new Set(["cookies", "cookie", "쿠키", "only", "please", "use", "만", "하기"]);
+  const HANGUL_PATTERN = /[\uac00-\ud7a3]/u;
+  // A consent tool's name in an element's id, class, label or title.
+  const CONSENT_TOOL_MARKER_PATTERN = /(?:^|[^a-z])(?:cmp|cookiebot|didomi|onetrust|quantcast|trustarc)(?:$|[^a-z])/;
   const CONSENT_CANDIDATE_SELECTOR = [
     "[role='dialog']",
     "dialog",
@@ -945,7 +1025,7 @@
     const text = boundedText(element, 3001, MAX_CONTAINER_NODES_VISITED, context).toLowerCase();
     const haystack = `${attrs} ${text}`;
     const hasConsentLanguage = CONSENT_HINTS.some((hint) => haystack.includes(hint));
-    const hasManagerMarker = /(?:^|[^a-z])(?:cmp|cookiebot|didomi|onetrust|quantcast|trustarc)(?:$|[^a-z])/.test(attrs);
+    const hasManagerMarker = CONSENT_TOOL_MARKER_PATTERN.test(attrs);
     const hasDialogSemantics = element.getAttribute("role") === "dialog" || element.tagName === "DIALOG";
     const hasChoiceControl = boundedElements(
       element,
@@ -966,7 +1046,7 @@
     if (!(target instanceof Element)) return null;
 
     let candidate = target;
-    for (let depth = 0; candidate && depth < 8; depth += 1, candidate = candidate.parentElement) {
+    for (let depth = 0; candidate && depth < 8; depth += 1, candidate = shadowIncludingParentElement(candidate)) {
       if (!takeDomNode(context)) return null;
       if (looksLikeConsentElement(candidate, context)) return candidate;
     }
@@ -974,9 +1054,10 @@
   }
 
   function recordConsentChoice(event) {
-    if (!event.isTrusted || !(event.target instanceof Element)) return;
+    const target = event?.isTrusted === true ? clickedElement(event) : null;
+    if (!target) return;
     const context = consentScanContext();
-    const control = boundedClosest(event.target, "button, [role='button'], a", context, 16);
+    const control = boundedClosest(target, "button, [role='button'], a", context, 16);
     const kind = control && consentChoiceKind(control, context);
     if (!control || !kind) return;
     const container = findConsentContainer(control, context);
@@ -997,9 +1078,8 @@
   }
 
   function consentChoiceKind(control, context) {
-    const controlText = normalizeText(
-      `${boundedText(control, 240, 200, context)} ${elementAttributeSummary(control, 400)}`
-    ).toLowerCase();
+    const labelText = boundedText(control, 240, 200, context);
+    const controlText = normalizeText(`${labelText} ${elementAttributeSummary(control, 400)}`).toLowerCase();
     if (!controlText) return "";
     if (
       /\b(?:necessary only|essential only|only necessary|only essential|accept necessary|accept essential)\b|필수\s*(?:쿠키)?\s*만/.test(
@@ -1008,13 +1088,22 @@
     ) {
       return "necessary_only";
     }
+    // Negations in the visible label read as the strict reading does:
+    // "거절하지 않음" and "Don't reject" refuse nothing; "허용 안 함" and
+    // "미동의" refuse.
+    const reading = readConsentLabel(labelText || controlText);
     if (
+      !reading.negatedRefusal &&
       /\b(?:reject|reject all|decline|decline all|deny|deny all|refuse|do not accept|opt[ -]?out)\b|(?:모두|전체)?\s*(?:거부|거절)/.test(
         controlText
       )
     ) {
       return "reject_all";
     }
+    // "허용 안 함", "Do not agree": a negated accept word is a refusal, and
+    // "not allow" is no acceptance.
+    if (reading.negatedKoreanAccept || (reading.refused && reading.negation && !reading.accepted)) return "reject_all";
+    if (reading.negatedAccept) return "";
     if (
       /\b(?:accept all|allow all|agree all|accept|agree|allow)\b|(?:모두|전체|전부)\s*(?:허용|동의|수락)|수락|허용|^동의$/.test(
         controlText
@@ -1180,7 +1269,9 @@
   // Audit runners drive consent banners with real pointer input, so they need
   // to know where each choice control is. Classification stays here so the
   // runner and the extension agree on what counts as accept or reject.
-  function visibleConsentControls(context) {
+  // `everyControl`: also the controls consentChoiceKind leaves without a kind
+  // (kind ""), for the popup's own strict reading ("Disagree").
+  function visibleConsentControls(context, everyControl = false) {
     const candidates = boundedElements(
       document,
       CONSENT_CANDIDATE_SELECTOR,
@@ -1209,7 +1300,7 @@
         if (seen.has(control) || !isVisible(control, context)) continue;
         seen.add(control);
         const kind = consentChoiceKind(control, context);
-        if (kind) controls.push({ element: control, kind });
+        if (kind || everyControl) controls.push({ element: control, kind, container });
       }
     }
     return controls;
@@ -1302,6 +1393,10 @@
       const label = consentOptionLabel(control, context);
       const compact = compactConsentLabel(label);
       if (!compact || !COOKIE_SETTINGS_LABELS.some((known) => compact.startsWith(known))) continue;
+      // A link to another page is never opened from the popup, so it would
+      // only hide a working button ("Your Privacy Choices" before "Cookie
+      // Settings"); a control that saves or accepts is no settings opener.
+      if (anchorNavigates(control) || COOKIE_SETTINGS_ACTION_PATTERN.test(label)) continue;
       if (isPressable(control, context)) return { element: control, label };
     }
     return null;
@@ -1315,28 +1410,123 @@
   // with a title about rejecting later must not count as a refusal. A label
   // with accept wording beyond the necessary-only phrase gets no kind.
   function strictConsentLabelKind(label) {
-    const text = String(label || "").slice(0, MAX_CONSENT_OPTION_LABEL_LENGTH * 2).toLowerCase();
-    const necessary =
-      /\b(?:necessary only|essential only|only necessary|only essential|accept necessary|accept essential)\b|필수\s*(?:쿠키)?\s*만/;
-    const reject = /\b(?:reject all|reject|decline all|decline|deny all|deny|refuse|do not accept|opt[ -]?out)\b|(?:모두|전체)?\s*(?:거부|거절)/;
-    const accept = /\b(?:accept all|allow all|agree all|accept|agree|allow)\b|(?:모두|전체|전부)\s*(?:허용|동의|수락)|수락|허용|동의/;
-    const leftover = (rest, allowed) =>
-      rest
-        .split(/[^\p{L}\p{N}]+/u)
-        .filter(Boolean)
-        .every((word) => allowed.has(word));
-    if (necessary.test(text)) {
-      if (reject.test(text.replace(necessary, " "))) return "";
-      return leftover(
-        text.replace(necessary, " "),
-        new Set(["cookies", "cookie", "쿠키", "허용", "동의", "수락", "only", "please", "만", "하기"])
-      )
+    const reading = readConsentLabel(label);
+    if (reading.negatedRefusal || reading.negatedAccept) return "";
+    if (reading.necessary) {
+      if (reading.refused) return "";
+      return reading.rest.split(" ").every((word) => !word || NECESSARY_LABEL_EXTRA_WORDS.has(word))
         ? "necessary_only"
         : "";
     }
-    if (reject.test(text)) return accept.test(text.replace(reject, " ")) ? "" : "reject_all";
-    if (accept.test(text)) return /않|\bnot\b|\bdon'?t\b|\bno\b|\bnever\b/.test(text) ? "" : "accept_all";
-    return "";
+    if (reading.refused) return reading.accepted ? "" : "reject_all";
+    return reading.accepted && !reading.negation ? "accept_all" : "";
+  }
+
+  // A label (or any page text) as lower-case words joined by single spaces,
+  // apostrophes dropped ("Don’t" reads "dont"). Cut before it is split.
+  function consentLabelText(label) {
+    return String(label || "")
+      .slice(0, MAX_CONSENT_OPTION_MATCH_LENGTH)
+      .toLowerCase()
+      .replace(/['’]/g, "")
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean)
+      .join(" ");
+  }
+
+  function consentPhraseList(phrases) {
+    return phrases
+      .map(consentLabelText)
+      .filter(Boolean)
+      .sort((a, b) => b.replaceAll(" ", "").length - a.replaceAll(" ", "").length);
+  }
+
+  // [start, end) of the first `phrase` in `text` at or after `from`, or null.
+  // A Latin phrase matches whole words; a Korean one matches inside a word,
+  // with or without spaces between its letters. Index scans, no expression.
+  function consentPhraseAt(text, phrase, from = 0) {
+    if (!HANGUL_PATTERN.test(phrase)) {
+      const index = ` ${text} `.indexOf(` ${phrase} `, from);
+      return index < 0 ? null : [index, index + phrase.length];
+    }
+    const letters = phrase.replaceAll(" ", "");
+    for (let start = text.indexOf(letters[0], from); start >= 0; start = text.indexOf(letters[0], start + 1)) {
+      let index = start;
+      let matched = 0;
+      while (index < text.length && matched < letters.length) {
+        if (text[index] === " " && matched > 0) {
+          index += 1;
+          continue;
+        }
+        if (text[index] !== letters[matched]) break;
+        index += 1;
+        matched += 1;
+      }
+      if (matched === letters.length) return [start, index];
+    }
+    return null;
+  }
+
+  // A negation right before the words at [start, end) ("not", "dont", or a
+  // Korean prefix starting the word: 미동의) or a Korean ending right after
+  // them (동의 안 함, 거절하지 않음). "전부동의" is no negation: its 부
+  // does not start the word.
+  function consentPhraseNegated(text, start, end) {
+    const before = text.slice(0, start).trimEnd();
+    for (const negation of CONSENT_NEGATIONS_BEFORE) {
+      if (HANGUL_PATTERN.test(negation)) {
+        const at = start - negation.length;
+        if (at >= 0 && text.slice(at, start) === negation && (at === 0 || text[at - 1] === " ")) return true;
+      } else if (before === negation || before.endsWith(` ${negation}`)) {
+        return true;
+      }
+    }
+    let after = end;
+    while (text[after] === " ") after += 1;
+    return CONSENT_NEGATIONS_AFTER.some((negation) => consentPhraseAt(text, negation, after)?.[0] === after);
+  }
+
+  // What a label says, phrase by phrase: each refusal, necessary-only phrase
+  // and accept word is found (longest first), checked for a negation, then
+  // blanked out, so `rest` holds the words no phrase took. A negated Korean
+  // accept word is a refusal (허용 안 함); a negated refusal (Don't reject)
+  // or Latin accept word (not allow) is neither.
+  function readConsentLabel(label) {
+    let text = consentLabelText(label);
+    const words = text.split(" ");
+    const reading = {
+      refused: false,
+      negatedRefusal: false,
+      necessary: false,
+      accepted: false,
+      negatedAccept: false,
+      negatedKoreanAccept: false,
+      // Any negation anywhere: an accept label with one is not read as accept.
+      negation: text.includes("않") || ["not", "dont", "no", "never"].some((word) => words.includes(word)),
+      rest: ""
+    };
+    const take = (phrases, found) => {
+      for (const phrase of phrases) {
+        for (let span = consentPhraseAt(text, phrase); span; span = consentPhraseAt(text, phrase, span[1])) {
+          found(consentPhraseNegated(text, span[0], span[1]), HANGUL_PATTERN.test(phrase));
+          text = `${text.slice(0, span[0])}${" ".repeat(span[1] - span[0])}${text.slice(span[1])}`;
+        }
+      }
+    };
+    take(CONSENT_REFUSE_PHRASES, (negated) => {
+      if (negated) reading.negatedRefusal = true;
+      else reading.refused = true;
+    });
+    take(CONSENT_NECESSARY_PHRASES, () => {
+      reading.necessary = true;
+    });
+    take(CONSENT_ACCEPT_WORDS, (negated, korean) => {
+      if (!negated) reading.accepted = true;
+      else if (korean) reading.refused = reading.negatedKoreanAccept = true;
+      else reading.negatedAccept = true;
+    });
+    reading.rest = text.split(" ").filter(Boolean).join(" ");
+    return reading;
   }
 
   function collectConsentOptions(context) {
@@ -1357,11 +1547,36 @@
       knownPlatformIds.push(id);
       add(element, kind, true);
     }
-    for (const { element } of visibleConsentControls(context)) {
+    const evidence = new Map();
+    for (const { element, container } of visibleConsentControls(context, true)) {
       const kind = strictConsentLabelKind(consentOptionLabel(element, context));
-      if (kind) add(element, kind, false);
+      if (!kind) continue;
+      if (!evidence.has(container)) evidence.set(container, hasCookieEvidence(container, context));
+      if (evidence.get(container)) add(element, kind, false);
     }
     return { found, knownPlatformIds };
+  }
+
+  // Ruling R-FR5: a dialog asking to agree to marketing messages, a third
+  // party's use of an order or location access is not a cookie banner, even
+  // with 동의 and 거부 side by side. The popup's options and automatic refusal
+  // need cookie evidence on the banner (the container or the outermost banner
+  // around it): a cookie word, a consent tool's marker or one of the known
+  // platform buttons. "동의" or "consent" alone is not enough.
+  function hasCookieEvidence(container, context) {
+    const outermost = outermostConsentContainer(container, context);
+    return [container, outermost].some((element) => element instanceof Element && cookieEvidenceIn(element, context));
+  }
+
+  function cookieEvidenceIn(element, context) {
+    const attrs = elementAttributeSummary(element).toLowerCase();
+    if (attrs.includes("cookie") || attrs.includes("쿠키") || CONSENT_TOOL_MARKER_PATTERN.test(attrs)) return true;
+    const text = boundedText(element, MAX_COOKIE_WALL_TEXT_LENGTH + 1, MAX_CONTAINER_NODES_VISITED, context).toLowerCase();
+    if (text.includes("cookie") || text.includes("쿠키")) return true;
+    return KNOWN_CONSENT_BUTTONS.some(({ id }) => {
+      const button = document.getElementById(id);
+      return button instanceof Element && element.contains(button);
+    });
   }
 
   function getConsentOptions() {
@@ -1383,24 +1598,28 @@
       consentOptionElements.set("link-1", { ref: new WeakRef(link.element), kind: "", known: false, link: true });
       settingsLink = { id: "link-1", label: link.label };
     }
-    const current = { reject_all: "rejected", necessary_only: "necessary_only", accept_all: "accepted" }[
-      consentChoice?.kind
-    ];
+    // "none" (nothing chosen yet) only while a banner asks for the choice.
+    // Without one, or after the site's own saved preferences, what holds now
+    // is not known here: the choice may have been made on an earlier visit.
+    const current =
+      { reject_all: "rejected", necessary_only: "necessary_only", accept_all: "accepted" }[consentChoice?.kind] ||
+      (!consentChoice && options.length > 0 ? "none" : "unknown");
     return {
       ok: true,
       source: options.length > 0 ? "banner" : settingsLink ? "settings_link" : "none",
       options,
       settingsLink,
-      current: current || "none",
+      current,
       via: consentChoice?.via || null,
       knownPlatformIds
     };
   }
 
   // The popup's own press or a platform call counts as the choice made on this
-  // page, in the same slot a real click fills.
-  function recordUnveilyConsentChoice(kind, via = "unveily") {
-    const at = new Date().toISOString();
+  // page, in the same slot a real click fills. A confirmed press keeps the
+  // time it was made, so what the site did after it counts as after.
+  function recordUnveilyConsentChoice(kind, via = "unveily", pressedAt = Date.now()) {
+    const at = new Date(pressedAt).toISOString();
     if (!consentDetectedAt) consentDetectedAt = at;
     consentChoiceAt = at;
     consentChoice = { kind, at, toggles: [], via };
@@ -1467,7 +1686,7 @@
       if (!container || !container.contains(accept.element)) continue;
       const text = boundedText(container, MAX_COOKIE_WALL_TEXT_LENGTH + 1, MAX_CONTAINER_NODES_VISITED, context);
       if (hasCookieWallWords(text)) return null;
-      return { element: option.element, kind };
+      return { element: option.element, kind, container };
     }
     return null;
   }
@@ -1510,15 +1729,28 @@
     checkAutoReject();
   }
 
-  // The user's own click on any consent choice ends automatic refusal, even
-  // while watching is off and nothing else records clicks.
+  // The user's own click anywhere in a consent banner ends automatic refusal
+  // for this page, a choice or not (opening the banner's own settings is the
+  // user taking over), even while watching is off and nothing else records
+  // clicks.
   function noteUserConsentClick(event) {
-    if (event?.isTrusted !== true || !(event.target instanceof Element)) return;
-    const context = consentScanContext();
-    const control = boundedClosest(event.target, "button, [role='button'], a", context, 16);
-    if (!control || !consentChoiceKind(control, context)) return;
+    if (event?.isTrusted !== true) return;
+    const target = clickedElement(event);
+    if (!target || !findConsentContainer(target, consentScanContext())) return;
     autoRejectDone = true;
     stopAutoReject();
+  }
+
+  // The element really clicked: inside an open shadow root the event's
+  // target is the host, while composedPath() starts at the element itself.
+  function clickedElement(event) {
+    try {
+      const first = typeof event.composedPath === "function" ? event.composedPath()[0] : null;
+      if (first instanceof Element) return first;
+    } catch {
+      // The target below is still the host.
+    }
+    return event.target instanceof Element ? event.target : null;
   }
 
   function queueAutoRejectCheck() {
@@ -1533,16 +1765,47 @@
     autoRejectTimer = window.setTimeout(pressAutoReject, AUTO_REJECT_DELAY_MS);
   }
 
+  // Pressed once per page load. Ruling R-FR4: recorded as unveily's choice
+  // only once the banner is seen to go; a press the site ignored is not a
+  // choice, and the popup then says nothing about refusing automatically.
   function pressAutoReject() {
     autoRejectTimer = null;
     if (!autoRejectEnabled || autoRejectDone || document.visibilityState === "hidden") return;
     const plan = planAutoReject();
     if (!plan) return;
     autoRejectDone = true;
-    recordUnveilyConsentChoice(plan.kind, "auto");
-    stopConsentPresenceObservation();
     stopAutoReject();
+    const before = consentChoice;
+    const pressedAt = Date.now();
     plan.element.click();
+    confirmConsentPress(plan.element, plan.container, (confirmed) => {
+      if (!confirmed || consentChoice !== before) return;
+      recordUnveilyConsentChoice(plan.kind, "auto", pressedAt);
+      stopConsentPresenceObservation();
+    });
+  }
+
+  // Ruling R-FR4: an unveily press counts once the pressed control or its
+  // banner is gone (removed, hidden or collapsed), checked at once and then
+  // every 250 ms for about 2 s. `done(confirmed)` runs exactly once.
+  function confirmConsentPress(element, container, done) {
+    let checks = 0;
+    const gone = () => {
+      const context = consentScanContext();
+      if (!isPressable(element, context)) return true;
+      return container instanceof Element && (!container.isConnected || !isVisible(container, context));
+    };
+    const check = () => {
+      if (gone()) {
+        done(true);
+      } else if (checks >= CONSENT_PRESS_CHECKS) {
+        done(false);
+      } else {
+        checks += 1;
+        window.setTimeout(check, CONSENT_PRESS_CHECK_MS);
+      }
+    };
+    check();
   }
 
   // The background decides the setting; a site the user left out gets none.
@@ -1578,20 +1841,37 @@
 
   // `expectedKind` is the kind the popup showed for this id. Ids are positions
   // in the latest read, so after the banner changes the same id can name
-  // another button: a different kind is never pressed.
-  function applyConsentChoice(optionId, expectedKind) {
+  // another button: a different kind is never pressed. `respond` gets the
+  // answer once: at once when nothing is pressed or the banner closed on the
+  // spot, otherwise when the press is confirmed or after about 2 s
+  // (NOT_CONFIRMED, ruling R-FR4).
+  function applyConsentChoice(optionId, expectedKind, respond) {
     const entry = typeof optionId === "string" ? consentOptionElements.get(optionId) : undefined;
-    if (!entry || entry.link) return { ok: false, code: "NOT_FOUND" };
-    if (entry.kind !== expectedKind) return { ok: false, code: "STALE" };
+    if (!entry || entry.link) return respond({ ok: false, code: "NOT_FOUND" });
+    if (entry.kind !== expectedKind) return respond({ ok: false, code: "STALE" });
     const element = liveConsentElement(entry);
-    // A button whose wording changed since it was listed is not the one the
-    // popup showed.
-    if (!element || (!entry.known && strictConsentLabelKind(consentOptionLabel(element, consentScanContext())) !== entry.kind)) {
-      return { ok: false, code: "STALE" };
+    const context = consentScanContext();
+    // A button whose wording changed since it was listed, or that now leads
+    // to another page, is not the one the popup showed.
+    if (
+      !element ||
+      anchorNavigates(element) ||
+      (!entry.known && strictConsentLabelKind(consentOptionLabel(element, context)) !== entry.kind)
+    ) {
+      return respond({ ok: false, code: "STALE" });
     }
-    recordUnveilyConsentChoice(entry.kind);
+    const container = outermostConsentContainer(shadowIncludingParentElement(element), context);
+    const before = consentChoice;
+    const pressedAt = Date.now();
     element.click();
-    return { ok: true, kind: entry.kind };
+    return confirmConsentPress(element, container, (confirmed) => {
+      if (!confirmed) {
+        respond({ ok: false, code: "NOT_CONFIRMED" });
+        return;
+      }
+      if (consentChoice === before) recordUnveilyConsentChoice(entry.kind, "unveily", pressedAt);
+      respond({ ok: true, kind: entry.kind });
+    });
   }
 
   function openCookieSettings(linkId) {
@@ -1946,8 +2226,14 @@
     }
 
     if (message?.type === "APPLY_CONSENT_CHOICE") {
-      sendResponse(applyConsentChoice(message.optionId, message.kind));
-      return false;
+      // Answered later when the press has to be confirmed: the channel stays
+      // open until then.
+      let answered = false;
+      applyConsentChoice(message.optionId, message.kind, (answer) => {
+        answered = true;
+        sendResponse(answer);
+      });
+      return !answered;
     }
 
     if (message?.type === "OPEN_COOKIE_SETTINGS") {
