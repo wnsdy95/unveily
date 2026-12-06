@@ -1335,3 +1335,25 @@ test("recording a consent choice made through a platform stores it as unveily's 
   const bad = runtime.dispatchMessage({ type: "RECORD_CONSENT_CHOICE", kind: "save_preferences", via: "unveily" });
   assert.equal(bad.response.ok, false);
 });
+
+test("consent control locator finds a necessary-only button when a runner asks for the refusal", () => {
+  const { document, elements } = consentBanner(["필수만 허용", "모두 동의"]);
+  const { response } = loadContentRuntime(document).dispatchMessage({
+    type: "LOCATE_CONSENT_CONTROLS",
+    focusKind: "reject_all"
+  });
+  assert.deepEqual(plain(response.controls.map((control) => control.kind)), ["reject_all", "accept_all"]);
+  assert.equal(response.controls[0].text, "필수만 허용");
+  assert.deepEqual(plain(elements[0].scrolledIntoView), { block: "center", inline: "center" });
+});
+
+test("consent control locator prefers a true reject-all over necessary-only", () => {
+  const { document, elements } = consentBanner(["필수만 허용", "모두 거절"]);
+  const { response } = loadContentRuntime(document).dispatchMessage({
+    type: "LOCATE_CONSENT_CONTROLS",
+    focusKind: "reject_all"
+  });
+  assert.deepEqual(plain(response.controls.map((control) => control.kind)), ["necessary_only", "reject_all"]);
+  assert.equal(elements[0].scrolledIntoView, undefined);
+  assert.ok(elements[1].scrolledIntoView);
+});

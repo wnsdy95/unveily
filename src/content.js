@@ -1197,7 +1197,14 @@
 
   function locateConsentControls(focusKind) {
     const context = consentScanContext();
-    const controls = visibleConsentControls(context);
+    let controls = visibleConsentControls(context);
+    // Many banners only offer "necessary only". For a runner asking for the
+    // refusal, that button is the refusal unless a true reject-all exists.
+    if (focusKind === "reject_all" && !controls.some((control) => control.kind === "reject_all")) {
+      controls = controls.map((control) =>
+        control.kind === "necessary_only" ? { ...control, kind: "reject_all" } : control
+      );
+    }
     const focused = controls.find((control) => control.kind === focusKind);
     try {
       focused?.element.scrollIntoView({ block: "center", inline: "center" });
