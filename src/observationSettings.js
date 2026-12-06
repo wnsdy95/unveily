@@ -29,6 +29,29 @@ export async function saveConsentAutoReject(enabled) {
   return value;
 }
 
+// Opt-in: block the ad companies' cookies after each page load (design
+// 2026-12-06 §4). The settings page turns it on only once Chrome has granted
+// the optional contentSettings permission.
+export const COOKIE_BLOCK_AUTO_KEY = "cookieBlockAuto";
+
+export function normalizeCookieBlockAuto(value) {
+  return value === true;
+}
+
+export async function loadCookieBlockAuto() {
+  const storage = await trustedObservationStorage();
+  if (!storage) return false;
+  const stored = await storage.get(COOKIE_BLOCK_AUTO_KEY);
+  return normalizeCookieBlockAuto(stored[COOKIE_BLOCK_AUTO_KEY]);
+}
+
+export async function saveCookieBlockAuto(enabled) {
+  const value = normalizeCookieBlockAuto(enabled);
+  const storage = await trustedObservationStorage();
+  if (storage) await storage.set({ [COOKIE_BLOCK_AUTO_KEY]: value });
+  return value;
+}
+
 export const MAX_EXCLUDED_ORIGINS = 100;
 export const OBSERVATION_SETTINGS_VALIDATION_ERRORS = Object.freeze({
   TOO_MANY_EXCLUDED_ORIGINS: "too_many_excluded_origins",

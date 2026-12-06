@@ -19,7 +19,9 @@
 // read through a getter at every use. The API cannot remove one rule, only
 // clear all of this extension's rules, so the stored list (`cookieBlockRules`
 // in chrome.storage.local) is the source of truth: undoing a site clears
-// every rule and re-applies the other sites (Review Focus 2).
+// every rule and re-applies the other sites (Review Focus 2). A re-apply
+// that stops half way is marked (in memory and chrome.storage.session) and
+// repeated before the next change, or when the worker starts again.
 
 import { registrableDomain } from "./publicSuffixRules.js";
 
@@ -27,6 +29,8 @@ export const COOKIE_BLOCK_RULES_KEY = "cookieBlockRules";
 export const CONTENT_SETTINGS_PERMISSION = "contentSettings";
 export const MAX_COOKIE_BLOCK_SITES = 300;
 export const MAX_COOKIE_BLOCK_DOMAINS = 16;
+// chrome.storage.session: Chrome's rules may differ from the stored list.
+export const COOKIE_BLOCK_RESYNC_KEY = "cookieBlockNeedsResync";
 const COOKIE_BLOCK_VIAS = new Set(["button", "auto"]);
 const MAX_DOMAIN_CHARS = 253;
 const MAX_LABEL_CHARS = 63;
@@ -93,12 +97,16 @@ function sitesByAge(sites) {
     .map((item) => item.site);
 }
 
-// Drops the oldest sites beyond the cap; true when one was dropped.
-function evictOldest(rules) {
-  const sites = sitesByAge(rules.sites);
+// Drops the oldest sites beyond the cap; true when one was dropped. `keep`,
+// the site being blocked, is never dropped: its time comes from a clock that
+// may have been set back.
+function evictOldest(rules, keep = "") {
+  const candidates = sitesByAge(rules.sites).filter((site) => site !== keep);
+  let count = Object.keys(rules.sites).length;
   let evicted = false;
-  while (sites.length > MAX_COOKIE_BLOCK_SITES) {
-    delete rules.sites[sites.shift()];
+  while (count > MAX_COOKIE_BLOCK_SITES && candidates.length > 0) {
+    delete rules.sites[candidates.shift()];
+    count -= 1;
     evicted = true;
   }
   return evicted;
@@ -134,17 +142,28 @@ function namesContentSettings(change) {
 
 // `contentSettings`: a function returning chrome.contentSettings (undefined
 // until the permission is granted). `storage`: chrome.storage.local (trusted
-// contexts only). `permissions`: chrome.permissions, whose onRemoved and
-// onAdded events are listened to from creation (the worker's top level).
-export function createCookieBlocks({ contentSettings, storage, permissions, now = () => Date.now() } = {}) {
+// contexts only). `session`: chrome.storage.session, which keeps the resync
+// mark for a worker started again. `permissions`: chrome.permissions, whose
+// onRemoved and onAdded events are listened to from creation (the worker's
+// top level).
+export function createCookieBlocks({ contentSettings, storage, session = null, permissions, now = () => Date.now() } = {}) {
   if (typeof contentSettings !== "function") throw new TypeError("contentSettings must be a getter");
   if (!storage || typeof storage.get !== "function") throw new TypeError("storage is required");
   let queue = Promise.resolve();
+  // Chrome's rules may differ from the stored list: a re-apply (clear, then
+  // every site's rules) stopped half way. Read from session storage once.
+  let needsResync = false;
+  let resyncRead = false;
 
   // One change at a time, in the order asked: a clear must never fall
-  // between another call's sets.
-  function serialized(task) {
-    const run = queue.then(task, task);
+  // between another call's sets. Each first repairs a re-apply that stopped
+  // half way, unless it re-applies everything itself.
+  function serialized(task, { resync = true } = {}) {
+    const step = async () => {
+      if (resync) await resyncIfMarked();
+      return task();
+    };
+    const run = queue.then(step, step);
     queue = run.catch(() => {});
     return run;
   }
@@ -192,10 +211,50 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
     for (const domain of domains) await cookies.set(cookieBlockRule(domain, site));
   }
 
-  // Chrome's rules made equal to the stored list.
+  async function mark(value) {
+    resyncRead = true;
+    if (needsResync === value) return;
+    needsResync = value;
+    try {
+      if (value) await session?.set?.({ [COOKIE_BLOCK_RESYNC_KEY]: true });
+      else await session?.remove?.(COOKIE_BLOCK_RESYNC_KEY);
+    } catch {
+      // The mark in memory still holds while this worker lives.
+    }
+  }
+
+  async function marked() {
+    if (!resyncRead) {
+      resyncRead = true;
+      try {
+        needsResync = needsResync || (await session?.get?.(COOKIE_BLOCK_RESYNC_KEY))?.[COOKIE_BLOCK_RESYNC_KEY] === true;
+      } catch {
+        // Unreadable: nothing is known to need repair.
+      }
+    }
+    return needsResync;
+  }
+
+  // Chrome's rules made equal to the stored list. Marked while it runs: a
+  // failure, or a worker stopped part way, leaves the mark for the next
+  // change (or the next worker) to repeat it.
   async function applyAll(cookies, rules) {
+    await mark(true);
     await cookies.clear({});
     for (const site of sitesByAge(rules.sites)) await applySite(cookies, site, rules.sites[site].domains);
+    await mark(false);
+  }
+
+  async function resyncIfMarked() {
+    if (!(await marked())) return { ok: true, resynced: false };
+    const cookies = cookieSettings();
+    if (!cookies) return { ok: false, code: "NO_PERMISSION" };
+    try {
+      await applyAll(cookies, await load());
+    } catch {
+      return { ok: false, code: "RESYNC_FAILED" };
+    }
+    return { ok: true, resynced: true };
   }
 
   // A list stored while Chrome says the permission is gone outlived its
@@ -219,17 +278,21 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
       const before = copyRules(rules);
       const previous = rules.sites[site] || null;
       const merged = blockableDomains([...(previous?.domains || []), ...wanted]);
+      const added = merged.filter((domain) => !previous?.domains.includes(domain));
       const requestedVia = COOKIE_BLOCK_VIAS.has(via) ? via : "button";
       // A block the user asked for stays theirs when the automatic one adds to it.
       const entryVia = requestedVia === "auto" && previous?.via === "button" ? "button" : requestedVia;
+      // After every page load in automatic mode: nothing new, nothing to write.
+      if (previous && added.length === 0 && requestedVia === "auto") return { ok: true, site, domains: [...merged] };
       delete rules.sites[site];
       rules.sites[site] = { domains: merged, at: new Date(now()).toISOString(), via: entryVia };
-      const evicted = evictOldest(rules);
+      const evicted = evictOldest(rules, site);
       await save(rules);
       try {
-        // An evicted site's rules must leave Chrome too: only a clear can do that.
+        // An evicted site's rules must leave Chrome too: only a clear can do
+        // that. Otherwise the rules already set stay, and only new ones are added.
         if (evicted) await applyAll(cookies, rules);
-        else await applySite(cookies, site, merged);
+        else await applySite(cookies, site, added);
       } catch {
         await save(before);
         const current = cookieSettings();
@@ -250,38 +313,64 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
       const cookies = cookieSettings();
       // Without the permission there is no rule in force to take away.
       if (!cookies) return { ok: true };
+      // Marked until every other site's rules are back (see applyAll).
+      await mark(true);
       try {
         await cookies.clear({});
       } catch {
+        // Kept blocked; Chrome's rules are made equal to the list before the next change.
         await save(before);
         return { ok: false, code: "UNBLOCK_FAILED" };
       }
       try {
         for (const other of sitesByAge(rules.sites)) await applySite(cookies, other, rules.sites[other].domains);
       } catch {
-        // The site is unblocked; the others are applied again at the next change.
+        // The site is unblocked; the others are applied again before the next change.
         return { ok: false, code: "UNBLOCK_FAILED" };
       }
+      await mark(false);
       return { ok: true };
     });
   }
 
+  // A clear leaves nothing to repair first.
   function unblockAll() {
-    return serialized(async () => {
-      await save({ sites: {} });
-      const cookies = cookieSettings();
-      if (cookies) await cookies.clear({});
-      return { ok: true };
-    });
+    return serialized(
+      async () => {
+        await save({ sites: {} });
+        const cookies = cookieSettings();
+        if (!cookies) return { ok: true };
+        try {
+          await applyAll(cookies, { sites: {} });
+        } catch {
+          return { ok: false, code: "UNBLOCK_FAILED" };
+        }
+        return { ok: true };
+      },
+      { resync: false }
+    );
   }
 
   function reapplyAll() {
-    return serialized(async () => {
-      const cookies = cookieSettings();
-      if (!cookies) return { ok: false, code: "NO_PERMISSION" };
-      await applyAll(cookies, await load());
-      return { ok: true };
-    });
+    return serialized(
+      async () => {
+        const cookies = cookieSettings();
+        if (!cookies) return { ok: false, code: "NO_PERMISSION" };
+        try {
+          await applyAll(cookies, await load());
+        } catch {
+          return { ok: false, code: "REAPPLY_FAILED" };
+        }
+        return { ok: true };
+      },
+      { resync: false }
+    );
+  }
+
+  // For a worker that starts: repairs a re-apply an earlier worker left half
+  // done (chrome.storage.session outlives a stopped worker).
+  function resyncIfNeeded() {
+    return serialized(resyncIfMarked, { resync: false });
   }
 
   // Newest first.
@@ -313,5 +402,5 @@ export function createCookieBlocks({ contentSettings, storage, permissions, now 
     if (namesContentSettings(change)) void reapplyAll().catch(() => {});
   });
 
-  return Object.freeze({ block, unblock, unblockAll, list, stateFor, reapplyAll, hasPermission });
+  return Object.freeze({ block, unblock, unblockAll, list, stateFor, reapplyAll, resyncIfNeeded, hasPermission });
 }

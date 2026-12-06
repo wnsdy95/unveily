@@ -47,6 +47,7 @@ export const EXTENSION_FILES = Object.freeze([
   "manifest.json",
   "src/analyzer.js",
   "src/analyzerText.js",
+  "src/autoCookieBlocks.js",
   "src/background.js",
   "src/backgroundSecurity.js",
   "src/behavior.js",

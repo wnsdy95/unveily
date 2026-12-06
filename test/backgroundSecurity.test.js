@@ -1368,8 +1368,41 @@ test("ad-cookie block requests come only from extension pages with an exact shap
   ]) {
     assert.equal(validateRuntimeMessage(invalid, popupSender, runtimeId).ok, false, JSON.stringify(invalid).slice(0, 80));
   }
-  // The settings page lists blocked sites through Task 6's own message, not these.
-  assert.equal(validateRuntimeMessage({ type: "LIST_COOKIE_BLOCKS" }, settingsSender, runtimeId).ok, false);
+});
+
+// Ruling R-P3: the blocked-site list, and "모두 해제", belong to the settings
+// page alone: not the popup, the welcome page or any web page.
+test("only the settings page lists the blocked sites or unblocks them all, with nothing else in the message", () => {
+  const runtimeId = "extension-id";
+  const settingsSender = { id: runtimeId, frameId: 0, tab: { id: 12 }, url: `chrome-extension://${runtimeId}/src/options.html` };
+  for (const type of ["LIST_COOKIE_BLOCKS", "UNBLOCK_ALL_AD_COOKIES"]) {
+    assert.deepEqual(validateRuntimeMessage({ type }, settingsSender, runtimeId), { ok: true, type, source: "extension-page" });
+    for (const sender of [
+      { id: runtimeId, url: `chrome-extension://${runtimeId}/src/popup.html` },
+      { ...settingsSender, url: `chrome-extension://${runtimeId}/src/popup.html` },
+      { ...settingsSender, url: `chrome-extension://${runtimeId}/src/welcome.html` },
+      { ...settingsSender, url: `chrome-extension://${runtimeId}/src/options.html/extra` },
+      { ...settingsSender, url: "chrome-extension://another-extension/src/options.html" },
+      { ...settingsSender, url: `chrome-extension://user:pass@${runtimeId}/src/options.html` },
+      { ...settingsSender, url: "https://www.example.com/src/options.html" },
+      { ...settingsSender, id: "another-extension" },
+      { ...settingsSender, frameId: 2 },
+      { ...settingsSender, frameId: undefined },
+      {
+        id: runtimeId,
+        frameId: 0,
+        tab: { id: 9, url: "https://www.example.com/" },
+        documentId: "current-document",
+        documentLifecycle: "active",
+        url: "https://www.example.com/"
+      }
+    ]) {
+      assert.equal(validateRuntimeMessage({ type }, sender, runtimeId).ok, false, `${type} from ${sender.url} frame ${sender.frameId}`);
+    }
+    for (const invalid of [{ type, tabId: 12 }, { type, site: "example.com" }, { type, all: true }]) {
+      assert.equal(validateRuntimeMessage(invalid, settingsSender, runtimeId).ok, false, JSON.stringify(invalid));
+    }
+  }
 });
 
 function redirectedResponse(finalUrl, body = "<main>Privacy policy</main>", headers = {}) {

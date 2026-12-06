@@ -52,9 +52,11 @@ import {
 } from "./companionOverlayRuntime.js";
 import {
   CONSENT_AUTO_REJECT_KEY,
+  COOKIE_BLOCK_AUTO_KEY,
   OBSERVATION_SETTINGS_KEY,
   createObservationMatcher,
   normalizeConsentAutoReject,
+  normalizeCookieBlockAuto,
   normalizeObservationSettings
 } from "./observationSettings.js";
 import { createCookieChangeQueue, createTabRequestTokenBucket } from "./runtimeLimits.js";
@@ -64,8 +66,9 @@ import { createMascotImageSource } from "./mascotImages.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { createSiteDocumentFetcher } from "./siteDocuments.js";
 import { createDocumentDiscovery } from "./documentDiscovery.js";
-import { adCookieDomains } from "./behavior.js";
+import { adCookieCompanyCount, adCookieDomains } from "./behavior.js";
 import { cookieBlockSite, createCookieBlocks } from "./cookieBlocks.js";
+import { createAutoCookieBlockScheduler } from "./autoCookieBlocks.js";
 import { loadCustomVendorRules } from "./customRulesStorage.js";
 
 const MAX_REQUESTS_PER_TAB = 300;
@@ -146,11 +149,14 @@ const siteDocumentDiscovery = createDocumentDiscovery({
 const cookieBlocks = createCookieBlocks({
   contentSettings: () => chrome.contentSettings,
   storage: chrome.storage.local,
+  session: chrome.storage.session,
   permissions: chrome.permissions
 });
 const PENDING_AD_COOKIE_BLOCK_KEY = "pendingAdCookieBlock";
 const PENDING_AD_COOKIE_BLOCK_TTL_MS = 60_000;
 let pendingAdCookieBlock = null;
+// Opt-in automatic blocking (spec §4), off by default.
+let cookieBlockAuto = false;
 const RISK_LEVELS = new Set(["unknown", "analyzing", "low", "medium", "high"]);
 let persistTimer = null;
 let persistInFlight = null;
@@ -949,6 +955,7 @@ function enforceObservationTtlFromAlarm() {
 }
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  autoCookieBlocks.cancel(tabId);
   subresourceRequestLimiter.delete(tabId);
   tabRateLimitMainRequestIds.delete(tabId);
   companionOverlayRuntime.forget(tabId);
@@ -1096,11 +1103,13 @@ function handleCommittedNavigation(details, authoritativeDocumentCommit = false)
 }
 
 chrome.webNavigation.onCommitted.addListener((details) => {
-  // A new document: Chrome has reset the tab's icon, title and badge.
+  // A new document: Chrome has reset the tab's icon, title and badge, and
+  // the previous page's automatic block is no longer due.
   if (
     details?.frameId === 0 &&
     (!details.documentLifecycle || details.documentLifecycle === "active")
   ) {
+    autoCookieBlocks.cancel(details.tabId);
     toolbarIcons.navigated(details.tabId, details.url);
   }
   handleCommittedNavigation(details, true);
@@ -2218,12 +2227,14 @@ async function hydrateObservationState() {
 
 async function loadObservationSettingsCache() {
   try {
-    const stored = await chrome.storage.local.get([OBSERVATION_SETTINGS_KEY, CONSENT_AUTO_REJECT_KEY]);
+    const stored = await chrome.storage.local.get([OBSERVATION_SETTINGS_KEY, CONSENT_AUTO_REJECT_KEY, COOKIE_BLOCK_AUTO_KEY]);
     applyObservationSettings(stored?.[OBSERVATION_SETTINGS_KEY]);
     consentAutoReject = normalizeConsentAutoReject(stored?.[CONSENT_AUTO_REJECT_KEY]);
+    cookieBlockAuto = normalizeCookieBlockAuto(stored?.[COOKIE_BLOCK_AUTO_KEY]);
   } catch {
     applyObservationSettings({ enabled: false });
     consentAutoReject = false;
+    cookieBlockAuto = false;
   }
 }
 
@@ -2366,6 +2377,7 @@ async function initializeObservationRuntime() {
     // cannot be hidden from content scripts. Explicit page analysis remains available.
     applyObservationSettings({ enabled: false });
     consentAutoReject = false;
+    cookieBlockAuto = false;
     companionOverlayEnabled = false;
     observationRuntimeState = "paused";
     pendingInitializationRequests.length = 0;
@@ -2462,6 +2474,43 @@ chrome.permissions?.onAdded?.addListener?.((change) => {
   void observationStateReady.then(runPendingAdCookieBlock).catch(() => {});
 });
 
+// Spec §4 automatic: 5 s after a tab's top document loaded, the button's
+// block for that document, when the user turned it on.
+const autoCookieBlocks = createAutoCookieBlockScheduler({
+  ready: observationStateReady,
+  applies: cookieBlockAutoAppliesTo,
+  run: blockAdCookiesAutomatically
+});
+chrome.webNavigation.onCompleted?.addListener(autoCookieBlocks.loaded);
+
+// Taking the permission back in Chrome also turns automatic blocking off, so
+// a later grant for one site's button does not start it again unasked.
+chrome.permissions?.onRemoved?.addListener?.(turnOffAutoCookieBlockWithoutPermission);
+
+async function turnOffAutoCookieBlockWithoutPermission(change) {
+  if (!Array.isArray(change?.permissions) || !change.permissions.includes("contentSettings")) return;
+  try {
+    await observationStateReady;
+    autoCookieBlocks.cancelAll();
+    if (!cookieBlockAuto || !localStorageTrustedContextsOnly) return;
+    cookieBlockAuto = false;
+    await chrome.storage.local.set({ [COOKIE_BLOCK_AUTO_KEY]: false });
+  } catch {
+    // Without the permission no rule can be set; the setting waits.
+  }
+}
+
+// Chrome's rules re-applied where an earlier worker stopped half way through.
+async function resyncCookieBlocksAtStart() {
+  try {
+    await observationStateReady;
+    if (localStorageTrustedContextsOnly) await cookieBlocks.resyncIfNeeded();
+  } catch {
+    // The next change repairs them.
+  }
+}
+void resyncCookieBlocksAtStart();
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local" || !localStorageTrustedContextsOnly) return;
   if (changes[OBSERVATION_SETTINGS_KEY]) {
@@ -2491,6 +2540,10 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
       consentAutoReject = next;
       void observationStateReady.then(() => broadcastObservationSettings()).catch(() => {});
     }
+  }
+  if (changes[COOKIE_BLOCK_AUTO_KEY]) {
+    cookieBlockAuto = normalizeCookieBlockAuto(changes[COOKIE_BLOCK_AUTO_KEY].newValue);
+    if (!cookieBlockAuto) autoCookieBlocks.cancelAll();
   }
   if (changes[COMPANION_OVERLAY_ENABLED_KEY]) {
     const nextEnabled = normalizeCompanionOverlayEnabled(
@@ -2825,12 +2878,15 @@ function cookieBlockStorageUnavailable() {
 }
 
 // BLOCK_AD_COOKIES for the tab's current page, from the popup or from a
-// queued press once the permission is added. Blocking twice is harmless:
-// the site's domains merge and the same rules are set again.
-async function blockAdCookiesForDocument(tabId, documentId) {
+// queued press once the permission is added (`via` "button"), or 5 s after
+// the page loaded (`via` "auto"). Blocking twice is harmless: the site's
+// domains merge and only new ones get a rule.
+async function blockAdCookiesForDocument(tabId, documentId, via = "button") {
   const page = await observedRequestsForDocument(tabId, documentId);
   if (!page) return { ok: false, code: "STALE_PAGE" };
   if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+  // Turned off, or the site left out, during the wait (Review Focus 5).
+  if (via === "auto" && !cookieBlockAutoAppliesTo(page.pageUrl)) return { ok: false, code: "NOT_AUTOMATIC" };
   if (!(await cookieBlocks.hasPermission())) return { ok: false, code: "NO_PERMISSION" };
   const site = cookieBlockSite(page.pageUrl);
   const domains = site
@@ -2841,7 +2897,28 @@ async function blockAdCookiesForDocument(tabId, documentId) {
       })
     : [];
   if (domains.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
-  return cookieBlocks.block(site, domains, "button");
+  const result = await cookieBlocks.block(site, domains, via);
+  // The user's press is done: a grant arriving later must not run it again.
+  if (result.ok && via === "button") await forgetPendingAdCookieBlock(tabId, documentId);
+  return result;
+}
+
+// Spec §4 automatic: on when the user turned it on, for a web page in a site
+// that is watched and not left out (Review Focus 5). The permission is
+// checked when the block runs.
+function cookieBlockAutoAppliesTo(url) {
+  return (
+    cookieBlockAuto &&
+    localStorageTrustedContextsOnly &&
+    observationSettings.enabled === true &&
+    /^https?:\/\//i.test(String(url || "")) &&
+    !companionExcludedUrl(url)
+  );
+}
+
+// The page's top document is checked again, as for the button.
+function blockAdCookiesAutomatically(tabId, documentId) {
+  return blockAdCookiesForDocument(tabId, documentId, "auto");
 }
 
 // Chrome's permission prompt often closes the popup, whose own
@@ -2883,6 +2960,22 @@ async function takePendingAdCookieBlock() {
 async function runPendingAdCookieBlock() {
   const pending = await takePendingAdCookieBlock();
   return pending ? blockAdCookiesForDocument(pending.tabId, pending.documentId) : null;
+}
+
+// The queued press for this tab's page, if any, in memory and in session
+// storage. A press queued for another page stays.
+async function forgetPendingAdCookieBlock(tabId, documentId) {
+  if (pendingAdCookieBlock?.tabId === tabId && pendingAdCookieBlock.documentId === documentId) {
+    pendingAdCookieBlock = null;
+  }
+  try {
+    const stored = (await chrome.storage.session.get(PENDING_AD_COOKIE_BLOCK_KEY))?.[PENDING_AD_COOKIE_BLOCK_KEY];
+    if (stored?.tabId === tabId && stored.documentId === documentId) {
+      await chrome.storage.session.remove(PENDING_AD_COOKIE_BLOCK_KEY);
+    }
+  } catch {
+    // A stale record expires on its own, and blocking twice is harmless.
+  }
 }
 
 async function refreshCurrentCookies(tabId, tab) {
@@ -3231,6 +3324,28 @@ async function handleRuntimeMessage(message, sender, validation) {
   if (message?.type === "UNBLOCK_AD_COOKIES") {
     if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
     return cookieBlocks.unblock(message.site);
+  }
+
+  // The settings page's list (ruling R-P3), newest first. `count` is the
+  // number of companies, as the popup's "N곳" counts them.
+  if (message?.type === "LIST_COOKIE_BLOCKS") {
+    if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+    let customVendorRules = [];
+    try {
+      customVendorRules = await loadCustomVendorRules();
+    } catch {
+      // Counted without the user's own companies.
+    }
+    const sites = [];
+    for (const { site, domains, via, at } of await cookieBlocks.list()) {
+      sites.push({ site, count: adCookieCompanyCount(domains, customVendorRules), via, at });
+    }
+    return { ok: true, sites };
+  }
+
+  if (message?.type === "UNBLOCK_ALL_AD_COOKIES") {
+    if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+    return cookieBlocks.unblockAll();
   }
 
   if (message?.type === "PAGE_RISK_SCAN") {

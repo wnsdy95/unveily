@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, { mock as testMock } from "node:test";
 import { readFile } from "node:fs/promises";
 import { analyzePolicy } from "../src/analyzer.js";
 import {
@@ -77,6 +77,7 @@ function createChromeMock(options = {}) {
     referenceFragment: eventChannel(),
     beforeNavigate: eventChannel(),
     navigationError: eventChannel(),
+    completed: eventChannel(),
     message: eventChannel(),
     connect: eventChannel(),
     tabUpdated: eventChannel(),
@@ -132,6 +133,7 @@ function createChromeMock(options = {}) {
       onReferenceFragmentUpdated: channels.referenceFragment,
       onBeforeNavigate: channels.beforeNavigate,
       onErrorOccurred: channels.navigationError,
+      onCompleted: channels.completed,
       async getAllFrames({ tabId }) {
         return frames.get(tabId) || [];
       },
@@ -2669,6 +2671,283 @@ test("a block queued before the permission prompt runs once when the permission 
   }
 });
 
+// A press queued before Chrome's prompt is done once the same page is
+// blocked: a later grant must not run it again.
+test("a queued press is forgotten once its page is blocked, and kept when another page is", async () => {
+  const shared = await sharedBackground();
+  const { mock, onMessage } = shared;
+  const tabId = 64;
+  const otherTabId = 65;
+  const documentId = `document-tracked-${tabId}`;
+  await trackedPageVisitFlow(shared, tabId, { url: "https://shop.example.net/products/scarves", secret: /(?!)/ });
+  await trackedPageVisitFlow(shared, otherTabId, { url: "https://deals.example.net/today", secret: /(?!)/ });
+  const contentSettings = { cookies: { async set() {}, async clear() {} } };
+  let ruleWrites = 0;
+  mock.setLocalSetHook((values) => {
+    if ("cookieBlockRules" in values) ruleWrites += 1;
+  });
+  const permissionAdded = () => {
+    for (const listener of mock.chrome.permissions.onAdded.listeners) listener({ permissions: ["contentSettings"], origins: [] });
+  };
+  try {
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+    assert.deepEqual(await sendRuntimeMessage(onMessage, { type: "QUEUE_AD_COOKIE_BLOCK", tabId, documentId }), { ok: true });
+    // The prompt is answered and the popup, still open, blocks before Chrome
+    // tells the worker about the permission.
+    mock.chrome.contentSettings = contentSettings;
+    // Another page blocked meanwhile leaves the press queued.
+    assert.equal((await sendRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId: otherTabId, documentId: `document-tracked-${otherTabId}` })).ok, true);
+    assert.equal(mock.sessionData.pendingAdCookieBlock?.tabId, tabId);
+    assert.equal((await sendRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId, documentId })).ok, true);
+    assert.equal("pendingAdCookieBlock" in mock.sessionData, false, "the session record is gone");
+    ruleWrites = 0;
+    permissionAdded();
+    for (let round = 0; round < 20; round += 1) await flushBackgroundWork();
+    assert.equal(ruleWrites, 0, "the press is not run again");
+  } finally {
+    mock.setLocalSetHook(null);
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+    delete mock.sessionData.pendingAdCookieBlock;
+  }
+});
+
+// Spec §4 automatic, with fake timers: 5 s after a top-level page load the
+// worker blocks the ad companies it saw on that page, merged into the site's
+// entries as "auto". Nothing happens when the setting is off, the permission
+// is missing, the site is left out (Review Focus 5) or the tab moved on.
+test("with automatic blocking on, a loaded page's ad companies are blocked 5 s later; never when off, without the permission, on a site left out or after the page changed", async () => {
+  const shared = await sharedBackground();
+  const { mock, onMessage } = shared;
+  const tabId = 63;
+  const pageUrl = "https://news.example.org/today";
+  const documentId = `document-tracked-${tabId}`;
+  await trackedPageVisitFlow(shared, tabId, { url: pageUrl, secret: /(?!)/ });
+  const calls = [];
+  const contentSettings = {
+    cookies: {
+      async set(details) {
+        calls.push(["set", details]);
+      },
+      async clear(details) {
+        calls.push(["clear", details]);
+      }
+    }
+  };
+  const rule = (domain) => ["set", { primaryPattern: `*://*.${domain}/*`, secondaryPattern: "*://*.example.org/*", setting: "block" }];
+  // How often the worker looked at the permission: a site left out is not even looked at.
+  let permissionChecks = 0;
+  const contains = mock.chrome.permissions.contains;
+  mock.chrome.permissions.contains = async (details) => {
+    permissionChecks += 1;
+    return contains(details);
+  };
+  const storageChanged = (changes) => {
+    for (const listener of mock.chrome.storage.onChanged.listeners) listener(changes, "local");
+  };
+  const setAuto = (value) => {
+    mock.localData.cookieBlockAuto = value;
+    storageChanged({ cookieBlockAuto: { newValue: value } });
+  };
+  const completed = (extra = {}) => {
+    for (const listener of mock.channels.completed.listeners) {
+      listener({ tabId, frameId: 0, documentId, documentLifecycle: "active", url: pageUrl, timeStamp: Date.now(), ...extra });
+    }
+  };
+  const settle = async () => {
+    for (let round = 0; round < 30; round += 1) await flushBackgroundWork();
+  };
+  // A page load, then the 5 s.
+  const loadAndWait = async (extra) => {
+    completed(extra);
+    await settle();
+    testMock.timers.tick(5_000);
+    await settle();
+  };
+  const blocked = () => mock.localData.cookieBlockRules?.sites?.["example.org"];
+  const reset = () => {
+    delete mock.localData.cookieBlockRules;
+    calls.length = 0;
+    permissionChecks = 0;
+  };
+  testMock.timers.enable({ apis: ["setTimeout"] });
+  try {
+    mock.chrome.contentSettings = contentSettings;
+    delete mock.localData.cookieBlockRules;
+    // Off by default: a page load starts nothing.
+    await loadAndWait();
+    assert.equal(blocked(), undefined);
+    assert.equal(permissionChecks, 0);
+
+    setAuto(true);
+    completed();
+    await settle();
+    testMock.timers.tick(4_999);
+    await settle();
+    assert.equal(blocked(), undefined, "nothing before 5 s");
+    testMock.timers.tick(1);
+    await settle();
+    assert.deepEqual(blocked()?.domains, ["facebook.net"]);
+    assert.equal(blocked().via, "auto");
+    assert.deepEqual(calls, [rule("facebook.net")]);
+
+    // A subframe's load, or a prerendered page's, starts nothing.
+    reset();
+    await loadAndWait({ frameId: 3 });
+    await loadAndWait({ documentLifecycle: "prerender" });
+    assert.equal(blocked(), undefined);
+
+    // The user's own block stays theirs; a company seen since is added to it
+    // with one rule, without clearing the others.
+    reset();
+    assert.equal((await sendRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId, documentId })).ok, true);
+    mock.channels.beforeRequest.listeners[0]({ tabId, frameId: 0, documentId, method: "GET", timeStamp: Date.now(), type: "script", url: "https://static.criteo.net/js/ld/publishertag.js" });
+    calls.length = 0;
+    await loadAndWait();
+    assert.deepEqual(blocked().domains, ["facebook.net", "criteo.net"]);
+    assert.equal(blocked().via, "button");
+    assert.deepEqual(calls, [rule("criteo.net")]);
+    // The next load finds nothing new: no rule, no write.
+    calls.length = 0;
+    const before = structuredClone(mock.localData.cookieBlockRules);
+    await loadAndWait();
+    assert.deepEqual(calls, []);
+    assert.deepEqual(mock.localData.cookieBlockRules, before);
+
+    // Without the permission: nothing.
+    reset();
+    delete mock.chrome.contentSettings;
+    await loadAndWait();
+    assert.equal(blocked(), undefined);
+    mock.chrome.contentSettings = contentSettings;
+
+    // The tab shows another page by the time the 5 s are up: nothing.
+    reset();
+    completed();
+    await settle();
+    mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId: "document-later", url: pageUrl }]);
+    testMock.timers.tick(5_000);
+    await settle();
+    assert.equal(blocked(), undefined);
+    mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId, url: pageUrl }]);
+
+    // A new page committed in the tab, or the tab closed, cancels the wait.
+    completed();
+    await settle();
+    for (const listener of mock.channels.committed.listeners) {
+      listener({ tabId, frameId: 0, documentId: "document-next", documentLifecycle: "active", url: "https://news.example.org/next", timeStamp: Date.now() });
+    }
+    testMock.timers.tick(5_000);
+    await settle();
+    assert.equal(permissionChecks, 0, "the wait was cancelled by the new page");
+    completed();
+    await settle();
+    for (const listener of mock.chrome.tabs.onRemoved.listeners) listener(tabId, { windowId: 1, isWindowClosing: false });
+    testMock.timers.tick(5_000);
+    await settle();
+    assert.equal(permissionChecks, 0, "the wait was cancelled with the tab");
+    assert.equal(blocked(), undefined);
+
+    // Turned off during the wait: nothing.
+    completed();
+    await settle();
+    setAuto(false);
+    testMock.timers.tick(5_000);
+    await settle();
+    assert.equal(permissionChecks, 0);
+    assert.equal(blocked(), undefined);
+
+    // A site left out of watching is never blocked automatically, nor even
+    // looked at (Review Focus 5).
+    setAuto(true);
+    const excluded = { enabled: true, excludedOrigins: ["https://news.example.org"] };
+    mock.localData.observationSettings = excluded;
+    storageChanged({ observationSettings: { newValue: excluded } });
+    await settle();
+    reset();
+    await loadAndWait();
+    assert.equal(permissionChecks, 0);
+    assert.equal(blocked(), undefined);
+    assert.deepEqual(calls, []);
+
+    // Removing the permission in Chrome turns automatic blocking off: a
+    // later grant for one site must not start it again silently.
+    for (const listener of mock.chrome.permissions.onRemoved.listeners) listener({ permissions: ["contentSettings"], origins: [] });
+    await settle();
+    assert.equal(mock.localData.cookieBlockAuto, false);
+  } finally {
+    // Timers the worker set meanwhile (saving its state) run before real timers return.
+    testMock.timers.tick(60_000);
+    testMock.timers.reset();
+    mock.chrome.permissions.contains = contains;
+    const restored = { enabled: true, excludedOrigins: [] };
+    mock.localData.observationSettings = restored;
+    storageChanged({ observationSettings: { newValue: restored } });
+    setAuto(false);
+    delete mock.localData.cookieBlockAuto;
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+    await flushBackgroundWork();
+  }
+});
+
+// The settings page (ruling R-P3): the blocked sites, newest first, with the
+// number of companies as the popup counts them, and "모두 해제".
+test("the settings page lists the blocked sites newest first with their company counts, and unblocks them all", async () => {
+  const { mock, onMessage } = await sharedBackground();
+  const calls = [];
+  const settingsSender = {
+    id: "runtime-test-extension",
+    frameId: 0,
+    tab: { id: 98 },
+    url: "chrome-extension://runtime-test-extension/src/options.html"
+  };
+  const fromSettings = (message) => sendRuntimeMessageFromSender(onMessage, message, settingsSender);
+  try {
+    mock.chrome.contentSettings = {
+      cookies: {
+        async set(details) {
+          calls.push(["set", details]);
+        },
+        async clear(details) {
+          calls.push(["clear", details]);
+        }
+      }
+    };
+    mock.localData.cookieBlockRules = {
+      sites: {
+        "a.example": { domains: ["facebook.com", "facebook.net", "criteo.net"], at: "2026-12-01T10:00:00.000Z", via: "button" },
+        "b.example": { domains: ["doubleclick.net"], at: "2026-12-05T10:00:00.000Z", via: "auto" }
+      }
+    };
+    assert.deepEqual(await fromSettings({ type: "LIST_COOKIE_BLOCKS" }), {
+      ok: true,
+      sites: [
+        { site: "b.example", count: 1, via: "auto", at: "2026-12-05T10:00:00.000Z" },
+        // Meta's two domains are one company.
+        { site: "a.example", count: 2, via: "button", at: "2026-12-01T10:00:00.000Z" }
+      ]
+    });
+    // Only the settings page may ask, and with nothing else in the message.
+    for (const [message, sender] of [
+      [{ type: "LIST_COOKIE_BLOCKS" }, { id: "runtime-test-extension", url: "chrome-extension://runtime-test-extension/src/popup.html" }],
+      [{ type: "LIST_COOKIE_BLOCKS", site: "a.example" }, settingsSender],
+      [{ type: "UNBLOCK_ALL_AD_COOKIES" }, { id: "runtime-test-extension", url: "chrome-extension://runtime-test-extension/src/popup.html" }]
+    ]) {
+      assert.equal(sendUnkeptRuntimeMessage(onMessage, message, sender).response.ok, false, `${message.type} from ${sender.url}`);
+    }
+
+    assert.deepEqual(await fromSettings({ type: "UNBLOCK_ALL_AD_COOKIES" }), { ok: true });
+    assert.deepEqual(calls, [["clear", {}]]);
+    assert.deepEqual(mock.localData.cookieBlockRules, { sites: {} });
+    assert.deepEqual(await fromSettings({ type: "LIST_COOKIE_BLOCKS" }), { ok: true, sites: [] });
+  } finally {
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+  }
+});
+
 test("a watched tab follows its page: iframes count once committed, a new route starts afresh, and an idle record expires", async () => {
   await pageFollowingFlow(await sharedBackground(), 13);
 });
@@ -3026,11 +3305,32 @@ test("a worker started again from what the shared worker saved carries the visit
   mock.chrome.notifications.create = async (id, options) => {
     mock.notifications.push({ id, ...options });
   };
+  // The old worker stopped half way through re-applying the blocked sites'
+  // rules (its mark is in session storage): the new one repeats it at start.
+  const ruleCalls = [];
+  mock.chrome.contentSettings = {
+    cookies: {
+      async set(details) {
+        ruleCalls.push(["set", details]);
+      },
+      async clear(details) {
+        ruleCalls.push(["clear", details]);
+      }
+    }
+  };
+  mock.localData.cookieBlockRules = { sites: { "example.com": { domains: ["criteo.net"], at: "2026-12-06T08:00:00.000Z", via: "button" } } };
+  mock.sessionData.cookieBlockNeedsResync = true;
   globalThis.chrome = mock.chrome;
   await import(`../src/background.js?restarted-test=${Date.now()}`);
   await flushBackgroundWork();
   const worker = { mock, onMessage: mock.channels.message.listeners[0] };
   try {
+    await waitForValue(() => !("cookieBlockNeedsResync" in mock.sessionData), "the rules re-applied at start");
+    assert.deepEqual(ruleCalls, [
+      ["clear", {}],
+      ["set", { primaryPattern: "*://*.criteo.net/*", secondaryPattern: "*://*.example.com/*", setting: "block" }]
+    ]);
+
     const after = await sendRuntimeMessage(worker.onMessage, { type: "GET_NETWORK_ACTIVITY", tabId });
     assert.equal(after.ok, true, JSON.stringify(after));
     assert.deepEqual(after.session, before.session, "the same visit, not a new one");

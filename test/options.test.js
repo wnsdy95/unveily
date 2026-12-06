@@ -170,7 +170,22 @@ async function settle() {
   for (let index = 0; index < 20; index += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
-async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: true, enabled: false }, setOverlay, checkResult, matchMedia } = {}) {
+// `permission`: whether Chrome has granted contentSettings, and `grant`
+// whether its prompt is answered with yes. `cookieBlocks`: the worker's list
+// of blocked sites (LIST_COOKIE_BLOCKS), or a function answering the message.
+async function openOptions({
+  uiLanguage = "ko",
+  storage = {},
+  overlay = { ok: true, enabled: false },
+  setOverlay,
+  checkResult,
+  matchMedia,
+  permission = false,
+  grant = true,
+  cookieBlocks = [],
+  unblock,
+  confirmAnswer = true
+} = {}) {
   const elements = new Map();
   const element = (id) => {
     if (!elements.has(id)) elements.set(id, new FakeElement(id));
@@ -182,7 +197,15 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
   const titleElement = new FakeElement("title");
   titleElement.dataset.i18n = "optionTitle";
   const storageData = structuredClone(storage);
-  const state = { messages: [], openedOptions: 0 };
+  // `events`: permission prompts and storage writes, in order.
+  const state = {
+    messages: [],
+    openedOptions: 0,
+    events: [],
+    permission,
+    cookieBlocks: typeof cookieBlocks === "function" ? cookieBlocks : structuredClone(cookieBlocks)
+  };
+  const storageListeners = [];
   const fakeDocument = {
     documentElement: new FakeElement("html"),
     title: "",
@@ -208,11 +231,32 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
           return structuredClone(Object.fromEntries(list.filter((key) => key in storageData).map((key) => [key, storageData[key]])));
         },
         async set(values) {
+          state.events.push(`set:${Object.keys(values).join(",")}`);
           Object.assign(storageData, structuredClone(values));
         },
         async remove(keys) {
           for (const key of Array.isArray(keys) ? keys : [keys]) delete storageData[key];
         }
+      },
+      onChanged: {
+        listeners: storageListeners,
+        addListener(listener) {
+          storageListeners.push(listener);
+        }
+      }
+    },
+    // Objects from options.js come from the page's own realm: compared as JSON.
+    permissions: {
+      async contains(details) {
+        assert.equal(JSON.stringify(details), '{"permissions":["contentSettings"]}');
+        return state.permission;
+      },
+      // Chrome asks only within the click: the call must come before any await.
+      request(details) {
+        assert.equal(JSON.stringify(details), '{"permissions":["contentSettings"]}');
+        state.events.push("permission-prompt");
+        if (grant) state.permission = true;
+        return Promise.resolve(grant);
       }
     },
     runtime: {
@@ -229,6 +273,20 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
         if (message.type === "CHECK_SAVED_POLICIES_NOW") {
           return checkResult || { ok: true, checked: 1, changed: 0, notified: 0, failed: 0 };
         }
+        if (message.type === "LIST_COOKIE_BLOCKS") {
+          return typeof state.cookieBlocks === "function"
+            ? state.cookieBlocks(message)
+            : { ok: true, sites: structuredClone(state.cookieBlocks) };
+        }
+        if (message.type === "UNBLOCK_AD_COOKIES") {
+          if (unblock) return unblock(message);
+          state.cookieBlocks = state.cookieBlocks.filter((entry) => entry.site !== message.site);
+          return { ok: true };
+        }
+        if (message.type === "UNBLOCK_ALL_AD_COOKIES") {
+          state.cookieBlocks = [];
+          return { ok: true };
+        }
         return { ok: false };
       }
     }
@@ -244,7 +302,7 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
       ...optionsImports,
       chrome: fakeChrome,
       document: fakeDocument,
-      globalThis: { confirm: () => true, ...(matchMedia ? { matchMedia } : {}) },
+      globalThis: { confirm: () => confirmAnswer, ...(matchMedia ? { matchMedia } : {}) },
       URL,
       console,
       setTimeout,
@@ -253,7 +311,17 @@ async function openOptions({ uiLanguage = "ko", storage = {}, overlay = { ok: tr
     { filename: OPTIONS_URL.href }
   );
   await settle();
-  return { element, sectionInputs, state, storageData };
+  return {
+    element,
+    sectionInputs,
+    state,
+    storageData,
+    // chrome.storage.onChanged, as Chrome fires it for a write elsewhere.
+    async storageChanged(changes) {
+      for (const listener of storageListeners) await listener(changes, "local");
+      await settle();
+    }
+  };
 }
 
 function closeOptions() {
@@ -314,7 +382,7 @@ test("settings sections come in order: language, watching, page badge, cookie ch
     "settingsWatchedTitle",
     "settingsAdvancedTitle"
   ]);
-  const controls = ["uiLanguageSelect", "observationEnabled", "excludedOrigins", "companionOverlayEnabled", "consentAutoReject", "snapshotList", "checkPoliciesButton", "advancedSettings", "ruleForm", "ruleList", "siteAuditLink"];
+  const controls = ["uiLanguageSelect", "observationEnabled", "excludedOrigins", "companionOverlayEnabled", "consentAutoReject", "cookieBlockAuto", "cookieBlockList", "cookieBlockClearAll", "snapshotList", "checkPoliciesButton", "advancedSettings", "ruleForm", "ruleList", "siteAuditLink"];
   const positions = controls.map((id) => optionsHtml.indexOf(`id="${id}"`));
   assert.ok(positions.every((position) => position > 0), JSON.stringify(Object.fromEntries(controls.map((id, index) => [id, positions[index]]))));
   assert.deepEqual([...positions].sort((a, b) => a - b), positions, "sections are in the order of the design");
@@ -483,13 +551,147 @@ test("a failed save puts the automatic-refusal switch back and says so", async (
   }
 });
 
+// Spec §4 automatic: off by default. Turning it on asks Chrome for the
+// optional contentSettings permission first, within the click itself.
+test("the automatic ad-cookie block switch is off by default, asks Chrome's permission when turned on, and stays off when refused", async () => {
+  const toggle = tagWithId(optionsHtml, "cookieBlockAuto");
+  assert.match(toggle, /<input\b[^>]*type="checkbox"/);
+  assert.doesNotMatch(toggle, /\bchecked\b/, "off by default");
+  await setLocalePreference("ko");
+  assert.equal(realT("settingsCookieBlockAutoToggle"), "광고 회사 쿠키 자동 차단");
+  await setLocalePreference("auto");
+  try {
+    const page = await openOptions();
+    const switchEl = page.element("cookieBlockAuto");
+    assert.equal(switchEl.checked, false);
+    assert.equal(switchEl.disabled, false);
+    page.state.events.length = 0;
+    switchEl.checked = true;
+    await switchEl.dispatch("change");
+    assert.deepEqual(page.state.events, ["permission-prompt", "set:cookieBlockAuto"], "Chrome's prompt comes first, in the click");
+    assert.equal(page.storageData.cookieBlockAuto, true);
+    assert.equal(switchEl.checked, true);
+    assert.equal(page.element("status").textContent, realT("statusCookieBlockAutoOn"));
+    // Turning it off asks nothing.
+    page.state.events.length = 0;
+    switchEl.checked = false;
+    await switchEl.dispatch("change");
+    assert.deepEqual(page.state.events, ["set:cookieBlockAuto"]);
+    assert.equal(page.storageData.cookieBlockAuto, false);
+    assert.equal(page.element("status").textContent, realT("statusCookieBlockAutoOff"));
+    closeOptions();
+
+    // Refused in Chrome's prompt: the switch goes back off and says why.
+    const refused = await openOptions({ grant: false });
+    const refusedSwitch = refused.element("cookieBlockAuto");
+    refusedSwitch.checked = true;
+    await refusedSwitch.dispatch("change");
+    assert.equal(refusedSwitch.checked, false);
+    assert.equal("cookieBlockAuto" in refused.storageData, false, "nothing is saved");
+    assert.equal(refused.element("status").textContent, realT("cookieBlockNeedsPermission"));
+    assert.equal(refused.element("status").classList.contains("error"), true);
+    assert.equal(refusedSwitch.disabled, false);
+    closeOptions();
+
+    // Saved on with the permission: on. Saved on but the permission taken
+    // back in Chrome, or an odd saved value: off.
+    assert.equal((await openOptions({ storage: { cookieBlockAuto: true }, permission: true })).element("cookieBlockAuto").checked, true);
+    closeOptions();
+    assert.equal((await openOptions({ storage: { cookieBlockAuto: true }, permission: false })).element("cookieBlockAuto").checked, false);
+    closeOptions();
+    assert.equal((await openOptions({ storage: { cookieBlockAuto: "yes" }, permission: true })).element("cookieBlockAuto").checked, false);
+  } finally {
+    closeOptions();
+  }
+  for (const locale of ["ko", "en"]) {
+    await setLocalePreference(locale);
+    const words = [realT("settingsCookieBlockAutoDescription"), realT("settingsCookieBlockNote")].join(" ");
+    // The block does not stop the requests, and nothing is said about what
+    // Chrome does with the rules when its permission is taken back.
+    assert.match(words, locale === "ko" ? /요청 자체는 막지 않아요/ : /requests themselves aren't blocked/);
+    assert.match(words, locale === "ko" ? /살펴보지 않을 사이트/ : /sites you left out/);
+    assert.match(realT("settingsCookieBlockNote"), locale === "ko" ? /차단을 모두 풀려면 ‘모두 해제’를 누르세요/ : /press ‘Unblock all’/);
+    assert.doesNotMatch(words, locale === "ko" ? /권한을 (?:빼|없애|지우)면/ : /if you remove|when you remove|removing the permission/i);
+  }
+  await setLocalePreference("auto");
+});
+
+test("the blocked-site list shows one row per site, undoes one through the worker, and ‘모두 해제’ unblocks every site", async () => {
+  const sites = [
+    { site: "news.example", count: 3, via: "auto", at: "2026-12-06T03:00:00.000Z" },
+    { site: "shop.example", count: 1, via: "button", at: "2026-12-05T03:00:00.000Z" }
+  ];
+  const removeButton = (site) => ({
+    target: { closest: (selector) => (selector === "button[data-action='unblock-site']" ? { dataset: { action: "unblock-site", site } } : null) }
+  });
+  try {
+    const page = await openOptions({ cookieBlocks: sites });
+    assert.deepEqual(page.state.messages.filter((message) => message.type === "LIST_COOKIE_BLOCKS"), [{ type: "LIST_COOKIE_BLOCKS" }]);
+    const rows = page.element("cookieBlockList").innerHTML.split('<article class="item"').slice(1);
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /<strong>news\.example<\/strong>/);
+    assert.ok(visibleText(rows[0]).includes("광고 회사 3곳"), visibleText(rows[0]));
+    assert.ok(visibleText(rows[0]).includes(realT("settingsCookieBlockVia_auto")));
+    assert.ok(visibleText(rows[1]).includes(realT("settingsCookieBlockVia_button")));
+    assert.match(rows[1], /data-action="unblock-site" data-site="shop\.example"/);
+    assert.equal(page.element("cookieBlockClearAll").hidden, false);
+
+    // A site's remove button undoes that site through the worker.
+    await page.element("cookieBlockList").dispatch("click", removeButton("news.example"));
+    assert.deepEqual(page.state.messages.at(-2), { type: "UNBLOCK_AD_COOKIES", site: "news.example" });
+    assert.deepEqual(page.state.messages.at(-1), { type: "LIST_COOKIE_BLOCKS" });
+    assert.equal(page.element("cookieBlockList").innerHTML.split('<article class="item"').length - 1, 1);
+    assert.equal(page.element("status").textContent, realT("statusCookieBlockRemoved", ["news.example"]));
+    // A click elsewhere in the list does nothing.
+    const sent = page.state.messages.length;
+    await page.element("cookieBlockList").dispatch("click", { target: { closest: () => null } });
+    assert.equal(page.state.messages.length, sent);
+
+    // A block added elsewhere (the popup, or automatically) shows up here.
+    page.state.cookieBlocks = [{ site: "blog.example", count: 2, via: "auto", at: "2026-12-06T04:00:00.000Z" }, ...page.state.cookieBlocks];
+    await page.storageChanged({ observationSettings: { newValue: {} } });
+    assert.equal(page.state.messages.length, sent, "other settings do not reload the list");
+    await page.storageChanged({ cookieBlockRules: { newValue: {} } });
+    assert.match(page.element("cookieBlockList").innerHTML, /blog\.example/);
+
+    // ‘모두 해제’ asks first, then unblocks every site through the worker.
+    page.element("status").textContent = "";
+    await page.element("cookieBlockClearAll").dispatch("click");
+    assert.deepEqual(page.state.messages.at(-2), { type: "UNBLOCK_ALL_AD_COOKIES" });
+    assert.equal(visibleText(page.element("cookieBlockList").innerHTML), realT("cookieBlockListEmpty"));
+    assert.equal(page.element("cookieBlockClearAll").hidden, true);
+    assert.equal(page.element("status").textContent, realT("statusCookieBlockClearedAll"));
+    closeOptions();
+
+    const declined = await openOptions({ cookieBlocks: sites, confirmAnswer: false });
+    await declined.element("cookieBlockClearAll").dispatch("click");
+    assert.equal(declined.state.messages.some((message) => message.type === "UNBLOCK_ALL_AD_COOKIES"), false);
+    closeOptions();
+
+    // A refused undo keeps the row and says so.
+    const failing = await openOptions({ cookieBlocks: sites, unblock: () => ({ ok: false, code: "UNBLOCK_FAILED" }) });
+    await failing.element("cookieBlockList").dispatch("click", removeButton("shop.example"));
+    assert.equal(failing.element("status").textContent, realT("cookieBlockUndoFailed"));
+    assert.equal(failing.element("status").classList.contains("error"), true);
+    assert.match(failing.element("cookieBlockList").innerHTML, /shop\.example/);
+    closeOptions();
+
+    // The worker can't list them: say so, and offer nothing to unblock.
+    const unreadable = await openOptions({ cookieBlocks: () => ({ ok: false, code: "STORAGE_ISOLATION_UNAVAILABLE" }) });
+    assert.equal(visibleText(unreadable.element("cookieBlockList").innerHTML), realT("cookieBlockListFailed"));
+    assert.equal(unreadable.element("cookieBlockClearAll").hidden, true);
+  } finally {
+    closeOptions();
+  }
+});
+
 test("the page-badge switch reads and saves the preference through the worker", async () => {
   try {
     const page = await openOptions({ overlay: { ok: true, enabled: false } });
     const toggle = page.element("companionOverlayEnabled");
     assert.equal(toggle.checked, false);
     assert.equal(toggle.disabled, false);
-    assert.deepEqual(page.state.messages.map((message) => message.type), ["GET_COMPANION_OVERLAY_PREFERENCE"]);
+    assert.deepEqual(page.state.messages.map((message) => message.type), ["GET_COMPANION_OVERLAY_PREFERENCE", "LIST_COOKIE_BLOCKS"]);
 
     toggle.checked = true;
     await toggle.dispatch("change");
@@ -802,7 +1004,7 @@ test("the language list is named by its section title, with the hint as its desc
 
 test("hints and descriptions on the settings cards end with a full stop in both languages (R33)", async () => {
   const cardKeys = [...optionsHtml.matchAll(/<(?:p|span)\b[^>]*class="(?:hint|card-text)"[^>]*data-i18n="([^"]+)"/g)].map((match) => match[1]);
-  cardKeys.push("settingsIntro", "noSavedRules", "noSavedSnapshots");
+  cardKeys.push("settingsIntro", "noSavedRules", "noSavedSnapshots", "cookieBlockListEmpty");
   assert.ok(cardKeys.length >= 10, `card texts found (${cardKeys.length})`);
   for (const locale of ["ko", "en"]) {
     await setLocalePreference(locale);

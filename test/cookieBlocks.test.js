@@ -24,38 +24,53 @@ function eventChannel() {
   };
 }
 
-// chrome.contentSettings.cookies, recording every call in order.
+// chrome.contentSettings.cookies, recording every call in order. A test may
+// change `failSetFor` and `failClear` between calls.
 function fakeCookieSettings({ failSetFor = null } = {}) {
   const calls = [];
-  return {
+  const settings = {
     calls,
+    failSetFor,
+    failClear: false,
     sets: () => calls.filter((call) => call.method === "set").map((call) => call.details),
+    // "clear" and "set:<ad domain>@<site>", in order.
+    trace: () =>
+      calls.map((call) =>
+        call.method === "clear"
+          ? "clear"
+          : `set:${call.details.primaryPattern.slice(6, -2)}@${call.details.secondaryPattern.slice(6, -2)}`
+      ),
     cookies: {
       async set(details) {
         calls.push({ method: "set", details: structuredClone(details) });
-        if (failSetFor && details.primaryPattern.includes(failSetFor)) throw new Error("set failed");
+        if (settings.failSetFor && details.primaryPattern.includes(settings.failSetFor)) throw new Error("set failed");
       },
       async clear(details) {
         calls.push({ method: "clear", details: structuredClone(details) });
+        if (settings.failClear) throw new Error("clear failed");
       }
     }
   };
+  return settings;
 }
 
 function fakeStorage(initial = {}) {
   const data = structuredClone(initial);
-  return {
+  const storage = {
     data,
+    writes: 0,
     async get(key) {
       return key in data ? { [key]: structuredClone(data[key]) } : {};
     },
     async set(values) {
+      storage.writes += 1;
       Object.assign(data, structuredClone(values));
     },
     async remove(key) {
       delete data[key];
     }
   };
+  return storage;
 }
 
 function fakePermissions(granted = true) {
@@ -74,21 +89,28 @@ function fakePermissions(granted = true) {
 function setup({ granted = true, stored, failSetFor } = {}) {
   const settings = fakeCookieSettings({ failSetFor });
   const storage = fakeStorage(stored ? { [COOKIE_BLOCK_RULES_KEY]: stored } : {});
+  // chrome.storage.session: outlives a stopped worker, not the browser.
+  const session = fakeStorage();
   const permissions = fakePermissions(granted);
   let clock = Date.parse("2026-12-06T09:00:00.000Z");
   let api = granted ? { cookies: settings.cookies } : undefined;
-  const blocks = createCookieBlocks({
+  const options = {
     // Chrome defines chrome.contentSettings only once the permission is granted.
     contentSettings: () => api,
     storage,
+    session,
     permissions,
     now: () => (clock += 1_000)
-  });
+  };
+  const blocks = createCookieBlocks(options);
   return {
     blocks,
     settings,
     storage,
+    session,
     permissions,
+    // A worker started again, over the same storage and Chrome rules.
+    restart: () => createCookieBlocks(options),
     grant() {
       permissions.state.granted = true;
       api = { cookies: settings.cookies };
@@ -215,6 +237,130 @@ test("the 301st site evicts the oldest, whose rules leave Chrome with it", async
   assert.equal(sets.length, MAX_COOKIE_BLOCK_SITES + 1, "site0 has two domains now");
   assert.equal(sets.some((details) => details.secondaryPattern === "*://*.site1.example/*"), false);
   assert.ok(sets.some((details) => details.secondaryPattern === "*://*.new.example/*"));
+});
+
+// A block stamps `at` from the clock, and eviction goes by `at`: a clock set
+// back must not make the site just blocked the oldest one.
+test("the site being blocked is never the one evicted, even when the clock has gone back", async () => {
+  const sites = {};
+  for (let index = 0; index < MAX_COOKIE_BLOCK_SITES; index += 1) {
+    sites[`site${index}.example`] = {
+      domains: ["criteo.net"],
+      at: new Date(Date.parse("2027-06-01T00:00:00.000Z") + index * 60_000).toISOString(),
+      via: "auto"
+    };
+  }
+  const { blocks, stored } = setup({ stored: { sites } });
+  assert.deepEqual(await blocks.block("new.example", ["facebook.net"], "auto"), {
+    ok: true,
+    site: "new.example",
+    domains: ["facebook.net"]
+  });
+  const kept = Object.keys(stored().sites);
+  assert.equal(kept.length, MAX_COOKIE_BLOCK_SITES);
+  assert.ok(kept.includes("new.example"), "the site just blocked stays");
+  assert.equal(kept.includes("site0.example"), false, "the oldest other site goes");
+});
+
+// Auto mode blocks after every page load: merging must not clear and re-set
+// every site's rules each time.
+test("a merge sets only the new entries' rules, and an automatic block that adds nothing writes nothing", async () => {
+  const { blocks, settings, storage, stored } = setup();
+  await blocks.block("a.example", ["criteo.net"], "button");
+  await blocks.block("b.example", ["facebook.net"], "auto");
+  settings.calls.length = 0;
+
+  assert.deepEqual(await blocks.block("a.example", ["criteo.net", "doubleclick.net"], "auto"), {
+    ok: true,
+    site: "a.example",
+    domains: ["criteo.net", "doubleclick.net"]
+  });
+  assert.deepEqual(settings.trace(), ["set:doubleclick.net@a.example"]);
+  assert.equal(stored().sites["a.example"].via, "button", "the user's block stays theirs");
+  await blocks.block("c.example", ["criteo.net", "facebook.net"], "auto");
+  assert.deepEqual(settings.trace(), ["set:doubleclick.net@a.example", "set:criteo.net@c.example", "set:facebook.net@c.example"]);
+
+  // A page load that finds nothing new leaves Chrome and storage alone.
+  settings.calls.length = 0;
+  const before = structuredClone(stored());
+  const writes = storage.writes;
+  assert.deepEqual(await blocks.block("a.example", ["doubleclick.net"], "auto"), {
+    ok: true,
+    site: "a.example",
+    domains: ["criteo.net", "doubleclick.net"]
+  });
+  assert.deepEqual(settings.calls, []);
+  assert.equal(storage.writes, writes);
+  assert.deepEqual(stored(), before);
+
+  // A press by the user is kept even when it adds nothing: the block becomes theirs.
+  assert.equal((await blocks.block("b.example", ["facebook.net"], "button")).ok, true);
+  assert.deepEqual(settings.calls, []);
+  assert.equal(stored().sites["b.example"].via, "button");
+});
+
+// Review Focus 2: undo is clear plus re-apply. When a re-apply stops half
+// way, the stored sites lose their rules in Chrome; the worker marks it
+// (in memory and session storage) and the next change, or a worker started
+// again, re-applies the stored list before anything else.
+test("a re-apply that stops half way is repaired by the next change and by a worker started again", async () => {
+  const context = setup();
+  const { blocks, settings, session, stored } = context;
+  await blocks.block("a.example", ["criteo.net"], "button");
+  await blocks.block("b.example", ["doubleclick.net"], "button");
+  await blocks.block("c.example", ["facebook.net"], "button");
+  settings.calls.length = 0;
+
+  settings.failSetFor = "doubleclick.net";
+  assert.deepEqual(await blocks.unblock("a.example"), { ok: false, code: "UNBLOCK_FAILED" });
+  assert.deepEqual(settings.trace(), ["clear", "set:doubleclick.net@b.example"], "c.example lost its rule");
+  assert.deepEqual(Object.keys(stored().sites), ["b.example", "c.example"]);
+  assert.equal(session.data.cookieBlockNeedsResync, true);
+
+  // Retrying the undo no longer returns early: it re-applies first.
+  settings.failSetFor = null;
+  settings.calls.length = 0;
+  assert.deepEqual(await blocks.unblock("a.example"), { ok: true });
+  assert.deepEqual(settings.trace(), ["clear", "set:doubleclick.net@b.example", "set:facebook.net@c.example"]);
+  assert.equal("cookieBlockNeedsResync" in session.data, false);
+  settings.calls.length = 0;
+  await blocks.stateFor("b.example");
+  assert.deepEqual(settings.calls, [], "nothing left to repair");
+
+  // A block whose rollback fails is marked too; so is "unblock all" when
+  // Chrome refuses the clear, and a re-apply that fails.
+  settings.failSetFor = "bad-ads.com";
+  settings.failClear = true;
+  assert.deepEqual(await blocks.block("d.example", ["bad-ads.com"], "button"), { ok: false, code: "BLOCK_FAILED" });
+  assert.equal(session.data.cookieBlockNeedsResync, true);
+  settings.failSetFor = null;
+  assert.deepEqual(await blocks.unblockAll(), { ok: false, code: "UNBLOCK_FAILED" });
+  assert.deepEqual(stored(), { sites: {} });
+  assert.deepEqual(await blocks.reapplyAll(), { ok: false, code: "REAPPLY_FAILED" });
+  assert.equal(session.data.cookieBlockNeedsResync, true);
+  settings.failClear = false;
+  settings.calls.length = 0;
+  assert.equal((await blocks.block("e.example", ["criteo.net"], "button")).ok, true);
+  assert.deepEqual(settings.trace(), ["clear", "set:criteo.net@e.example"], "Chrome's leftover rules are cleared first");
+  assert.equal("cookieBlockNeedsResync" in session.data, false);
+
+  // A worker started again finds the mark in session storage and repairs
+  // at start; with no mark it does nothing.
+  session.data.cookieBlockNeedsResync = true;
+  const restarted = context.restart();
+  settings.calls.length = 0;
+  assert.deepEqual(await restarted.resyncIfNeeded(), { ok: true, resynced: true });
+  assert.deepEqual(settings.trace(), ["clear", "set:criteo.net@e.example"]);
+  assert.equal("cookieBlockNeedsResync" in session.data, false);
+  settings.calls.length = 0;
+  assert.deepEqual(await context.restart().resyncIfNeeded(), { ok: true, resynced: false });
+  assert.deepEqual(settings.calls, []);
+
+  // Without the permission the mark waits for it.
+  session.data.cookieBlockNeedsResync = true;
+  context.revoke();
+  assert.deepEqual(await context.restart().resyncIfNeeded(), { ok: false, code: "NO_PERMISSION" });
+  assert.equal(session.data.cookieBlockNeedsResync, true);
 });
 
 test("without the permission nothing is set or stored, and removing it clears the stored rules", async () => {

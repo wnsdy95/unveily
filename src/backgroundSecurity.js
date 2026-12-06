@@ -31,8 +31,14 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "BLOCK_AD_COOKIES",
   "QUEUE_AD_COOKIE_BLOCK",
   "UNBLOCK_AD_COOKIES",
-  "GET_COOKIE_BLOCK_STATE"
+  "GET_COOKIE_BLOCK_STATE",
+  "LIST_COOKIE_BLOCKS",
+  "UNBLOCK_ALL_AD_COOKIES"
 ]);
+
+// The settings page's own messages (ruling R-P3): the list of blocked sites
+// and "모두 해제". Not the popup, the welcome page or a web page.
+const OPTIONS_PAGE_MESSAGE_TYPES = new Set(["LIST_COOKIE_BLOCKS", "UNBLOCK_ALL_AD_COOKIES"]);
 
 const POPUP_MESSAGE_TYPES = new Set([
   "GET_NETWORK_ACTIVITY",
@@ -969,12 +975,28 @@ function isTabbedExtensionPageSender(sender, runtimeId) {
   }
 }
 
+function isOptionsPageSender(sender, runtimeId) {
+  if (!isTabbedExtensionPageSender(sender, runtimeId)) return false;
+  try {
+    return new URL(sender.url).pathname === "/src/options.html";
+  } catch {
+    return false;
+  }
+}
+
 export function validateRuntimeMessage(message, sender, runtimeId) {
   if (!isPlainObject(message) || !ALLOWED_MESSAGE_TYPES.has(message.type)) {
     return { ok: false, error: "Unsupported message type" };
   }
   if (!sender || sender.id !== runtimeId) {
     return { ok: false, error: "Untrusted message sender" };
+  }
+
+  if (OPTIONS_PAGE_MESSAGE_TYPES.has(message.type)) {
+    if (!isOptionsPageSender(sender, runtimeId) || !hasExactKeys(message, ["type"])) {
+      return { ok: false, error: "Invalid settings page request" };
+    }
+    return { ok: true, type: message.type, source: "extension-page" };
   }
 
   const isContent = Number.isInteger(sender.tab?.id) && sender.tab.id >= 0;

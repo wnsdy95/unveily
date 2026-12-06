@@ -229,6 +229,26 @@ textarea {
   padding-top: 2px;
 }
 
+.subsection > .card-text:first-child {
+  margin-top: 14px;
+}
+
+/* The sites where ad companies' cookies are blocked. */
+
+.list-title {
+  margin-top: 20px;
+  color: #17202a;
+  font-size: 15px;
+}
+
+#cookieBlockList {
+  margin-top: 8px;
+}
+
+#cookieBlockClearAll {
+  margin-top: 10px;
+}
+
 /* On/off switches: the whole row is the control's label. */
 
 .switch-row {

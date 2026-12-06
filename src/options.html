@@ -73,6 +73,18 @@
           <input id="consentAutoReject" class="switch" type="checkbox" role="switch">
         </label>
         <p class="hint" data-i18n="settingsCookieAutoRejectNote">사이트마다 한 번만 눌러요. 직접 고르면 그대로 두고, 살펴보지 않을 사이트로 적어 둔 곳에서는 누르지 않아요.</p>
+
+        <div class="subsection">
+          <p class="card-text" data-i18n="settingsCookieBlockAutoDescription">켜 두면 페이지를 열고 5초 뒤에 그 페이지에서 본 광고 회사의 쿠키를 그 사이트에서만 막아 줘요. 로그인이나 결제에 쓰는 곳은 막지 않고, 광고 회사로 가는 요청 자체는 막지 않아요. 살펴보지 않을 사이트로 적어 둔 곳에서는 막지 않아요. 켤 때 Chrome이 권한을 물어봐요. 처음에는 꺼져 있어요.</p>
+          <label class="switch-row">
+            <span data-i18n="settingsCookieBlockAutoToggle">광고 회사 쿠키 자동 차단</span>
+            <input id="cookieBlockAuto" class="switch" type="checkbox" role="switch">
+          </label>
+          <h3 class="list-title" data-i18n="settingsCookieBlockListTitle">광고 회사 쿠키를 막고 있는 사이트</h3>
+          <div id="cookieBlockList" class="item-list"></div>
+          <button id="cookieBlockClearAll" type="button" class="button secondary danger" data-i18n="settingsCookieBlockClearAll" hidden>모두 해제</button>
+          <p class="hint" data-i18n="settingsCookieBlockNote">Chrome에서 준 권한은 확장 프로그램 관리 화면에서 언제든 뺄 수 있어요. 차단을 모두 풀려면 ‘모두 해제’를 누르세요.</p>
+        </div>
       </section>
 
       <section class="card" aria-labelledby="watchedTitle">
