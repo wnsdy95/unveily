@@ -1575,21 +1575,39 @@
   // with 동의 and 거부 side by side. The popup's options and automatic refusal
   // need cookie evidence on the banner: a cookie word, a consent tool's marker
   // or one of the known platform buttons, visible. "동의" or "consent" alone
-  // is not enough. Ruling R-FR7: the evidence is read from the container and
-  // the consent-looking elements around it below <body>, never from <body>,
-  // <html> or the document, so a footer's "Cookie settings" link on a short
-  // page does not turn a newsletter dialog into a cookie banner.
+  // is not enough. Rulings R-FR7 and R-FR8: the evidence is read from the
+  // container and its banner chain only. Going up, an ancestor joins the
+  // chain only while it is dialog-like (dialog role, aria-modal, fixed or
+  // sticky) or carries a consent tool's marker; the first one that is neither
+  // ends the walk, and <body> and <html> never join. So a page wrapper
+  // holding a newsletter dialog and a footer "Cookie policy" link gives the
+  // dialog no evidence.
   function hasCookieEvidence(container, context) {
     let candidate = container;
     for (let depth = 0; candidate instanceof Element && depth < 8; depth += 1) {
-      if (!takeDomNode(context) || candidate === document.body || candidate === document.documentElement) return false;
-      if (["BODY", "HTML"].includes(candidate.tagName)) return false;
-      if ((candidate === container || looksLikeConsentElement(candidate, context)) && cookieEvidenceIn(candidate, context)) {
-        return true;
-      }
+      if (!takeDomNode(context) || isPageRootElement(candidate)) return false;
+      if (candidate !== container && !joinsBannerChain(candidate, context)) return false;
+      if (cookieEvidenceIn(candidate, context)) return true;
       candidate = shadowIncludingParentElement(candidate);
     }
     return false;
+  }
+
+  function isPageRootElement(element) {
+    return element === document.body || element === document.documentElement || ["BODY", "HTML"].includes(element.tagName);
+  }
+
+  function joinsBannerChain(element, context) {
+    const role = String(element.getAttribute("role") || "").toLowerCase();
+    if (role === "dialog" || role === "alertdialog" || element.tagName === "DIALOG") return true;
+    if (String(element.getAttribute("aria-modal") || "").toLowerCase() === "true") return true;
+    if (CONSENT_TOOL_MARKER_PATTERN.test(elementAttributeSummary(element).toLowerCase())) return true;
+    if (!takeStyleRead(context)) return false;
+    try {
+      return ["fixed", "sticky"].includes(String(window.getComputedStyle(element).position || "").toLowerCase());
+    } catch {
+      return false;
+    }
   }
 
   function cookieEvidenceIn(element, context) {

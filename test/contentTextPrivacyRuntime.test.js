@@ -113,7 +113,15 @@ class MockElement {
       return ["BUTTON", "A"].includes(this.tagName) || this.getAttribute("role") === "button";
     }
     if (selector.includes("[role='dialog']")) {
-      return this.getAttribute("role") === "dialog" || this.tagName === "DIALOG";
+      if (this.getAttribute("role") === "dialog" || this.tagName === "DIALOG") return true;
+      // The consent candidate selector also matches by id, class and label.
+      if (!selector.includes("[id*='consent' i]")) return false;
+      const names = `${this.getAttribute("id") || ""} ${this.getAttribute("class") || ""}`.toLowerCase();
+      const label = String(this.getAttribute("aria-label") || "").toLowerCase();
+      return (
+        ["cookie", "consent", "cmp", "onetrust", "cookiebot", "didomi", "quantcast", "trustarc", "gdpr"].some((word) => names.includes(word)) ||
+        ["cookie", "consent"].some((word) => label.includes(word))
+      );
     }
     if (selector === "iframe") return this.tagName === "IFRAME";
     if (selector === "input, textarea, select") {
@@ -2167,4 +2175,87 @@ test("on the same short page a real cookie banner, or a OneTrust one, is still o
   accept._style = { display: "none" };
   const hidden = loadContentRuntime(new MockDocument(html, body));
   assert.deepEqual(plain(hidden.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options), []);
+});
+
+// Ruling R-FR8: evidence comes from the container and its banner chain only
+// (ancestors that are dialog-like or carry a consent tool's marker). A page
+// wrapper that holds the dialog and a footer's cookie link is no banner.
+function wrappedPageWithModal(text, buttons) {
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const root = body.appendChild(new MockElement("div", { id: "root" }));
+  root.appendChild(new MockText("주문서 작성"));
+  const dialog = root.appendChild(new MockElement("div", { role: "dialog" }));
+  dialog.appendChild(new MockText(text));
+  const elements = buttons.map((label) => consentButton(dialog, label));
+  for (const element of elements) element.onClick = () => dialog.remove();
+  const footer = root.appendChild(new MockElement("footer"));
+  consentButton(footer, "Cookie policy", { tag: "a", href: "/cookie-policy" });
+  return { root, elements, document: new MockDocument(html, body) };
+}
+
+test("a page wrapper holding another dialog and a footer cookie link is no cookie banner", () => {
+  for (const [text, buttons] of [
+    ["Do you consent to receive our newsletter?", ["Agree", "Decline"]],
+    ["광고성 정보(SMS·이메일) 수신에 동의하시겠어요?", ["동의", "거부"]]
+  ]) {
+    const page = wrappedPageWithModal(text, buttons);
+    const runtime = autoRuntime(page.document);
+    assert.equal(autoPressTimers(runtime).length, 0, text);
+    for (const timer of Array.from(runtime.timers.values())) if (timer.delay === 600) timer.callback();
+    assert.deepEqual(page.elements.map((element) => element.clicks), [undefined, undefined], text);
+    assert.deepEqual(plain(runtime.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options), [], text);
+  }
+});
+
+test("a fixed banner's heading, a consent tool's banner and an in-flow banner's own words still count", () => {
+  // Fixed-position banner: 쿠키 is in its heading, outside the button row.
+  const html = new MockElement("html");
+  const body = html.appendChild(new MockElement("body"));
+  const root = body.appendChild(new MockElement("div", { id: "root" }));
+  root.appendChild(new MockText("A news article."));
+  const banner = root.appendChild(new MockElement("div", { class: "notice" }));
+  banner._style = { position: "fixed" };
+  banner.appendChild(new MockElement("h2")).appendChild(new MockText("쿠키 사용 안내"));
+  const row = banner.appendChild(new MockElement("div", { class: "consent-actions" }));
+  row.appendChild(new MockText("동의 여부를 골라 주세요"));
+  const fixedButtons = ["모두 허용", "모두 거절"].map((label) => consentButton(row, label));
+  for (const element of fixedButtons) element.onClick = () => banner.remove();
+  const fixed = autoRuntime(new MockDocument(html, body));
+  assert.deepEqual(plain(fixed.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options.map((option) => option.kind)), [
+    "reject_all",
+    "accept_all"
+  ]);
+  // The same heading on a plain in-flow wrapper is not part of the banner.
+  banner._style = {};
+  assert.deepEqual(plain(loadContentRuntime(new MockDocument(html, body)).dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options), []);
+  banner._style = { position: "fixed" };
+  pressAuto(fixed);
+  assert.deepEqual(fixedButtons.map((element) => element.clicks), [undefined, 1]);
+  assert.equal(fixed.readPage().consent.choice.kind, "reject_all");
+
+  // OneTrust's banner, by its own buttons.
+  const oneTrust = consentBanner([
+    { text: "Allow everything", attributes: { id: "onetrust-accept-btn-handler" } },
+    { text: "Reject All", attributes: { id: "onetrust-reject-all-handler" } }
+  ]);
+  const oneTrustRuntime = autoRuntime(oneTrust.document);
+  pressAuto(oneTrustRuntime);
+  assert.deepEqual(oneTrust.elements.map((element) => element.clicks), [undefined, 1]);
+
+  // An in-flow banner (no dialog role, not fixed) whose own text names cookies.
+  const flowHtml = new MockElement("html");
+  const flowBody = flowHtml.appendChild(new MockElement("body"));
+  const flowRoot = flowBody.appendChild(new MockElement("div", { id: "root" }));
+  const flow = flowRoot.appendChild(new MockElement("section", { id: "consent-box" }));
+  flow.appendChild(new MockText("이 사이트는 쿠키를 사용해요."));
+  const flowButtons = ["동의", "거부"].map((label) => consentButton(flow, label));
+  for (const element of flowButtons) element.onClick = () => flow.remove();
+  const inFlow = autoRuntime(new MockDocument(flowHtml, flowBody));
+  assert.deepEqual(plain(inFlow.dispatchMessage({ type: "GET_CONSENT_OPTIONS" }).response.options.map((option) => option.kind)), [
+    "reject_all",
+    "accept_all"
+  ]);
+  pressAuto(inFlow);
+  assert.deepEqual(flowButtons.map((element) => element.clicks), [undefined, 1]);
 });
