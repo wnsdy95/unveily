@@ -17,6 +17,12 @@ Branch: `feat/mascot-brand`, stacked on `feat/clear-verdicts` (PR #11).
 - **Levels** stay four (low / caution / high / not enough information) plus "analyzing". The publisher's "critical" state folds into high (red mark and a short shake).
 - **Toolbar icon**: frames per state at 16 and 32 px (10 frames, 10 fps) swapped with `chrome.action.setIcon` for about one second when the level changes on the active tab, then the last frame is held. Analyzing = looks left and right; low = smile with a small bob; caution = head tilt; high = sway and a short shake; unknown = neutral, still. The corner mark is drawn into the frames, so the mascot mode sets no badge text. In logo mode the toolbar shows the static shield with the existing badge text (OK / ! / !! / ?).
 - **Popup**: the verdict card shows the state's mascot (rendered rotation frames as a sprite, played once with CSS `steps()`, then held).
-- **On-page mascot**: the page badge becomes the state's mascot image with CSS transform motions on level change. Images are inlined as data URLs in the content script so no `web_accessible_resources` are exposed to sites.
+- **On-page mascot**: the page badge becomes the state's mascot image with CSS transform motions on level change. No `web_accessible_resources` are exposed to sites. As built, the images are not inlined in the content script (that would load them on every page): the badge asks the worker for one picture by state name (`GET_MASCOT_IMAGE`, content scripts of this extension only), and the worker answers with a `data:image/webp` URL read once from the packaged file.
 - **Reduced motion**: extension pages record `prefers-reduced-motion` in storage; when set, the worker shows the final frame only and the popup/page skip motion.
 - **Static icons** (manifest 16/32/48/128 and the store icon) are the smiling mascot in the lavender tile.
+
+## Implementation notes
+
+- Toolbar icon paths start at the extension root (`/src/brand/toolbar/...`): from a service worker in `src/`, Chrome resolves a relative `setIcon` path against `src/` and the fetch fails.
+- `src/toolbarIcon.js` holds the mode decision, the frame paths and the frame player; `src/mascotImages.js` the page pictures; `src/motionPreference.js` the reduced-motion record (`prefersReducedMotion` in trusted local storage).
+- The bare shield mark (`src/brand/logo-mark.svg`) is a source file and is not packaged; the headers use the wordmark, which includes the shield.

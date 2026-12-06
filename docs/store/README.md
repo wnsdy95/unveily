@@ -29,7 +29,7 @@ unveily는 지금 보고 있는 웹사이트가 내 정보를 어떻게 다루�
 • 답은 세 가지를 살펴본 결과예요. 사이트가 실제로 하는 일(요청·쿠키·동의 선택), 개인정보처리방침, 이용약관. 항목을 열면 이유와 확인할 점이 나와요.
 • 팝업을 열면 그 사이트의 개인정보처리방침과 이용약관 링크를 찾아서 한 번씩만 읽어 와요. 같은 사이트(또는 같은 회사의 알려진 자매 도메인)에 있는 문서만 읽고, 다른 사이트에 있는 문서는 직접 열 수 있게 안내만 해요. 쿠키 없이 https로만 읽고, 다른 곳으로 넘어가는 주소는 따라가지 않으며, 30분 동안 브라우저 메모리에만 두어요. 읽지 못한 문서는 읽지 못했다고 알려 주고 직접 열 수 있는 버튼을 보여 줘요.
 • 도구는 ⋯ 메뉴에 있어요. 글 붙여 넣어 분석, 결과 저장(Markdown·JSON), 문서가 바뀌면 알림 받기(저장한 문서는 주소마다 최대 6시간에 한 번 확인), 언어 바꾸기가 있어요.
-• 툴바 아이콘에는 OK, !, !!, ? 표시가 떠요. 설정에서 켜면 웹페이지 왼쪽 아래에도 같은 표시를 보여 줘요(기본은 꺼짐).
+• 툴바 아이콘은 unveily 캐릭터예요. 오른쪽 아래 표시로 답을 알려 줘요(초록 ✓, 주황 !, 빨간 !). 설정에서 켜면 캐릭터가 웹페이지 왼쪽 아래에 나오고(기본은 꺼짐), 툴바에는 unveily 로고와 OK, !, !!, ? 표시가 떠요.
 • 처음 설치하면 사용법과 unveily가 보는 것을 알려 주는 안내 페이지가 열려요. 화면의 모든 글은 unveily에서 고른 언어를 따라요.
 
 개인정보를 어떻게 다루나요
@@ -56,7 +56,7 @@ How it works
 • The answer rests on three things: what the site does (requests, cookies and the consent choice), its privacy policy, and its terms. Open one to see why and what to check.
 • When you open the popup, unveily finds the site's own privacy policy and terms links and reads each page once, but only from the site's own domain or a listed sister domain (a link to another site is not read; you can open it yourself). It uses https only and sends no cookies, it does not follow redirects, and it keeps the text in the browser's memory for 30 minutes. A page it cannot read is marked as unread, with a button to open it yourself.
 • Tools are in the ⋯ menu: analyze pasted text, save the result (Markdown or JSON), get told when a document changes (saved documents are checked at most once every 6 hours per URL), and change the language.
-• The toolbar icon shows OK, !, !! or ?. If you turn it on in settings, a small badge with the same mark also appears in the bottom-left corner of web pages (off by default).
+• The toolbar icon is the unveily character, with a small mark in its corner that shows the answer (green ✓, amber !, red !). If you turn it on in settings, the character appears in the bottom-left corner of web pages instead (off by default) and the toolbar shows the unveily logo with OK, !, !! or ?.
 • A welcome page opens on first install and explains how to use unveily and what it looks at. Everything on screen follows the language you choose in unveily.
 
 How it handles your data
@@ -120,9 +120,9 @@ If the current dashboard text says on-device-only handling is not "collection", 
 
 ## 5. Release checklist (0.2.0)
 
-The text above is final for 0.2.0. These steps wait for the mascot/logo branding work, which changes the icon and the screenshots, and for the user's go-ahead to publish:
+The text above is final for 0.2.0, including the mascot and logo branding (the store icon `icons/icon.png` is now the mascot). These steps wait for the user's go-ahead to publish:
 
-- ☐ Regenerate the store icon (128×128) and the 1280×800 screenshots (ko/en: popup verdict, expanded behavior area, expanded policy area, welcome page) and the 440×280 promo tiles with the demo shop flow, after branding.
+- ☐ Regenerate the 1280×800 screenshots (ko/en: popup verdict with the mascot, expanded behavior area, expanded policy area, welcome page) and the 440×280 promo tiles with the demo shop flow, now that the branding is in.
 - ☐ `npm run package:extension`, then `npm run test:package` (creates and verifies `dist/unveily-0.2.0.zip`).
 - ☐ Render `PRIVACY.md` to `privacy.html` on the `gh-pages` branch with `gh api markdown -f mode=gfm -f text="$(cat PRIVACY.md)"`, commit and push it. This publishes a public page, so do it at release with the user's go-ahead.
 - ☐ Upload the zip, fill sections 2 and 3 from this file, and submit for review.
