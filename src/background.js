@@ -148,6 +148,9 @@ const cookieBlocks = createCookieBlocks({
   storage: chrome.storage.local,
   permissions: chrome.permissions
 });
+const PENDING_AD_COOKIE_BLOCK_KEY = "pendingAdCookieBlock";
+const PENDING_AD_COOKIE_BLOCK_TTL_MS = 60_000;
+let pendingAdCookieBlock = null;
 const RISK_LEVELS = new Set(["unknown", "analyzing", "low", "medium", "high"]);
 let persistTimer = null;
 let persistInFlight = null;
@@ -2452,6 +2455,13 @@ void observationStateReady.catch(() => {
   observationRuntimeState = "paused";
 });
 
+// A press queued before Chrome's permission prompt runs once the permission
+// is added, even when the prompt closed the popup.
+chrome.permissions?.onAdded?.addListener?.((change) => {
+  if (!Array.isArray(change?.permissions) || !change.permissions.includes("contentSettings")) return;
+  void observationStateReady.then(runPendingAdCookieBlock).catch(() => {});
+});
+
 chrome.storage.onChanged.addListener((changes, areaName) => {
   if (areaName !== "local" || !localStorageTrustedContextsOnly) return;
   if (changes[OBSERVATION_SETTINGS_KEY]) {
@@ -2814,6 +2824,67 @@ function cookieBlockStorageUnavailable() {
   return { ok: false, code: "STORAGE_ISOLATION_UNAVAILABLE", error: "Trusted local storage is unavailable" };
 }
 
+// BLOCK_AD_COOKIES for the tab's current page, from the popup or from a
+// queued press once the permission is added. Blocking twice is harmless:
+// the site's domains merge and the same rules are set again.
+async function blockAdCookiesForDocument(tabId, documentId) {
+  const page = await observedRequestsForDocument(tabId, documentId);
+  if (!page) return { ok: false, code: "STALE_PAGE" };
+  if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
+  if (!(await cookieBlocks.hasPermission())) return { ok: false, code: "NO_PERMISSION" };
+  const site = cookieBlockSite(page.pageUrl);
+  const domains = site
+    ? adCookieDomains({
+        pageUrl: page.pageUrl,
+        requests: page.requests,
+        customVendorRules: await loadCustomVendorRules().catch(() => [])
+      })
+    : [];
+  if (domains.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
+  return cookieBlocks.block(site, domains, "button");
+}
+
+// Chrome's permission prompt often closes the popup, whose own
+// BLOCK_AD_COOKIES then never comes. The click queues its press first; when
+// contentSettings is added within 60 s, this worker blocks for that tab if it
+// still shows the same page. One press is kept, in memory and in session
+// storage, which outlives a worker stopped while the prompt was open.
+async function queueAdCookieBlock(tabId, documentId) {
+  pendingAdCookieBlock = { tabId, documentId, expiresAt: Date.now() + PENDING_AD_COOKIE_BLOCK_TTL_MS };
+  try {
+    await chrome.storage.session.set({ [PENDING_AD_COOKIE_BLOCK_KEY]: pendingAdCookieBlock });
+  } catch {
+    // The press in memory still runs while this worker lives.
+  }
+}
+
+async function takePendingAdCookieBlock() {
+  let pending = pendingAdCookieBlock;
+  pendingAdCookieBlock = null;
+  try {
+    if (!pending) pending = (await chrome.storage.session.get(PENDING_AD_COOKIE_BLOCK_KEY))?.[PENDING_AD_COOKIE_BLOCK_KEY] || null;
+    await chrome.storage.session.remove(PENDING_AD_COOKIE_BLOCK_KEY);
+  } catch {
+    // A stale record expires on its own.
+  }
+  const now = Date.now();
+  const valid =
+    Number.isInteger(pending?.tabId) &&
+    pending.tabId >= 0 &&
+    typeof pending.documentId === "string" &&
+    pending.documentId.length > 0 &&
+    pending.documentId.length <= 128 &&
+    Number.isFinite(pending.expiresAt) &&
+    pending.expiresAt > now &&
+    pending.expiresAt <= now + PENDING_AD_COOKIE_BLOCK_TTL_MS;
+  return valid ? pending : null;
+}
+
+async function runPendingAdCookieBlock() {
+  const pending = await takePendingAdCookieBlock();
+  return pending ? blockAdCookiesForDocument(pending.tabId, pending.documentId) : null;
+}
+
 async function refreshCurrentCookies(tabId, tab) {
   const expectedSession = getLiveTabSession(tabId);
   if (!expectedSession) return;
@@ -3138,20 +3209,13 @@ async function handleRuntimeMessage(message, sender, validation) {
   }
 
   if (message?.type === "BLOCK_AD_COOKIES") {
-    const page = await observedRequestsForDocument(validation.tabId, message.documentId);
-    if (!page) return { ok: false, code: "STALE_PAGE" };
+    return blockAdCookiesForDocument(validation.tabId, message.documentId);
+  }
+
+  if (message?.type === "QUEUE_AD_COOKIE_BLOCK") {
     if (!localStorageTrustedContextsOnly) return cookieBlockStorageUnavailable();
-    if (!(await cookieBlocks.hasPermission())) return { ok: false, code: "NO_PERMISSION" };
-    const site = cookieBlockSite(page.pageUrl);
-    const domains = site
-      ? adCookieDomains({
-          pageUrl: page.pageUrl,
-          requests: page.requests,
-          customVendorRules: await loadCustomVendorRules().catch(() => [])
-        })
-      : [];
-    if (domains.length === 0) return { ok: false, code: "NO_AD_COMPANIES" };
-    return cookieBlocks.block(site, domains, "button");
+    await queueAdCookieBlock(validation.tabId, message.documentId);
+    return { ok: true };
   }
 
   if (message?.type === "GET_COOKIE_BLOCK_STATE") {

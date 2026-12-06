@@ -2553,6 +2553,122 @@ test("the worker blocks the ad companies it saw on a tab's page for that site, a
   }
 });
 
+// Chrome's permission prompt may close the popup before it can send
+// BLOCK_AD_COOKIES: the click queues the block first, and the worker runs it
+// when the permission is added, for the same page only, within 60 s.
+test("a block queued before the permission prompt runs once when the permission is added, never for a changed page or after 60 s", async () => {
+  const shared = await sharedBackground();
+  const { mock, onMessage } = shared;
+  const tabId = 62;
+  const pageUrl = "https://shop.example.com/products/hats";
+  const documentId = `document-tracked-${tabId}`;
+  await trackedPageVisitFlow(shared, tabId, { url: pageUrl, secret: /(?!)/ });
+  const calls = [];
+  const contentSettings = {
+    cookies: {
+      async set(details) {
+        calls.push(["set", details]);
+      },
+      async clear(details) {
+        calls.push(["clear", details]);
+      }
+    }
+  };
+  let ruleWrites = 0;
+  mock.setLocalSetHook((values) => {
+    if ("cookieBlockRules" in values) ruleWrites += 1;
+  });
+  const queue = (extra = {}) => sendRuntimeMessage(onMessage, { type: "QUEUE_AD_COOKIE_BLOCK", tabId, documentId, ...extra });
+  const permissionAdded = () => {
+    for (const listener of mock.chrome.permissions.onAdded.listeners) listener({ permissions: ["contentSettings"], origins: [] });
+  };
+  // The queued request is taken (and its session record removed) whatever happens next.
+  const settled = async () => {
+    for (let round = 0; round < 50 && "pendingAdCookieBlock" in mock.sessionData; round += 1) await flushBackgroundWork();
+    for (let round = 0; round < 5; round += 1) await flushBackgroundWork();
+    assert.equal("pendingAdCookieBlock" in mock.sessionData, false);
+  };
+  const originalNow = Date.now;
+  try {
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+    assert.deepEqual(await queue(), { ok: true });
+    assert.equal(mock.sessionData.pendingAdCookieBlock.tabId, tabId, "kept where a restarted worker finds it");
+
+    // The popup is gone; the user allows the permission in Chrome's prompt.
+    mock.chrome.contentSettings = contentSettings;
+    permissionAdded();
+    await mock.waitForLocalData((localData) => localData.cookieBlockRules?.sites?.["example.com"]);
+    await settled();
+    assert.deepEqual(mock.localData.cookieBlockRules.sites["example.com"].domains, ["facebook.net"]);
+    assert.equal(mock.localData.cookieBlockRules.sites["example.com"].via, "button");
+    assert.deepEqual(calls.filter(([method]) => method === "set").map(([, details]) => details), [
+      { primaryPattern: "*://*.facebook.net/*", secondaryPattern: "*://*.example.com/*", setting: "block" }
+    ]);
+    assert.equal(ruleWrites, 1, "blocked once");
+    // The popup survived after all and asks too: the same block, harmlessly.
+    assert.deepEqual(await sendRuntimeMessage(onMessage, { type: "BLOCK_AD_COOKIES", tabId, documentId }), {
+      ok: true,
+      site: "example.com",
+      domains: ["facebook.net"]
+    });
+    assert.deepEqual(mock.localData.cookieBlockRules.sites["example.com"].domains, ["facebook.net"]);
+    // A later grant finds nothing queued.
+    ruleWrites = 0;
+    permissionAdded();
+    await settled();
+    assert.equal(ruleWrites, 0);
+
+    // A page that changed after the press is not blocked.
+    delete mock.localData.cookieBlockRules;
+    delete mock.chrome.contentSettings;
+    assert.deepEqual(await queue(), { ok: true });
+    const nextUrl = "https://shop.example.com/products/socks";
+    mock.tabs.get(tabId).url = nextUrl;
+    mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId: "document-next-page", url: nextUrl }]);
+    mock.chrome.contentSettings = contentSettings;
+    ruleWrites = 0;
+    permissionAdded();
+    await settled();
+    assert.equal(ruleWrites, 0);
+    assert.equal("cookieBlockRules" in mock.localData, false);
+
+    // A queue older than 60 s is dropped.
+    mock.tabs.get(tabId).url = pageUrl;
+    mock.frames.set(tabId, [{ frameId: 0, parentFrameId: -1, documentId, url: pageUrl }]);
+    delete mock.chrome.contentSettings;
+    assert.deepEqual(await queue(), { ok: true });
+    mock.chrome.contentSettings = contentSettings;
+    const queuedAt = originalNow();
+    Date.now = () => queuedAt + 61_000;
+    ruleWrites = 0;
+    permissionAdded();
+    await settled();
+    Date.now = originalNow;
+    assert.equal(ruleWrites, 0);
+    assert.equal("cookieBlockRules" in mock.localData, false);
+
+    // Only an extension page may queue, with the exact shape.
+    assert.equal(
+      sendUnkeptRuntimeMessage(onMessage, { type: "QUEUE_AD_COOKIE_BLOCK", tabId, documentId }, {
+        id: "runtime-test-extension",
+        tab: { id: tabId, url: pageUrl },
+        frameId: 0,
+        documentId,
+        documentLifecycle: "active",
+        url: pageUrl
+      }).response.ok,
+      false
+    );
+  } finally {
+    Date.now = originalNow;
+    mock.setLocalSetHook(null);
+    delete mock.chrome.contentSettings;
+    delete mock.localData.cookieBlockRules;
+    delete mock.sessionData.pendingAdCookieBlock;
+  }
+});
+
 test("a watched tab follows its page: iframes count once committed, a new route starts afresh, and an idle record expires", async () => {
   await pageFollowingFlow(await sharedBackground(), 13);
 });

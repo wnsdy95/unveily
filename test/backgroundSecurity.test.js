@@ -1321,7 +1321,9 @@ test("ad-cookie block requests come only from extension pages with an exact shap
     { id: "other-extension", url: "chrome-extension://other-extension/src/popup.html" }
   ];
 
-  for (const type of ["BLOCK_AD_COOKIES", "GET_COOKIE_BLOCK_STATE"]) {
+  // QUEUE_AD_COOKIE_BLOCK: sent in the click before Chrome's prompt, which
+  // may close the popup, so the worker can block once the permission is added.
+  for (const type of ["BLOCK_AD_COOKIES", "GET_COOKIE_BLOCK_STATE", "QUEUE_AD_COOKIE_BLOCK"]) {
     const request = { type, tabId: 9, documentId: "current-document" };
     assert.deepEqual(validateRuntimeMessage(request, popupSender, runtimeId), {
       ok: true,

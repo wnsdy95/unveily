@@ -29,6 +29,7 @@ const ALLOWED_MESSAGE_TYPES = new Set([
   "DISCOVER_SITE_DOCUMENTS",
   "GET_MASCOT_IMAGE",
   "BLOCK_AD_COOKIES",
+  "QUEUE_AD_COOKIE_BLOCK",
   "UNBLOCK_AD_COOKIES",
   "GET_COOKIE_BLOCK_STATE"
 ]);
@@ -45,6 +46,7 @@ const POPUP_MESSAGE_TYPES = new Set([
   "FETCH_SITE_DOCUMENT",
   "DISCOVER_SITE_DOCUMENTS",
   "BLOCK_AD_COOKIES",
+  "QUEUE_AD_COOKIE_BLOCK",
   "UNBLOCK_AD_COOKIES",
   "GET_COOKIE_BLOCK_STATE"
 ]);
@@ -1161,9 +1163,11 @@ export function validateRuntimeMessage(message, sender, runtimeId) {
         return { ok: false, error: "Invalid site document discovery request" };
       }
     }
-    if (message.type === "BLOCK_AD_COOKIES" || message.type === "GET_COOKIE_BLOCK_STATE") {
+    if (["BLOCK_AD_COOKIES", "QUEUE_AD_COOKIE_BLOCK", "GET_COOKIE_BLOCK_STATE"].includes(message.type)) {
       // Spec §4: the worker blocks the ad companies it saw on the tab's
       // current page, so the popup names only that page, never a domain.
+      // QUEUE_AD_COOKIE_BLOCK is the same block, run when the permission is
+      // added (Chrome's prompt may close the popup first).
       const validDocumentId =
         typeof message.documentId === "string" &&
         message.documentId.length > 0 &&

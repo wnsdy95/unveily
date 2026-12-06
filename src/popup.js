@@ -730,8 +730,7 @@ async function loadCookieBlockState(generation, inputs = lastInputs) {
 }
 
 // Called straight from the click: Chrome shows its permission prompt only
-// inside the user's gesture, so the request is made before anything else,
-// with no await before it.
+// inside the user's gesture, so the request is made with no await before it.
 function blockAdCookies() {
   const inputs = lastInputs;
   if (!inputs || viewMode !== "site" || inputs.cookieBlock?.busy === true) return;
@@ -741,6 +740,21 @@ function blockAdCookies() {
     cookieBlockState(inputs).notice = "failed";
     renderAndPublish(analysisGeneration);
     return;
+  }
+  if (inputs.cookieBlock?.permission === true) {
+    // Already granted: no prompt, nothing to queue.
+    void finishBlockingAdCookies(inputs, analysisGeneration, Promise.resolve(true));
+    return;
+  }
+  // Chrome's prompt often closes this popup before its answer arrives. The
+  // worker is told first (not awaited, so the gesture is kept) and blocks by
+  // itself once the permission is added.
+  try {
+    void chrome.runtime
+      .sendMessage({ type: "QUEUE_AD_COOKIE_BLOCK", tabId: inputs.tabId, documentId: inputs.documentId })
+      ?.catch?.(() => {});
+  } catch {
+    // The popup's own BLOCK_AD_COOKIES below still runs if it stays open.
   }
   let granted;
   try {
@@ -790,6 +804,8 @@ async function finishBlockingAdCookies(inputs, generation, granted) {
     }
     return;
   }
+  // Removed since the popup opened: the next press asks for it again.
+  if (response?.code === "NO_PERMISSION") state.permission = false;
   if (response?.code === "STALE_PAGE") setStatus(t("popupError_pageChanged"), true);
   else state.notice = COOKIE_BLOCK_NOTICE_FOR_CODE[response?.code] || "failed";
   renderAndPublish(generation);

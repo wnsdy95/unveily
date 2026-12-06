@@ -266,6 +266,7 @@ async function startPopup({
           case "BLOCK_AD_COOKIES":
           case "UNBLOCK_AD_COOKIES":
           case "GET_COOKIE_BLOCK_STATE":
+          case "QUEUE_AD_COOKIE_BLOCK":
             return structuredClone(await cookieBlockMessage(message));
           default:
             return { ok: true };
@@ -1346,6 +1347,7 @@ function cookieBlockWorker({ blockResponse } = {}) {
       worker.domains = [];
       return { ok: true };
     }
+    if (message.type === "QUEUE_AD_COOKIE_BLOCK") return { ok: true };
     return { ok: false };
   };
   return worker;
@@ -1376,6 +1378,11 @@ test("pressing the ad-cookie action asks for the permission in the click, blocks
       [{ permissions: ["contentSettings"] }]
     );
     assert.equal(messagesOf(popup, "BLOCK_AD_COOKIES").length, 0);
+    // Chrome's prompt may close the popup: the worker is told first, so it
+    // can block once the permission is added even if this popup is gone.
+    const [{ messagesBefore }] = popup.state.permissionRequests;
+    assert.deepEqual(popup.state.messages[messagesBefore - 1], { type: "QUEUE_AD_COOKIE_BLOCK", tabId: 7, documentId: "document-7" });
+    assert.equal(messagesOf(popup, "QUEUE_AD_COOKIE_BLOCK").length, 1);
     await click;
 
     await waitUntil(() => /data-action="unblock-ad-cookies"/.test(popup.element("actions").innerHTML), "the blocked state");
@@ -1394,6 +1401,45 @@ test("pressing the ad-cookie action asks for the permission in the click, blocks
     assert.deepEqual(messagesOf(popup, "UNBLOCK_AD_COOKIES"), [{ type: "UNBLOCK_AD_COOKIES", site: "example.com" }]);
     assert.equal(messagesOf(popup, "GET_COOKIE_BLOCK_STATE").length, 3);
     assert.equal(popup.state.permissionRequests.length, 1, "undoing asks for nothing");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("with the permission already granted, a press blocks at once: no prompt and no queued block", async () => {
+  try {
+    const worker = cookieBlockWorker();
+    worker.permission = true;
+    const popup = await startPopup({
+      locale: "ko",
+      permissionRequest: () => assert.fail("no prompt when the permission is already granted"),
+      cookieBlockMessage: worker.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /data-action="block-ad-cookies"/.test(popup.element("actions").innerHTML), "the ad-cookie action");
+    await waitUntil(() => messagesOf(popup, "GET_COOKIE_BLOCK_STATE").length === 1, "the state read");
+    await popup.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    await waitUntil(() => /data-action="unblock-ad-cookies"/.test(popup.element("actions").innerHTML), "the blocked state");
+    assert.equal(popup.state.permissionRequests.length, 0);
+    assert.equal(messagesOf(popup, "QUEUE_AD_COOKIE_BLOCK").length, 0);
+    assert.deepEqual(messagesOf(popup, "BLOCK_AD_COOKIES"), [{ type: "BLOCK_AD_COOKIES", tabId: 7, documentId: "document-7" }]);
+
+    // Removed since the popup opened: the worker says so, and the next press asks again.
+    const revoked = cookieBlockWorker({ blockResponse: { ok: false, code: "NO_PERMISSION" } });
+    revoked.permission = true;
+    const again = await startPopup({
+      locale: "ko",
+      permissionRequest: () => false,
+      cookieBlockMessage: revoked.handle,
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => messagesOf(again, "GET_COOKIE_BLOCK_STATE").length === 1 && /data-action="block-ad-cookies"/.test(again.element("actions").innerHTML), "the ad-cookie action");
+    await again.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    await waitUntil(() => /Chrome 권한을 허용해야 막을 수 있어요/.test(actionsText(again)), "the permission note");
+    assert.equal(again.state.permissionRequests.length, 0);
+    await again.element("actions").dispatch("click", { target: control({ action: "block-ad-cookies" }) });
+    assert.equal(again.state.permissionRequests.length, 1, "the second press asks for the permission");
+    assert.equal(messagesOf(again, "QUEUE_AD_COOKIE_BLOCK").length, 1);
   } finally {
     await setLocalePreference("auto");
   }
