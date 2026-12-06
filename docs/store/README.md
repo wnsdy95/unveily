@@ -17,8 +17,8 @@ Steps that only the publisher can do are marked ☐.
 
 **Summary** (from `_locales/*/messages.json`, `appDescription`, ≤ 132 characters):
 
-- ko: 기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고, 개인정보·약관 위험을 로컬에서 판정해 알려 줘요.
-- en: By default, observes value-free request and cookie metadata on all HTTP(S) sites and rates their privacy and terms risk locally.
+- ko: 웹사이트가 내 정보를 어떻게 다루는지 약관·개인정보처리방침과 실제 활동으로 보여 주고, 그 사이트의 쿠키 선택을 하거나 바꿀 수 있게 해 줘요.
+- en: Shows how a website handles your data (its terms, privacy policy and what it does) and lets you make or change its cookie choices.
 
 **Description (ko)**
 
@@ -37,7 +37,7 @@ unveily는 지금 보고 있는 웹사이트가 내 정보를 어떻게 다루�
 • 처음 설치하면 사용법과 unveily가 보는 것을 알려 주는 안내 페이지가 열려요. 화면의 모든 글은 unveily에서 고른 언어를 따라요.
 
 개인정보를 어떻게 다루나요
-• 분석은 모두 내 브라우저 안에서 이뤄져요. 분석한 내용이나 방문 기록을 unveily 서버나 다른 분석 서비스로 보내지 않아요. 밖으로 나가는 요청은 지금 보는 사이트의 개인정보처리방침·이용약관을 읽어 오는 것(링크가 없으면 그 사이트의 홈페이지, 같은 회사의 대표 사이트, /privacy 같은 흔한 주소에서 찾아 보는 것 포함, 같은 규칙으로 사이트당 몇 번뿐)과, 내가 저장한 처리방침을 다시 확인하는 것뿐이에요.
+• 분석은 모두 내 브라우저 안에서 이뤄져요. 분석한 내용이나 방문 기록을 unveily 서버나 다른 분석 서비스로 보내지 않아요. 밖으로 나가는 요청은 지금 보는 사이트의 개인정보처리방침·이용약관을 읽어 오는 것(링크가 없으면 그 사이트의 홈페이지, 같은 회사의 대표 사이트, /privacy 같은 흔한 주소에서 찾아 보는 것 포함, 같은 규칙으로 사이트당 최대 15번, 30분에 한 번까지)과, 내가 저장한 처리방침을 다시 확인하는 것뿐이에요.
 • 요청 주소의 값, 쿠키 값, 폼 입력값, localStorage·sessionStorage 값은 저장하지 않아요. 호스트, 요청 종류, 시각, 쿠키 이름처럼 값이 없는 메타데이터만 제한된 양으로 기록해요. 동의 선택을 알아보려고 널리 쓰이는 동의 쿠키의 이름만 따로 기억해요(값은 보지 않아요).
 • 쿠키 관련 설정과 차단한 사이트 목록은 이 브라우저에만 저장하고, 어디로도 보내지 않아요.
 • 시크릿 모드에서는 동작하지 않아요. 설정에서 관찰을 끄거나 특정 사이트를 제외할 수 있어요.
@@ -68,7 +68,7 @@ How it works
 • A welcome page opens on first install and explains how to use unveily and what it looks at. Everything on screen follows the language you choose in unveily.
 
 How it handles your data
-• All analysis happens inside your browser. Analyzed content and browsing observations are never sent to an unveily server or any other analysis service. The only requests it makes are reading the current site's own privacy policy and terms (when the page has no links to them, that includes looking at the site's home page, the same company's main site and common addresses such as /privacy, under the same limits and at most a few requests per site), and re-checking policies you saved.
+• All analysis happens inside your browser. Analyzed content and browsing observations are never sent to an unveily server or any other analysis service. The only requests it makes are reading the current site's own privacy policy and terms (when the page has no links to them, that includes looking at the site's home page, the same company's main site and common addresses such as /privacy, under the same limits and with up to 15 requests per site, at most once per 30 minutes), and re-checking policies you saved.
 • It does not keep request URL values, cookie values, form values, or localStorage and sessionStorage values. It records only bounded, value-free metadata such as hosts, request types, times and cookie names. It remembers the names (never the values) of widely used consent cookies so it can tell that you already made a choice.
 • Your cookie settings and the list of sites where you blocked cookies stay in this browser and are never sent anywhere.
 • It does not run in Incognito. You can turn observation off or exclude specific sites in the settings.
@@ -111,12 +111,12 @@ The last paragraph points site operators to the paid self-serve audit. It is the
 | `storage` | Stores settings, saved policy snapshots and short-lived observation state locally in the browser. |
 | `alarms` | Schedules the periodic check (at most every 6 hours per URL) of policies the user saved, and expires stale observation state. |
 | `notifications` | Tells the user when a saved policy has changed. |
-| `contentSettings` (optional) | Optional. Requested only when the user presses "Block ad companies' cookies on this site" in the popup or turns on automatic blocking, never at install. It sets cookie-blocking rules for the ad-company domains observed on that site, scoped to that site only (for example cookies of `criteo.net` while on `shop.example`), and clears them when the user undoes the block. It does not change any other site setting or the user's global cookie choice, and requests themselves are not blocked. |
-| Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits. When the popup opens, the site's own privacy policy and terms pages (found on the page the user is viewing or, when the page has no such links, at the site's home page, the company's main site in the same site family, or a few well-known paths such as `/privacy` and `/terms`) are fetched only from the page's own domain or a listed sister domain (for example pstatic.net for naver.com), and policies the user chose to watch are fetched from the address they saved; all over https and without cookies or credentials; the discovery requests are at most a few per site, one at a time, and redirects are never followed. No other host is contacted automatically: a policy link to another site is only opened by the user. |
+| `contentSettings` (optional) | Optional. Requested only when the user presses "Block ad companies' cookies on this site" in the popup or turns on automatic blocking, never at install. It sets cookie-blocking rules for the ad-company domains observed on that site, scoped to that site only (for example cookies of `criteo.net` while on `shop.example`), and clears them when the user undoes the block. The settings page's "Release permission" button lifts every block and gives the permission back. It does not change any other site setting or the user's global cookie choice, and requests themselves are not blocked. |
+| Host permissions `http://*/*`, `https://*/*` | Observation must work on whatever site the user visits. When the popup opens, the site's own privacy policy and terms pages (found on the page the user is viewing or, when the page has no such links, at the site's home page, the company's main site in the same site family, or a few well-known paths such as `/privacy` and `/terms`) are fetched only from the page's own domain or a listed sister domain (for example pstatic.net for naver.com), and policies the user chose to watch are fetched from the address they saved; all over https and without cookies or credentials; the discovery requests are up to 15 per site, at most once per 30 minutes, one at a time, and redirects are never followed. No other host is contacted automatically: a policy link to another site is only opened by the user. |
 
 **Remote code:** No, I am not using remote code. All JavaScript ships in the package.
 
-**Data usage.** The extension sends nothing to the publisher or third parties; all processing is on the device. The only network requests are the user-triggered reads of a site's own privacy policy and terms pages, which go only to the page's own domain or a listed sister domain (including, when the page has no policy or terms links, a few requests for the site's home page, main site and well-known paths such as `/privacy` and `/terms`, under the same limits: https only, no cookies, no redirects followed, at most a few requests per site), and the checks of policies the user chose to watch, which go to the address they saved; none carry cookies or credentials. The dashboard's wording on whether purely on-device handling must be declared has changed over time, so the conservative choice that matches the permissions a reviewer will see is:
+**Data usage.** The extension sends nothing to the publisher or third parties; all processing is on the device. The only network requests are the user-triggered reads of a site's own privacy policy and terms pages, which go only to the page's own domain or a listed sister domain (including, when the page has no policy or terms links, requests for the site's home page, main site and well-known paths such as `/privacy` and `/terms`, under the same limits: https only, no cookies, no redirects followed, up to 15 requests per site, at most once per 30 minutes), and the checks of policies the user chose to watch, which go to the address they saved; none carry cookies or credentials. The dashboard's wording on whether purely on-device handling must be declared has changed over time, so the conservative choice that matches the permissions a reviewer will see is:
 
 - Declare **Web history** and **Website content** (and nothing else).
 - Certify all three statements: not sold or transferred to third parties, not used for purposes unrelated to the single purpose, not used for creditworthiness or lending.

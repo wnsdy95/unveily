@@ -11,7 +11,7 @@ let effectiveLocale = null;
 const FALLBACK_MESSAGES = {
   ko: {
     appName: "unveily",
-    appDescription: "기본적으로 모든 HTTP(S) 사이트에서 값 없는 요청·쿠키 메타데이터를 관찰하고, 개인정보·약관 위험을 로컬에서 판정해 알려 줘요.",
+    appDescription: "웹사이트가 내 정보를 어떻게 다루는지 약관·개인정보처리방침과 실제 활동으로 보여 주고, 그 사이트의 쿠키 선택을 하거나 바꿀 수 있게 해 줘요.",
     actionTitle: "unveily",
     languageLabel: "언어",
     languageAuto: "자동",
@@ -533,7 +533,7 @@ const FALLBACK_MESSAGES = {
   },
   en: {
     appName: "unveily",
-    appDescription: "By default, observes value-free request and cookie metadata on all HTTP(S) sites and rates their privacy and terms risk locally.",
+    appDescription: "Shows how a website handles your data (its terms, privacy policy and what it does) and lets you make or change its cookie choices.",
     actionTitle: "unveily",
     languageLabel: "Language",
     languageAuto: "Auto",

@@ -71,9 +71,11 @@ New pure module `src/documentDiscovery.js`, plus a background message.
      - Privacy: `/privacy`, `/privacy-policy`, `/policies/privacy-policy`, `/legal/privacy`, `/member/privacy.html`, `/service/private.php`, `/privacy.html`, `/policy/privacy`.
      - Terms: `/terms`, `/terms-of-service`, `/terms-of-use`, `/policies/terms-of-service`, `/legal/terms`, `/member/agreement.html`, `/service/agreement.php`, `/terms.html`, `/policy/terms`.
 - **Budget.** At most 3 home-page fetches and 4 address probes per missing kind, so at most 11 requests per site. Requests run one at a time.
-  - The result, including "not found", is cached per site family for 30 minutes.
+  - Amended (ruling R-T1a): plus up to 2 confirmations of ranked home-page links per kind, so at most 15 requests. Amended (final review): a search stops asking after about 20 seconds and answers what it found.
+  - The result, including "not found", is cached per page host for 30 minutes (ruling R-FR2; it was per site family). A search cut short (page changed, deadline passed) is not cached, and the answer says it did not run to its end (`complete: false`), so the popup does not add "also checked".
+  - Ruling R-FR2: the main-site step is skipped on hosting platforms the public suffix list does not split (cafe24.com, imweb.me, tistory.com, modoo.at).
   - A probe counts as found only when `analyzePolicy(...).ok` holds and `detectDocumentKind` names the requested kind (or no kind, for a page whose link named the kind).
-- **Message.** `DISCOVER_SITE_DOCUMENTS { tabId, documentId, kinds: ("privacy"|"terms")[] }` → `{ ok: true, found: { privacy?: { url, via }, terms?: { url, via } } }`.
+- **Message.** `DISCOVER_SITE_DOCUMENTS { tabId, documentId, kinds: ("privacy"|"terms")[] }` → `{ ok: true, found: { privacy?: { url, via }, terms?: { url, via } }, complete }`.
   - `via` is `"home" | "main_site" | "known_address"`.
   - It uses the same staleness check as `FETCH_SITE_DOCUMENT`: STALE_PAGE when the tab's top document changed.
   - The popup then loads each found URL with the existing `FETCH_SITE_DOCUMENT` (a cache hit).
@@ -93,7 +95,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
   - `"none"`.
 - `options`: `[{ id, kind: "reject_all"|"necessary_only"|"accept_all", label }]`. Only the kinds the site offers appear, with the site's own label, cut to 60 characters.
 - `platform`: the platform name, when `source` is `"platform"`.
-- `current`: `"none"|"rejected"|"necessary_only"|"accepted"|"earlier"|"unknown"`.
+- `current`: `"none"|"rejected"|"necessary_only"|"accepted"|"earlier"|"unknown"`. "none" only while a banner asks; with no banner, after saved preferences, or with a consent tool's stored choice it is "unknown" (final review).
 
 **Classification.**
 - content.js gains a `necessary_only` kind, distinct from `reject_all`. Today its regex folds "필수만" and "necessary only" into `reject_all`.
@@ -105,7 +107,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
   - OneTrust: `OneTrust.RejectAll()`, `OneTrust.AllowAll()`.
   - Cookiebot: `Cookiebot.submitCustomConsent(false,false,false)` / `(true,true,true)`.
   - Didomi: `Didomi.setUserDisagreeToAll()`, `Didomi.setUserAgreeToAll()`.
-  - Usercentrics: `UC_UI.denyAllConsents()`, `UC_UI.acceptAllConsents()`.
+  - Usercentrics: `UC_UI.denyAllConsents()`, `UC_UI.acceptAllConsents()`. Not confirmed by its documentation, so it is not probed (final review); its banner buttons are the only path.
 - **The builder verifies each call against the vendor's public documentation** and cites the page in a code comment. A platform whose calls cannot be verified falls back to its known button ids (below) and is not offered while its banner is hidden.
 - For a platform, the refusal is offered as `reject_all`. Platforms keep strictly necessary cookies on, so the label says "모두 거절(필수 제외)".
 - The probe is read-only. It reports which globals exist and, where the API exposes it, the current state.
@@ -116,8 +118,10 @@ New pure module `src/documentDiscovery.js`, plus a background message.
   - Cookiebot `#CybotCookiebotDialogBodyButtonDecline` / `#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll`;
   - Didomi `#didomi-notice-disagree-button` / `#didomi-notice-agree-button`.
 - Then the existing classifier runs on visible controls inside the detected consent container.
+- Ruling R-FR5: the container needs cookie evidence (a cookie word, a consent tool's marker, or a known platform button id); "동의" or "consent" alone is not enough. The same holds for automatic refusal (§3).
 - The content script remembers the located elements for the current page in a map keyed by option id, rebuilt on each `GET_CONSENT_OPTIONS`.
 - `APPLY_CONSENT_CHOICE { optionId, kind }` presses that element, after re-checking that it is still connected and visible. It answers `{ ok, kind }` or `{ ok: false, code: "STALE"|"NOT_FOUND" }`.
+  - Ruling R-FR4: it answers once the pressed control or its banner is gone, within about 2 s; otherwise `{ ok: false, code: "NOT_CONFIRMED" }`, and nothing is recorded.
 
 **Settings link.**
 - A visible or footer control whose compact label names cookie settings counts: 쿠키 설정, 쿠키 설정 변경, 쿠키 관리, 개인정보 선택, cookie settings, cookie preferences, manage cookies, privacy choices, your privacy choices, do not sell or share.
@@ -125,7 +129,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
 
 **Applying.**
 - Platform → page-world call. Banner or settings link → content message.
-- Afterwards the content script records the choice as `{ kind, at, via: "unveily" }` in `consentChoice`, the same slot `recordConsentChoice` fills, so the existing before/after timeline and `tracking_after_reject` apply.
+- Afterwards the content script records the choice as `{ kind, at, via: "unveily" }` in `consentChoice`, the same slot `recordConsentChoice` fills, so the existing before/after timeline and `tracking_after_reject` apply. Ruling R-FR4: a banner press is recorded only once confirmed (above), with the time of the press; a platform call stays trusted.
 - The popup shows "모두 거절을 적용했어요. 이후 요청을 확인하고 있어요". After 4 seconds it re-runs the analysis, and the verdict reflects the outcome.
 
 **Popup placement.**
@@ -143,7 +147,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
   - the container has no cookie-wall words: 구독, 결제, 유료, subscribe, subscription, abo, pay, "ad-free" and "광고 없이" next to a price.
 - **Action.**
   - Press once per page load, 600 ms after the banner is first seen.
-  - Record `{ kind, via: "auto" }`.
+  - Record `{ kind, via: "auto" }`, only once the banner is seen to go within about 2 s (ruling R-FR4); an ignored press records nothing and the popup says nothing about refusing.
   - The popup shows "unveily가 자동으로 거절했어요".
   - Never re-press after a later accept by the user.
 - **Where it is set.** The settings page and the welcome page (a toggle in the "what you can turn on" step).
@@ -152,7 +156,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
 
 - **Manifest.** `"optional_permissions": ["contentSettings"]`. Required permissions are unchanged.
 - **Which domains.** New pure export from behavior.js, `adCookieDomains({ pageUrl, requests, customVendorRules })` → string[]: the registrable domains of hosts classified as ad vendors.
-  - Excluded: the page's site family, and `PROTECTED_COOKIE_DOMAINS` (logins, payments, captchas, CDNs): google.com, gstatic.com, recaptcha.net, hcaptcha.com, apple.com, microsoft.com, live.com, kakao.com, naver.com, kakaopay.com, payco.com, paypal.com, stripe.com, tosspayments.com, inicis.com, nicepay.co.kr, kcp.co.kr, cloudflare.com.
+  - Excluded: the page's site family, and `PROTECTED_COOKIE_DOMAINS` (logins, payments, captchas, CDNs): google.com, gstatic.com, recaptcha.net, hcaptcha.com, apple.com, microsoft.com, live.com, kakao.com, daum.net, daumcdn.net, kakaocdn.net, naver.com, kakaopay.com, payco.com, paypal.com, stripe.com, tosspayments.com, inicis.com, nicepay.co.kr, kcp.co.kr, cloudflare.com (daum.net, daumcdn.net and kakaocdn.net added by ruling R-FR1). On these, only a dedicated ad host is blocked (ruling R-T5a).
   - At most 16 domains.
   - The background uses its own observed requests for the tab (the data behind `GET_NETWORK_ACTIVITY`), so the popup sends no domain list.
 - **Rules.** For each domain, `chrome.contentSettings.cookies.set({ primaryPattern: "*://*.<domain>/*", secondaryPattern: "*://*.<site>/*", setting: "block" })`, where `<site>` is the page's registrable domain.
@@ -173,7 +177,7 @@ New pure module `src/documentDiscovery.js`, plus a background message.
 - **Settings page.** A "쿠키 선택과 차단" section holds:
   - the two toggles (§3, §4);
   - the list of blocked sites with domain counts, a remove button per site, and "모두 해제";
-  - a line saying the permission can be removed in Chrome.
+  - a "권한 해제" control, shown only while the permission is granted, that lifts every block (`UNBLOCK_ALL_AD_COOKIES`) and then gives the permission back with `chrome.permissions.remove({ permissions: ["contentSettings"] })` (ruling R-FR3; Chrome's own pages may offer no way to take an optional permission back).
 
 ### 5. No-refusal note (G5)
 
