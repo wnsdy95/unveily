@@ -34,6 +34,41 @@ const UNREADABLE_REASONS = new Set(["REDIRECTED", "OTHER_SITE", "TOO_LITTLE_TEXT
 // Only a failed load is worth trying again; a redirect, another site or a page that is not
 // a policy answers the same way every time.
 const RETRYABLE_CODES = new Set(["FETCH_FAILED"]);
+// The "쿠키 선택" block (design 2026-12-06 §2). Keys are written out so the
+// language tests find every one.
+const CONSENT_OPTION_KEYS = Object.freeze({
+  reject_all: "consentOption_reject_all",
+  necessary_only: "consentOption_necessary_only",
+  accept_all: "consentOption_accept_all"
+});
+const CONSENT_CURRENT_KEYS = Object.freeze({
+  none: "consentCurrent_none",
+  rejected: "consentCurrent_rejected",
+  necessary_only: "consentCurrent_necessary_only",
+  accepted: "consentCurrent_accepted",
+  earlier: "consentCurrent_earlier",
+  unknown: "consentCurrent_unknown"
+});
+const CONSENT_APPLIED_KEYS = Object.freeze({
+  reject_all: "consentApplied_reject_all",
+  necessary_only: "consentApplied_necessary_only",
+  accept_all: "consentApplied_accept_all"
+});
+const CONSENT_NOTICES = Object.freeze({
+  apply_failed: { key: "consentApplyFailed", error: true },
+  settings_opened: { key: "consentSettingsOpened", error: false },
+  settings_failed: { key: "consentSettingsFailed", error: true },
+  settings_navigates: { key: "consentSettingsNavigates", error: true }
+});
+const CONSENT_PLATFORM_NAMES = Object.freeze({
+  onetrust: "OneTrust",
+  cookiebot: "Cookiebot",
+  didomi: "Didomi",
+  usercentrics: "Usercentrics"
+});
+const CONSENT_KIND_ORDER = Object.keys(CONSENT_OPTION_KEYS);
+const MAX_CONSENT_LABEL_CHARS = 60;
+const MAX_CONSENT_ID_CHARS = 16;
 const SUMMARY_NAMES = 3;
 const FACT_NAMES = 8;
 const EVIDENCE_HOSTS = 4;
@@ -249,6 +284,7 @@ function factText(fact, { t, tA }) {
       return t(`behaviorFact_${fact.key}`, [formatNames(params.vendors, t, FACT_NAMES)]);
     case "behaviorConsent_choice_earlier":
     case "behaviorFact_firstPartyOnly":
+    case "behaviorFact_noRefusalOption":
       return t(fact.key);
     case "baselineDelta":
       return t("verdictFact_baselineDelta", [Number(params.requests) || 0, Number(params.cookies) || 0]);
@@ -298,6 +334,7 @@ function areaDetails(area, { t, tA }) {
   const url = DOCUMENT_AREA_IDS.has(area.id) ? safeDocumentUrl(area.url) : "";
   const source = DOCUMENT_AREA_IDS.has(area.id) ? sourceLine(area, t) : "";
   return [
+    area.id === "behavior" ? renderConsentChoices(area.consentChoices, { t }) : "",
     source ? `<p class="area-source">${escapeHtml(source)}</p>` : "",
     findings,
     positives.length
@@ -379,13 +416,78 @@ export function renderArea(area, { t, tA, expanded = false } = {}) {
       ? `<button type="button" class="area-button" data-action="retry-document" data-area="${id}">${escapeHtml(t("retryDocument"))}</button>`
       : ""
   ].join("");
+  // Behavior not judged (an unwatched load): the site's cookie choices still
+  // work, so they sit open below the row.
+  const choices = id === "behavior" && state !== "loading" ? renderConsentChoices(area.consentChoices, { t }) : "";
   return `<li class="area state-${state}" data-area="${id}" data-state="${state}">
   <div class="area-row">
     <span class="area-text"><span class="area-title">${title}</span><span class="area-summary">${escapeHtml(stateText({ ...area, state }, t))}</span>${reason ? `<span class="area-reason">${escapeHtml(reason)}</span>` : ""}</span>
     ${state === "loading" ? `<span class="spinner" aria-hidden="true"></span>` : ""}
     ${buttons ? `<span class="area-buttons">${buttons}</span>` : ""}
-  </div>
+  </div>${choices ? `\n  <div class="area-details">${choices}</div>` : ""}
 </li>`;
+}
+
+function compactLabel(value) {
+  return String(value ?? "").replace(/\s+/g, "").toLowerCase();
+}
+
+function consentOptionButton(option, { t, disabled }) {
+  const kind = option.kind;
+  const platform = Object.hasOwn(CONSENT_PLATFORM_NAMES, option.platform) ? option.platform : "";
+  const id = typeof option.optionId === "string" ? option.optionId.slice(0, MAX_CONSENT_ID_CHARS) : "";
+  if (!platform && !id) return "";
+  const kindText = t(platform && kind === "reject_all" ? "consentOption_reject_all_platform" : CONSENT_OPTION_KEYS[kind]);
+  // The site's own wording (already cut by the content script), unless it
+  // only repeats the kind.
+  const label = platform ? "" : String(option.label ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_CONSENT_LABEL_CHARS);
+  const siteLabel = label && compactLabel(label) !== compactLabel(kindText) ? label : "";
+  const target = platform
+    ? `data-consent-platform="${kind}"`
+    : `data-consent-option="${escapeHtml(id)}"`;
+  return `<button type="button" class="consent-option kind-${kind}" data-action="consent-choice" ${target}${disabled}><span class="consent-option-kind">${escapeHtml(kindText)}</span>${siteLabel ? `<span class="consent-option-label">${escapeHtml(`“${siteLabel}”`)}</span>` : ""}</button>`;
+}
+
+function consentNotice(notice, t) {
+  if (!notice || typeof notice !== "object") return "";
+  if (notice.id === "applied" && Object.hasOwn(CONSENT_APPLIED_KEYS, notice.kind)) {
+    return `<p class="consent-notice" role="status">${escapeHtml(`${t(CONSENT_APPLIED_KEYS[notice.kind])} ${t("consentChecking")}`)}</p>`;
+  }
+  const known = Object.hasOwn(CONSENT_NOTICES, notice.id) ? CONSENT_NOTICES[notice.id] : null;
+  if (!known) return "";
+  return `<p class="consent-notice${known.error ? " is-error" : ""}" role="status">${escapeHtml(t(known.key))}</p>`;
+}
+
+// The site's own cookie choices, one button per kind it offers, refusal
+// first. `state` comes from popup.js: options carry an optionId (a banner
+// button the content script presses) or a platform (the page-world call).
+export function renderConsentChoices(state, { t } = {}) {
+  if (!state || typeof state !== "object") return "";
+  const disabled = state.busy === true ? " disabled" : "";
+  const options = Array.isArray(state.options) ? state.options : [];
+  const buttons = CONSENT_KIND_ORDER.map((kind) => options.find((option) => option?.kind === kind))
+    .filter(Boolean)
+    .map((option) => consentOptionButton(option, { t, disabled }))
+    .filter(Boolean);
+  const current = Object.hasOwn(CONSENT_CURRENT_KEYS, state.current) ? state.current : "unknown";
+  const platform = Object.hasOwn(CONSENT_PLATFORM_NAMES, state.platform) ? CONSENT_PLATFORM_NAMES[state.platform] : "";
+  const usesPlatform = platform && options.some((option) => option?.platform === state.platform);
+  const linkId =
+    typeof state.settingsLink?.id === "string" ? state.settingsLink.id.slice(0, MAX_CONSENT_ID_CHARS) : "";
+  let body;
+  if (buttons.length > 0) {
+    body = `<div class="consent-options">${buttons.join("")}</div>${usesPlatform ? `<p class="consent-note">${escapeHtml(t("consentPlatformVia", [platform]))}</p>` : ""}`;
+  } else if (linkId) {
+    body = `<div class="consent-options"><button type="button" class="consent-option consent-settings" data-action="open-cookie-settings" data-cookie-settings="${escapeHtml(linkId)}"${disabled}><span class="consent-option-kind">${escapeHtml(t("consentSettingsLink"))}</span></button></div>`;
+  } else {
+    body = `<p class="consent-note">${escapeHtml(t(["none", "unknown"].includes(current) ? "consentNoChoiceScreen" : "consentNoChoiceNow"))}</p>`;
+  }
+  return `<section class="consent-choices">
+    <h3 class="details-title">${escapeHtml(t("consentChoicesTitle"))}</h3>
+    <p class="consent-current">${escapeHtml(t(CONSENT_CURRENT_KEYS[current]))}</p>
+    ${body}
+    ${consentNotice(state.notice, t)}
+  </section>`;
 }
 
 // The verdict in words, for saved results (report.js): the same sentences the

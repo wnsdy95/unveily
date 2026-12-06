@@ -141,6 +141,7 @@ function behaviorArea(behavior) {
   const thirdParty = ["adVendors", "analyticsVendors", "replayVendors", "otherHosts"].some((key) => f[key]?.length);
   if (f.firstPartyHosts?.length && !thirdParty) facts.push({ key: "behaviorFact_firstPartyOnly" });
   if (behavior.consent?.choice === "earlier") facts.push({ key: "behaviorConsent_choice_earlier" });
+  if (behavior.consent?.noRefusalOption === true) facts.push({ key: "behaviorFact_noRefusalOption" });
   return {
     id: "behavior",
     level,

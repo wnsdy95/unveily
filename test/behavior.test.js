@@ -185,7 +185,7 @@ test("brief: the same pixels on a .de site with a OneTrust banner and no choice 
   assert.equal(result.jurisdiction, "optin");
   assert.ok(ids(result).includes("ads_before_choice_optin"));
   assert.equal(finding(result, "ads_before_choice_optin").severity, "high");
-  assert.deepEqual(result.consent, { present: true, cmp: "OneTrust", rejectAvailable: true, choice: "none" });
+  assert.deepEqual(result.consent, { present: true, cmp: "OneTrust", rejectAvailable: true, choice: "none", noRefusalOption: false });
 });
 
 test("brief: a .co.uk banner with accept and settings only has no reject option", () => {
@@ -200,6 +200,49 @@ test("brief: a .co.uk banner with accept and settings only has no reject option"
   assert.ok(ids(result).includes("no_reject_option_optin"));
   assert.equal(result.level, "high");
   assert.equal(result.consent.rejectAvailable, false);
+});
+
+// Spec §5: where a missing refusal is not a violation, a banner without one is
+// plain information. It never changes the level; opt-in sites keep the finding.
+test("a Korean banner with accept only has no refusal option, as a note that leaves the level alone", () => {
+  const site = { pageUrl: "https://shop.example.co.kr/", pageLanguage: "ko", requests: ["shop.example.co.kr", "connect.facebook.net"] };
+  const plain = analyzeBehavior(inputFor(site));
+  const acceptOnly = analyzeBehavior(inputFor({ ...site, consent: { banner: ["모두 동의", "쿠키 설정"] } }));
+  assert.equal(acceptOnly.jurisdiction, "kr");
+  assert.equal(acceptOnly.consent.noRefusalOption, true);
+  assert.equal(acceptOnly.level, plain.level);
+  assert.deepEqual(ids(acceptOnly), ids(plain));
+  assert.equal(plain.consent.noRefusalOption, false, "no banner, nothing to note");
+
+  // "모두 거절" and "필수만 허용" both count as a refusal option.
+  for (const refusal of ["모두 거절", "필수만 허용"]) {
+    const offered = analyzeBehavior(inputFor({ ...site, consent: { banner: ["모두 동의", refusal] } }));
+    assert.equal(offered.consent.noRefusalOption, false, refusal);
+  }
+  // A notice with no choice buttons at all is not "accept without refusal".
+  assert.equal(analyzeBehavior(inputFor({ ...site, consent: { banner: ["자세히 보기"] } })).consent.noRefusalOption, false);
+});
+
+test("an opt-in site keeps the high no-reject finding instead of the note", () => {
+  const result = analyzeBehavior(
+    inputFor({
+      pageUrl: "https://news.example.co.uk/",
+      pageLanguage: "en",
+      requests: ["news.example.co.uk"],
+      consent: { banner: ["Accept all cookies", "Cookie settings"] }
+    })
+  );
+  assert.equal(result.jurisdiction, "optin");
+  assert.ok(ids(result).includes("no_reject_option_optin"));
+  assert.equal(result.consent.noRefusalOption, false);
+  assert.equal(result.level, "high");
+
+  const other = analyzeBehavior(
+    inputFor({ pageUrl: "https://www.example.com/", requests: ["www.example.com"], consent: { banner: ["Accept", "Settings"] } })
+  );
+  assert.equal(other.jurisdiction, "other");
+  assert.equal(other.consent.noRefusalOption, true);
+  assert.equal(other.level, "low");
 });
 
 test("brief: an ad request timestamped after a rejection is tracking after reject", () => {
@@ -465,6 +508,7 @@ test("every finding id has plain ko and en title, detail and action text", async
     "behaviorFact_firstPartyOnly",
     "behaviorFact_cookies",
     "behaviorFact_noObservation",
+    "behaviorFact_noRefusalOption",
     "behaviorJurisdiction_optin",
     "behaviorJurisdiction_kr",
     "behaviorJurisdiction_other",

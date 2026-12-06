@@ -582,6 +582,73 @@ ul {
   background: var(--unknown-tint);
 }
 
+/* The site's own cookie choices, inside the behavior area. Every option looks
+   the same: unveily does not nudge toward one. */
+
+.consent-choices {
+  margin-bottom: 4px;
+}
+
+.consent-current,
+.consent-note,
+.consent-notice {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.consent-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.consent-option {
+  display: flex;
+  min-height: 34px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  border: 1px solid #c3ccda;
+  border-radius: 6px;
+  background: #ffffff;
+  padding: 6px 10px;
+  color: #253346;
+  text-align: left;
+}
+
+.consent-option:hover:not(:disabled) {
+  background: var(--unknown-tint);
+}
+
+.consent-option:disabled {
+  opacity: 0.6;
+}
+
+.consent-option-kind {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.consent-option-label {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.consent-notice {
+  color: #476072;
+}
+
+.consent-notice.is-error {
+  color: #b42318;
+}
+
 .finding {
   margin-top: 12px;
   border-left: 3px solid #98a2b3;

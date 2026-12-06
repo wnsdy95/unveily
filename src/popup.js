@@ -36,6 +36,7 @@ import { documentUrlFingerprint, sanitizeNetworkUrl } from "./backgroundSecurity
 import { rankDocumentLinks } from "./documentLinks.js";
 import { ensureTrustedLocalStorage } from "./trustedLocalStorage.js";
 import { recordReducedMotion, reducedMotionQuery } from "./motionPreference.js";
+import { applyConsentPlatformChoice, probeConsentPlatforms } from "./consentPlatforms.js";
 
 // The popup answers first (design §7): on open it reads the page and its
 // observed activity, fetches the site's own privacy policy and terms, and
@@ -59,6 +60,11 @@ let localePreference = "auto";
 // drawn again unchanged, it holds its last frame.
 let lastMascotState = "";
 const expandedAreas = new Set();
+// Areas the user opened or closed: the cookie choices no longer open theirs.
+const userToggledAreas = new Set();
+// The one pending cookie-choice follow-up (re-check after applying, or a
+// fresh read after opening the site's settings).
+let consentTimer = null;
 
 const MAX_PASTED_POLICY_LENGTH = 120_000;
 const PASTED_ANALYSIS_DELAY_MS = 150;
@@ -67,6 +73,19 @@ const DOCUMENT_KINDS = Object.freeze(["privacy", "terms"]);
 const AREA_FOR_KIND = Object.freeze({ privacy: "policy", terms: "terms" });
 const KIND_FOR_AREA = Object.freeze({ policy: "privacy", terms: "terms" });
 const LOCALE_PREFERENCES = new Set(["auto", "ko", "en"]);
+const CONSENT_OPTION_KINDS = Object.freeze(["reject_all", "necessary_only", "accept_all"]);
+const CONSENT_SOURCES = new Set(["banner", "settings_link", "none"]);
+const CONSENT_CURRENT = new Set(["none", "rejected", "necessary_only", "accepted"]);
+const CONSENT_PLATFORMS = new Set(["onetrust", "cookiebot", "didomi", "usercentrics"]);
+const CONSENT_PLATFORM_STATES = new Set(["none", "rejected", "accepted", "unknown"]);
+const MAX_CONSENT_OPTION_ID_LENGTH = 16;
+const MAX_CONSENT_LABEL_LENGTH = 60;
+// Spec §2: the page is checked again 4 s after a choice is applied, and the
+// options are read again 800 ms after the site's cookie settings open.
+const CONSENT_RECHECK_DELAY_MS = 4_000;
+const COOKIE_SETTINGS_REREAD_DELAY_MS = 800;
+// A page-world call the page never lets finish counts as a failure.
+const PAGE_WORLD_TIMEOUT_MS = 2_000;
 
 const siteHostEl = document.querySelector("#siteHost");
 const verdictEl = document.querySelector("#verdict");
@@ -93,6 +112,8 @@ function isCurrentAnalysis(generation) {
 }
 
 function clearLatestAnalysisState() {
+  window.clearTimeout(consentTimer);
+  consentTimer = null;
   lastInputs = null;
   siteMessage = null;
   latestPolicySaveContext = null;
@@ -175,6 +196,8 @@ function computeSiteAnalysis(inputs) {
   });
   const behaviorArea = verdict.areas.find((area) => area.id === "behavior");
   if (observationOff && behaviorArea) behaviorArea.observationOff = true;
+  const consentChoices = consentChoicesView(inputs.consentChoices, behavior);
+  if (consentChoices && behaviorArea) behaviorArea.consentChoices = consentChoices;
   if (watched && behaviorArea?.state === "ready" && inputs.network.snapshot) {
     const delta = analyzeObservationDelta(inputs.network.snapshot, inputs.network.requests, inputs.network.cookies);
     if (delta.hasSnapshot) {
@@ -411,6 +434,208 @@ async function openDocumentInTab(url) {
   } catch {
     setStatus(t("statusOpenFailed"), true);
   }
+}
+
+// --- The site's cookie choices (design 2026-12-06 §2) -----------------------
+
+// The content script's GET_CONSENT_OPTIONS answer, kept only in its known
+// shape; labels come from the page and stay cut.
+function readConsentOptions(response) {
+  if (response?.ok !== true || !CONSENT_SOURCES.has(response.source)) return null;
+  const validId = (value) => typeof value === "string" && value.length > 0 && value.length <= MAX_CONSENT_OPTION_ID_LENGTH;
+  const options = [];
+  for (const option of Array.isArray(response.options) ? response.options.slice(0, CONSENT_OPTION_KINDS.length) : []) {
+    if (!validId(option?.id) || !CONSENT_OPTION_KINDS.includes(option.kind)) continue;
+    if (options.some((item) => item.kind === option.kind)) continue;
+    options.push({ id: option.id, kind: option.kind, label: String(option.label ?? "").slice(0, MAX_CONSENT_LABEL_LENGTH) });
+  }
+  const link = response.settingsLink;
+  return {
+    source: response.source,
+    options,
+    settingsLink: validId(link?.id) ? { id: link.id } : null,
+    current: CONSENT_CURRENT.has(response.current) ? response.current : "none"
+  };
+}
+
+// The page-world probe's answer. The page controls it, so only known values
+// pass; a platform with no usable call is no platform here.
+function readPlatformProbe(result) {
+  if (!result || !CONSENT_PLATFORMS.has(result.platform)) return null;
+  const platform = {
+    platform: result.platform,
+    canReject: result.canReject === true,
+    canAccept: result.canAccept === true,
+    state: CONSENT_PLATFORM_STATES.has(result.state) ? result.state : "unknown"
+  };
+  return platform.canReject || platform.canAccept ? platform : null;
+}
+
+// What the block shows. A platform wins over banner buttons for the kinds it
+// covers; the banner keeps the ones it alone offers (necessary only).
+function consentChoicesView(state, behavior) {
+  if (!state) return null;
+  const { platform } = state;
+  const byKind = new Map(state.options.map((option) => [option.kind, { kind: option.kind, optionId: option.id, label: option.label }]));
+  if (platform?.canReject) byKind.set("reject_all", { kind: "reject_all", platform: platform.platform });
+  if (platform?.canAccept) byKind.set("accept_all", { kind: "accept_all", platform: platform.platform });
+  const options = CONSENT_OPTION_KINDS.filter((kind) => byKind.has(kind)).map((kind) => byKind.get(kind));
+  // Neither the page nor a platform answered: nothing to show.
+  if (!state.readable && options.length === 0) return null;
+  let current = state.readable ? state.current : "unknown";
+  if (current === "none" || current === "unknown") {
+    if (platform?.state === "rejected" || platform?.state === "accepted") current = platform.state;
+    else if (current === "none" && behavior?.consent?.choice === "earlier") current = "earlier";
+  }
+  return {
+    source: platform ? "platform" : state.source,
+    current,
+    options,
+    settingsLink: state.settingsLink,
+    platform: platform?.platform || null,
+    busy: state.busy === true,
+    notice: state.notice || null
+  };
+}
+
+function offersConsentChoice(state) {
+  const view = consentChoicesView(state, null);
+  return Boolean(view && (view.options.length > 0 || view.settingsLink));
+}
+
+async function sendConsentMessage(inputs, message) {
+  try {
+    return await chrome.tabs.sendMessage(inputs.tabId, message, { documentId: inputs.documentId });
+  } catch {
+    // No content script (the page was read by the injected fallback), or the
+    // page went away: the rest of the verdict stays as it is.
+    return null;
+  }
+}
+
+// No remote code (spec non-goals): the page world only ever runs functions
+// packaged in the extension, passed as `func`, never a string.
+async function runInPageWorld(inputs, func, args = []) {
+  let timer = null;
+  try {
+    const timeout = new Promise((resolve) => {
+      timer = window.setTimeout(() => resolve(null), PAGE_WORLD_TIMEOUT_MS);
+    });
+    const results = await Promise.race([
+      chrome.scripting.executeScript({
+        target: { tabId: inputs.tabId, documentIds: [inputs.documentId] },
+        world: "MAIN",
+        func,
+        args
+      }),
+      timeout
+    ]);
+    return results?.[0]?.result ?? null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+function scheduleConsentFollowUp(callback, delay) {
+  window.clearTimeout(consentTimer);
+  consentTimer = window.setTimeout(() => {
+    consentTimer = null;
+    callback();
+  }, delay);
+}
+
+// Reads the site's choices and probes for a consent platform, side by side.
+async function loadConsentChoices(generation) {
+  const inputs = lastInputs;
+  if (!inputs || !isCurrentAnalysis(generation)) return;
+  const [response, probe] = await Promise.all([
+    sendConsentMessage(inputs, { type: "GET_CONSENT_OPTIONS" }),
+    runInPageWorld(inputs, probeConsentPlatforms)
+  ]);
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  const page = readConsentOptions(response);
+  inputs.consentChoices = {
+    readable: Boolean(page),
+    ...(page || { source: "none", options: [], settingsLink: null, current: "none" }),
+    platform: readPlatformProbe(probe),
+    // A press still in flight keeps the buttons disabled.
+    busy: inputs.consentChoices?.busy === true,
+    notice: inputs.consentChoices?.notice || null
+  };
+  // The block opens with its area when there is something to press.
+  if (offersConsentChoice(inputs.consentChoices) && !userToggledAreas.has("behavior")) expandedAreas.add("behavior");
+  renderAndPublish(generation);
+}
+
+// Pressing an option is the user's request: no further confirmation.
+async function applyConsentChoice(control) {
+  const inputs = lastInputs;
+  const state = inputs?.consentChoices;
+  if (!state || state.busy || viewMode !== "site") return;
+  const generation = analysisGeneration;
+  const platformKind = control.dataset.consentPlatform;
+  const option = platformKind ? null : state.options.find((item) => item.id === control.dataset.consentOption);
+  const platform = state.platform;
+  const viaPlatform =
+    Boolean(platform) &&
+    ((platformKind === "reject_all" && platform.canReject) || (platformKind === "accept_all" && platform.canAccept));
+  if (!viaPlatform && !option) return;
+  const kind = viaPlatform ? platformKind : option.kind;
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+
+  let result;
+  if (viaPlatform) {
+    result = await runInPageWorld(inputs, applyConsentPlatformChoice, [platform.platform, kind]);
+    // The platform's choice counts as made on this page, like a banner press.
+    if (result?.ok === true) await sendConsentMessage(inputs, { type: "RECORD_CONSENT_CHOICE", kind, via: "unveily" });
+  } else {
+    result = await sendConsentMessage(inputs, { type: "APPLY_CONSENT_CHOICE", optionId: option.id });
+  }
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  // A fresh read may have replaced the state while the press was in flight.
+  const settled = inputs.consentChoices;
+  settled.busy = false;
+  if (result?.ok === true) {
+    settled.notice = { id: "applied", kind };
+    renderAndPublish(generation);
+    // The verdict then reflects what the site did after the choice.
+    scheduleConsentFollowUp(() => {
+      if (isCurrentAnalysis(generation)) void analyzeCurrentPage();
+    }, CONSENT_RECHECK_DELAY_MS);
+    return;
+  }
+  settled.notice = { id: "apply_failed" };
+  renderAndPublish(generation);
+  // The banner changed under the popup: show what the page offers now.
+  if (result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
+}
+
+async function openSiteCookieSettings(linkId) {
+  const inputs = lastInputs;
+  const state = inputs?.consentChoices;
+  if (!state || state.busy || viewMode !== "site" || !state.settingsLink || state.settingsLink.id !== linkId) return;
+  const generation = analysisGeneration;
+  state.busy = true;
+  state.notice = null;
+  renderAndPublish(generation);
+  const result = await sendConsentMessage(inputs, { type: "OPEN_COOKIE_SETTINGS", linkId });
+  if (!isCurrentAnalysis(generation) || lastInputs !== inputs) return;
+  const settled = inputs.consentChoices;
+  settled.busy = false;
+  if (result?.ok === true) {
+    settled.notice = { id: "settings_opened" };
+    renderAndPublish(generation);
+    // If the site's banner or preference center appears, its choices follow.
+    scheduleConsentFollowUp(() => void loadConsentChoices(generation), COOKIE_SETTINGS_REREAD_DELAY_MS);
+    return;
+  }
+  settled.notice = { id: result?.code === "NAVIGATES" ? "settings_navigates" : "settings_failed" };
+  renderAndPublish(generation);
+  if (result?.code === "STALE" || result?.code === "NOT_FOUND") void loadConsentChoices(generation);
 }
 
 // --- Page access (unchanged safety plumbing) ---------------------------------
@@ -1516,6 +1741,7 @@ async function analyzeCurrentPage() {
     renderAndPublish(generation);
     for (const kind of pending) void loadSiteDocument(kind, generation);
     void discoverSiteDocuments(discovering, generation);
+    void loadConsentChoices(generation);
   } catch (error) {
     if (!isCurrentAnalysis(generation)) return;
     if (!tab) {
@@ -1916,6 +2142,7 @@ function toggleArea(control) {
   const areaId = control.dataset.area;
   if (!["behavior", "policy", "terms"].includes(areaId)) return;
   const open = !expandedAreas.has(areaId);
+  userToggledAreas.add(areaId);
   if (open) expandedAreas.add(areaId);
   else expandedAreas.delete(areaId);
   control.setAttribute("aria-expanded", String(open));
@@ -1941,6 +2168,8 @@ function bindPopupEvents() {
     if (control.dataset.action === "toggle-area") toggleArea(control);
     else if (control.dataset.action === "open-document") void openDocumentInTab(control.dataset.url);
     else if (control.dataset.action === "retry-document") retrySiteDocument(control.dataset.area);
+    else if (control.dataset.action === "consent-choice") void applyConsentChoice(control);
+    else if (control.dataset.action === "open-cookie-settings") void openSiteCookieSettings(control.dataset.cookieSettings);
   });
   pastePanel.addEventListener("click", (event) => {
     if (actionTarget(event)?.dataset.action === "close-paste") closePastePanel();

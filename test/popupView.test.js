@@ -9,6 +9,7 @@ import { buildVerdict } from "../src/verdict.js";
 import {
   renderActions,
   renderArea,
+  renderConsentChoices,
   renderLoading,
   renderMessage,
   renderMoreMenu,
@@ -160,6 +161,170 @@ test("behavior with nothing observed says so instead of a missing document", () 
   assert.match(off, /verdictState_observation_off\|/);
 });
 
+// --- The "쿠키 선택" block (spec §2) -----------------------------------------
+
+function consentChoices(overrides = {}) {
+  return {
+    source: "banner",
+    current: "none",
+    options: [
+      { kind: "reject_all", optionId: "opt-1", label: "Reject all" },
+      { kind: "necessary_only", optionId: "opt-2", label: "Necessary only" },
+      { kind: "accept_all", optionId: "opt-3", label: "Accept all" }
+    ],
+    settingsLink: null,
+    platform: null,
+    busy: false,
+    notice: null,
+    ...overrides
+  };
+}
+
+const consentButtons = (html) => [...html.matchAll(/<button[^>]*data-action="(?:consent-choice|open-cookie-settings)"[^>]*>/g)].map((match) => match[0]);
+
+test("the cookie choices block shows the current choice and one button per option, in kind order", () => {
+  const html = renderConsentChoices(
+    consentChoices({
+      options: [
+        { kind: "accept_all", optionId: "opt-3", label: "Accept all" },
+        { kind: "reject_all", optionId: "opt-1", label: "Reject all" },
+        { kind: "necessary_only", optionId: "opt-2", label: "Necessary only" }
+      ]
+    }),
+    { t }
+  );
+  assert.match(html, /consentChoicesTitle\|/);
+  assert.match(html, /consentCurrent_none\|/);
+  const buttons = consentButtons(html);
+  assert.equal(buttons.length, 3);
+  assert.deepEqual(
+    buttons.map((button) => /data-consent-option="([^"]+)"/.exec(button)?.[1]),
+    ["opt-1", "opt-2", "opt-3"]
+  );
+  const kinds = [...html.matchAll(/consentOption_([a-z_]+)\|/g)].map((match) => match[1]);
+  assert.deepEqual(kinds, ["reject_all", "necessary_only", "accept_all"]);
+  // The site's own wording goes with each button.
+  assert.match(html, /Reject all/);
+  assert.match(html, /Necessary only/);
+});
+
+test("a platform option carries its kind, names the platform and says strictly necessary cookies stay", () => {
+  const html = renderConsentChoices(
+    consentChoices({
+      source: "platform",
+      platform: "onetrust",
+      options: [
+        { kind: "reject_all", platform: "onetrust" },
+        { kind: "necessary_only", optionId: "opt-2", label: "Necessary only" },
+        { kind: "accept_all", platform: "onetrust" }
+      ]
+    }),
+    { t }
+  );
+  const buttons = consentButtons(html);
+  assert.equal(buttons.length, 3);
+  assert.match(buttons[0], /data-consent-platform="reject_all"/);
+  assert.match(buttons[1], /data-consent-option="opt-2"/);
+  assert.match(buttons[2], /data-consent-platform="accept_all"/);
+  assert.match(html, /consentOption_reject_all_platform\|/);
+  assert.match(html, /consentPlatformVia\|OneTrust/);
+  // Only known platform names and kinds reach the page.
+  const odd = renderConsentChoices(
+    consentChoices({ platform: "evil<b>", options: [{ kind: "reject_all", platform: "evil<b>" }, { kind: "other", optionId: "x" }] }),
+    { t }
+  );
+  assert.equal(consentButtons(odd).length, 0);
+  assert.doesNotMatch(odd, /evil/);
+});
+
+test("a site label is escaped and cut, and a label that repeats the kind is not shown twice", () => {
+  const evil = `<img src=x onerror=alert(1)>${"x".repeat(80)}`;
+  const html = renderConsentChoices(
+    consentChoices({ options: [{ kind: "reject_all", optionId: "opt-1\"><script>", label: evil }] }),
+    { t }
+  );
+  assert.doesNotMatch(html, /<img|<script>/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;x+/);
+  assert.ok(!html.includes("x".repeat(61)), "labels are cut to 60 characters");
+  assert.match(html, /data-consent-option="opt-1&quot;&gt;&lt;script&gt;"/);
+
+  const same = renderConsentChoices(
+    consentChoices({ options: [{ kind: "reject_all", optionId: "opt-1", label: "consentOption_reject_all|" }] }),
+    { t }
+  );
+  assert.equal((same.match(/consentOption_reject_all\|/g) || []).length, 1);
+});
+
+test("without options the block offers the site's cookie settings, or says the site has no choice screen", () => {
+  const link = renderConsentChoices(
+    consentChoices({ source: "settings_link", options: [], settingsLink: { id: "link-1", label: "Cookie settings" } }),
+    { t }
+  );
+  const [button] = consentButtons(link);
+  assert.match(button, /data-action="open-cookie-settings"/);
+  assert.match(button, /data-cookie-settings="link-1"/);
+  assert.match(link, /consentSettingsLink\|/);
+
+  const none = renderConsentChoices(consentChoices({ source: "none", options: [] }), { t });
+  assert.equal(consentButtons(none).length, 0);
+  assert.match(none, /consentNoChoiceScreen\|/);
+
+  // A choice already made, and no screen to change it now.
+  const chosen = renderConsentChoices(consentChoices({ source: "none", options: [], current: "earlier" }), { t });
+  assert.match(chosen, /consentCurrent_earlier\|/);
+  assert.match(chosen, /consentNoChoiceNow\|/);
+  assert.doesNotMatch(chosen, /consentNoChoiceScreen/);
+  assert.equal(renderConsentChoices(null, { t }), "");
+});
+
+test("while applying, the buttons are disabled; afterwards the block says what was applied or that it failed", () => {
+  const busy = renderConsentChoices(consentChoices({ busy: true }), { t });
+  assert.ok(consentButtons(busy).every((button) => / disabled/.test(button)));
+
+  const applied = renderConsentChoices(consentChoices({ notice: { id: "applied", kind: "reject_all" } }), { t });
+  assert.match(applied, /role="status"/);
+  assert.match(applied, /consentApplied_reject_all\| consentChecking\|/);
+  assert.ok(consentButtons(applied).every((button) => !/ disabled/.test(button)));
+
+  const failed = renderConsentChoices(consentChoices({ notice: { id: "apply_failed" } }), { t });
+  assert.match(failed, /class="consent-notice is-error"/);
+  assert.match(failed, /consentApplyFailed\|/);
+  for (const [id, key] of [
+    ["settings_opened", "consentSettingsOpened"],
+    ["settings_failed", "consentSettingsFailed"],
+    ["settings_navigates", "consentSettingsNavigates"]
+  ]) {
+    assert.match(renderConsentChoices(consentChoices({ notice: { id } }), { t }), new RegExp(`${key}\\|`));
+  }
+  assert.doesNotMatch(renderConsentChoices(consentChoices({ notice: { id: "nope" } }), { t }), /consent-notice/);
+});
+
+test("the behavior area carries the block first in its details, and below the row when it has no details", () => {
+  const ready = renderArea(behaviorArea({ consentChoices: consentChoices() }), { t, tA, expanded: true });
+  const details = ready.slice(ready.indexOf('class="area-details"'));
+  assert.ok(details.indexOf("consentChoicesTitle") >= 0);
+  assert.ok(details.indexOf("consentChoicesTitle") < details.indexOf("behaviorFinding_ad_vendors_title"));
+
+  const unwatched = renderArea(
+    { id: "behavior", level: "unknown", state: "not_found", facts: [], findings: [], positives: [], consentChoices: consentChoices() },
+    { t, tA }
+  );
+  assert.match(unwatched, /verdictBehavior_noActivity\|/);
+  assert.equal(consentButtons(unwatched).length, 3);
+
+  // Only the behavior area shows it.
+  const policy = renderArea({ id: "policy", level: "low", state: "ready", facts: [], findings: [], positives: [], consentChoices: consentChoices() }, { t, tA, expanded: true });
+  assert.doesNotMatch(policy, /consentChoicesTitle/);
+});
+
+test("a banner without a refusal option shows the plain note among the behavior facts", () => {
+  const html = renderArea(
+    behaviorArea({ facts: [...behaviorArea().facts, { key: "behaviorFact_noRefusalOption", params: {} }] }),
+    { t, tA, expanded: true }
+  );
+  assert.match(html, /behaviorFact_noRefusalOption\|/);
+});
+
 test("<script> in a vendor name is escaped everywhere", () => {
   const evil = "<script>alert(1)</script>";
   const area = behaviorArea({
@@ -290,7 +455,7 @@ test("every string the popup view shows exists in Korean and English", async () 
     "You can access, correct or delete your personal information by contacting privacy@example.com.",
     "We keep account data for 30 days after you close your account."
   ].join(" ");
-  const keyPattern = /\b(?:verdict|behavior|summary|menu|actions|area|popup)[A-Za-z]*_[A-Za-z_]+\b|\b(?:verdictPending|actionsTitle|summaryNoTrackers|summaryNoConcerns|evidenceLabel|meaningLabel|adviceLabel)\b/;
+  const keyPattern = /\b(?:verdict|behavior|summary|menu|actions|area|popup|consent)[A-Za-z]*_[A-Za-z_]+\b|\bconsent[A-Z][A-Za-z]+\b|\b(?:verdictPending|actionsTitle|summaryNoTrackers|summaryNoConcerns|evidenceLabel|meaningLabel|adviceLabel)\b/;
   for (const locale of ["ko", "en"]) {
     await setLocalePreference(locale);
     const policy = analyzePolicy(policyText, { title: "Privacy Policy" });
@@ -323,7 +488,8 @@ test("every string the popup view shows exists in Korean and English", async () 
       renderVerdict({ overall: { level: "unknown", areaId: null, findingId: null }, areas: [], actions: [] }, { t: realT, tA: analyzerText }),
       renderActions(verdict, { t: realT }),
       renderActions({ ...verdict, actions: [{ id: "nothing_needed", params: {} }] }, { t: realT }),
-      renderMoreMenu({ t: realT, canWatchPolicy: false, canExport: true, storageAvailable: true, locale: "auto" })
+      renderMoreMenu({ t: realT, canWatchPolicy: false, canExport: true, storageAvailable: true, locale: "auto" }),
+      ...consentBlockVariants().map((state) => renderConsentChoices(state, { t: realT }))
     ].join("\n");
     assert.doesNotMatch(html, keyPattern, `${locale}: a raw message key is shown`);
     assert.doesNotMatch(html, /tA:|undefined|\[object Object\]/);
@@ -364,6 +530,29 @@ function analyzerBlockIds(name, pattern) {
 const RISK_IDS = analyzerBlockIds("riskRuleTexts", /^      ([a-z_]+): \{/gm);
 const POSITIVE_IDS = analyzerBlockIds("positiveRuleTitles", /^      ([a-z_]+):/gm);
 
+// Every state the cookie choices block can show.
+function consentBlockVariants() {
+  const banner = [
+    { kind: "reject_all", optionId: "opt-1", label: "Reject all" },
+    { kind: "necessary_only", optionId: "opt-2", label: "Necessary only" },
+    { kind: "accept_all", optionId: "opt-3", label: "Accept all" }
+  ];
+  const platform = [
+    { kind: "reject_all", platform: "cookiebot" },
+    { kind: "accept_all", platform: "cookiebot" }
+  ];
+  const base = { source: "banner", current: "none", options: banner, settingsLink: null, platform: null, busy: false, notice: null };
+  return [
+    ...["none", "rejected", "necessary_only", "accepted", "earlier", "unknown"].map((current) => ({ ...base, current })),
+    { ...base, source: "platform", platform: "cookiebot", options: platform },
+    { ...base, source: "settings_link", options: [], settingsLink: { id: "link-1", label: "Cookie settings" } },
+    { ...base, source: "none", options: [] },
+    { ...base, source: "none", options: [], current: "rejected" },
+    ...["reject_all", "necessary_only", "accept_all"].map((kind) => ({ ...base, notice: { id: "applied", kind } })),
+    ...["apply_failed", "settings_opened", "settings_failed", "settings_navigates"].map((id) => ({ ...base, notice: { id } }))
+  ];
+}
+
 function everyMainScreen() {
   const behaviorFindings = [
     { id: "tracking_after_reject", severity: "high", params: { count: 1, vendors: ["Meta Pixel"], cookieCount: 1 }, evidence: ["connect.facebook.net"] },
@@ -387,6 +576,7 @@ function everyMainScreen() {
       { key: "analyticsVendors", params: { vendors: ["Google Analytics"] } },
       { key: "replayVendors", params: { vendors: ["Hotjar"] } },
       { key: "behaviorConsent_choice_earlier" },
+      { key: "behaviorFact_noRefusalOption" },
       { key: "baselineDelta", params: { requests: 3, cookies: 1 } }
     ]
   });
@@ -447,6 +637,7 @@ function everyMainScreen() {
     ...verdicts.map((verdict) => renderVerdict(verdict, view)),
     renderActions(verdicts[0], view),
     ...areas.flatMap((area) => [renderArea(area, { ...view, expanded: false }), renderArea(area, { ...view, expanded: true })]),
+    ...consentBlockVariants().map((state) => renderConsentChoices(state, view)),
     renderLoading(view),
     ...[
       ["verdictUnsupported_title", "verdictUnsupported_detail"],

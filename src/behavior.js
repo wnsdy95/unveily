@@ -623,7 +623,12 @@ export function analyzeBehavior({
       present: banner.detected || Boolean(cmp),
       cmp,
       rejectAvailable: banner.choiceButtonsVisible ? banner.rejectAvailable : null,
-      choice: choice.choice
+      choice: choice.choice,
+      // Spec §5: outside opt-in sites a banner offering accept and no refusal
+      // breaks no rule there. It is told as a plain note and never changes
+      // the level; opt-in sites get no_reject_option_optin above instead.
+      noRefusalOption:
+        jurisdiction !== "optin" && banner.choiceButtonsVisible && banner.acceptAvailable && !banner.rejectAvailable
     },
     hygiene
   };

@@ -54,6 +54,7 @@ export const EXTENSION_FILES = Object.freeze([
   "src/companionOverlayRuntime.js",
   "src/companionRuntime.js",
   "src/companionSettings.js",
+  "src/consentPlatforms.js",
   "src/content.js",
   "src/customRulesStorage.js",
   "src/documentDiscovery.js",

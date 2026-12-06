@@ -174,6 +174,22 @@ test("earlier consent choice adds behavior fact (R21)", () => {
   assert.ok(v.areas[0].facts.some((f) => f.key === "behaviorConsent_choice_earlier"));
 });
 
+// Spec §5: a banner without a refusal, where that is no violation, is a fact
+// line only: the behavior level stays what behavior.js said.
+test("a banner without a refusal option adds a behavior fact and keeps the level", () => {
+  const consent = { present: true, cmp: null, rejectAvailable: false, choice: "none", noRefusalOption: true };
+  const v = buildVerdict({
+    behavior: adBehavior(["Meta Pixel"], { consent }),
+    policy: { state: "not_found" },
+    terms: { state: "not_found" }
+  });
+  assert.ok(v.areas[0].facts.some((f) => f.key === "behaviorFact_noRefusalOption"));
+  assert.equal(v.areas[0].level, "medium");
+  assert.equal(v.overall.level, "medium");
+  const without = buildVerdict({ behavior: adBehavior(["Meta Pixel"]), policy: { state: "not_found" }, terms: { state: "not_found" } });
+  assert.equal(without.areas[0].facts.some((f) => f.key === "behaviorFact_noRefusalOption"), false);
+});
+
 test("unreadable area keeps url and code", () => {
   const v = buildVerdict({
     behavior: behavior(),

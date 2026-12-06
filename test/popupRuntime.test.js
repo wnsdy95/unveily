@@ -157,7 +157,13 @@ async function startPopup({
   discoverSiteDocuments = () => ({ ok: true, found: {} }),
   clearNetwork = () => ({ ok: true }),
   pageTextGate = null,
-  matchMedia
+  matchMedia,
+  // Content-script messages other than GET_PAGE_TEXT (the consent messages).
+  contentMessage = () => ({ ok: true }),
+  // The page's own globals, for functions the popup runs in the page world.
+  pageWorld = {},
+  // Delays the popup schedules on window are kept for the test to run.
+  manualTimers = false
 } = {}) {
   const elements = new Map();
   const element = (id) => {
@@ -167,7 +173,7 @@ async function startPopup({
   const titleElement = new FakeElement("title");
   titleElement.dataset.i18n = "appName";
   const documentListeners = new Map();
-  const state = { messages: [], createdTabs: [], fetches: [], openedOptions: 0, downloads: [] };
+  const state = { messages: [], tabMessages: [], pageWorldCalls: [], timers: [], createdTabs: [], fetches: [], openedOptions: 0, downloads: [] };
   const tab = { id: 7, windowId: 1, url: page.url || PAGE_URL, title: page.title || "Example Shop", status: "complete" };
   const pageResponse = {
     title: tab.title,
@@ -270,8 +276,10 @@ async function startPopup({
           else answer();
           return undefined;
         }
-        if (typeof callback === "function") callback({ ok: true });
-        return Promise.resolve({ ok: true });
+        state.tabMessages.push({ message: structuredClone(message), options: structuredClone(options) });
+        const answer = Promise.resolve().then(() => contentMessage(message));
+        if (typeof callback === "function") answer.then(callback, () => callback(undefined));
+        return answer.then((response) => structuredClone(response));
       },
       async create(details) {
         state.createdTabs.push(structuredClone(details));
@@ -283,8 +291,30 @@ async function startPopup({
         return { frameId: 0, documentId: "document-7", url: tab.url };
       }
     },
-    scripting: { async executeScript() {} }
+    scripting: {
+      // A page-world call runs the function from its source alone, as Chrome
+      // does, against the page's globals.
+      async executeScript(details) {
+        if (details.world !== "MAIN" || typeof details.func !== "function") return undefined;
+        state.pageWorldCalls.push({ name: details.func.name, target: structuredClone(details.target), args: structuredClone(details.args || []) });
+        const page = vm.createContext({ ...pageWorld, __args: details.args || [] });
+        return [{ result: structuredClone(vm.runInContext(`(${details.func.toString()})(...__args)`, page)) }];
+      }
+    }
   };
+  let nextTimer = 1;
+  const popupWindow = manualTimers
+    ? {
+        setTimeout(callback, delay) {
+          const id = nextTimer++;
+          state.timers.push({ id, callback, delay });
+          return id;
+        },
+        clearTimeout(id) {
+          state.timers = state.timers.filter((timer) => timer.id !== id);
+        }
+      }
+    : { setTimeout, clearTimeout };
 
   // The real i18n and storage-gate modules read the main realm's globals.
   globalThis.document = fakeDocument;
@@ -297,7 +327,7 @@ async function startPopup({
       downloadTextFile: (content, fileName, mimeType) => state.downloads.push({ content, fileName, mimeType }),
       chrome: fakeChrome,
       document: fakeDocument,
-      window: { setTimeout, clearTimeout },
+      window: popupWindow,
       URL,
       console,
       setTimeout,
@@ -306,7 +336,14 @@ async function startPopup({
     },
     { filename: POPUP_URL.href }
   );
-  return { element, state, documentListeners, storageData };
+  // Runs the timers queued with this delay, as if it had passed.
+  const runTimers = (delay) => {
+    const due = state.timers.filter((timer) => timer.delay === delay);
+    state.timers = state.timers.filter((timer) => timer.delay !== delay);
+    for (const timer of due) timer.callback();
+    return due.length;
+  };
+  return { element, state, documentListeners, storageData, pageResponse, networkResponse, runTimers };
 }
 
 async function waitUntil(check, label, timeoutMs = 2_000) {
@@ -863,6 +900,283 @@ test("the loading card's analyzing mascot gives way to the answer's, which plays
       const changed = mascots[index].split(" ")[0] !== mascots[index - 1].split(" ")[0];
       assert.equal(mascots[index].includes("is-settled"), !changed, JSON.stringify(mascots));
     }
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// --- The site's cookie choices (spec §2, §5) ---------------------------------
+
+function consentOptions(overrides = {}) {
+  return {
+    ok: true,
+    source: "banner",
+    options: [
+      { id: "opt-3", kind: "accept_all", label: "Accept all cookies" },
+      { id: "opt-2", kind: "necessary_only", label: "Necessary cookies only" },
+      { id: "opt-1", kind: "reject_all", label: "Reject all" }
+    ],
+    settingsLink: null,
+    current: "none",
+    knownPlatformIds: [],
+    ...overrides
+  };
+}
+
+function consentButtons(popup) {
+  return [...areaHtml(popup, "behavior").matchAll(/<button[^>]*data-action="(?:consent-choice|open-cookie-settings)"[^>]*>[\s\S]*?<\/button>/g)].map(
+    (match) => match[0]
+  );
+}
+
+function tabMessages(popup, type) {
+  return popup.state.tabMessages.filter((entry) => entry.message.type === type);
+}
+
+function behaviorText(popup) {
+  return areaHtml(popup, "behavior").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+}
+
+test("the site's own cookie choices show in the behavior area, one button each, refusal first", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      contentMessage: (message) => (message.type === "GET_CONSENT_OPTIONS" ? consentOptions() : { ok: true }),
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    const buttons = consentButtons(popup);
+    assert.deepEqual(
+      buttons.map((button) => /data-consent-option="([^"]+)"/.exec(button)?.[1]),
+      ["opt-1", "opt-2", "opt-3"]
+    );
+    const text = buttons.map((button) => button.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+    assert.match(text[0], /^모두 거절/);
+    assert.match(text[1], /^필수만/);
+    assert.match(text[2], /^모두 허용/);
+    assert.match(text[0], /Reject all/, "with the site's own wording");
+    assert.match(behaviorText(popup), /쿠키 선택/);
+    // The block opens with its area.
+    assert.match(areaHtml(popup, "behavior"), /data-area="behavior" aria-expanded="true"/);
+
+    const [read] = tabMessages(popup, "GET_CONSENT_OPTIONS");
+    assert.deepEqual(read.options, { documentId: "document-7" });
+    const [probe] = popup.state.pageWorldCalls;
+    assert.equal(probe.name, "probeConsentPlatforms");
+    assert.deepEqual(probe.target, { tabId: 7, documentIds: ["document-7"] });
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("pressing an option presses the site's button, says so, and checks the page again after 4 seconds", async () => {
+  try {
+    let current = "none";
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") return consentOptions({ current });
+        if (message.type === "APPLY_CONSENT_CHOICE") return { ok: true, kind: "reject_all" };
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    assert.doesNotMatch(popup.element("verdict").innerHTML, /거부했는데도/);
+
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-1" }) });
+    await waitUntil(() => /모두 거절을 적용했어요\. 이후 요청을 확인하고 있어요/.test(behaviorText(popup)), "the applied status");
+    const [apply] = tabMessages(popup, "APPLY_CONSENT_CHOICE");
+    assert.deepEqual(apply, { message: { type: "APPLY_CONSENT_CHOICE", optionId: "opt-1" }, options: { documentId: "document-7" } });
+    assert.equal(popup.state.pageWorldCalls.filter((call) => call.name === "applyConsentPlatformChoice").length, 0);
+
+    // The content script recorded the choice (via unveily); afterwards the
+    // ad company is still contacted.
+    const chosenAt = Date.now();
+    current = "rejected";
+    popup.pageResponse.consent = {
+      detected: true,
+      containers: [{ text: "We use cookies", buttons: ["Reject all", "Accept all cookies"], toggles: [] }],
+      cmpFrames: [],
+      choice: { kind: "reject_all", at: new Date(chosenAt).toISOString(), toggles: [], via: "unveily" }
+    };
+    popup.networkResponse.requests.push({
+      url: "https://connect.facebook.net/signals/config",
+      host: "connect.facebook.net",
+      type: "script",
+      timeStamp: chosenAt + 3_000
+    });
+    const networkReads = () => popup.state.messages.filter((message) => message.type === "GET_NETWORK_ACTIVITY").length;
+    assert.equal(networkReads(), 1, "no new check before the delay");
+    assert.equal(popup.runTimers(4_000), 1, "one check is queued, 4 seconds out");
+    await waitUntil(() => networkReads() === 2 && /현재: 모두 거절했어요/.test(behaviorText(popup)), "the page checked again");
+    await waitUntil(() => /쿠키를 거부했는데도 추적이 계속돼요/.test(popup.element("verdict").innerHTML), "the new verdict");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a consent platform present while its banner is hidden still offers its choices, applied through it", async () => {
+  try {
+    const calls = [];
+    const OneTrust = {
+      RejectAll: () => calls.push("RejectAll"),
+      AllowAll: () => calls.push("AllowAll"),
+      IsAlertBoxClosed: () => true
+    };
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      pageWorld: { OneTrust },
+      contentMessage: (message) =>
+        message.type === "GET_CONSENT_OPTIONS"
+          ? consentOptions({ source: "none", options: [], knownPlatformIds: ["onetrust-reject-all-handler", "onetrust-accept-btn-handler"] })
+          : { ok: true },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 2, "the platform's choices");
+    const [reject, accept] = consentButtons(popup);
+    assert.match(reject, /data-consent-platform="reject_all"/);
+    assert.match(reject, /모두 거절\(필수 제외\)/);
+    assert.match(accept, /data-consent-platform="accept_all"/);
+    assert.match(behaviorText(popup), /OneTrust/);
+    assert.doesNotMatch(behaviorText(popup), /쿠키 선택 화면이 없어요/);
+
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentPlatform: "reject_all" }) });
+    await waitUntil(() => tabMessages(popup, "RECORD_CONSENT_CHOICE").length === 1, "the choice to be recorded");
+    assert.deepEqual(calls, ["RejectAll"]);
+    const applyCall = popup.state.pageWorldCalls.find((call) => call.name === "applyConsentPlatformChoice");
+    assert.deepEqual(applyCall.args, ["onetrust", "reject_all"]);
+    assert.deepEqual(applyCall.target, { tabId: 7, documentIds: ["document-7"] });
+    assert.deepEqual(tabMessages(popup, "RECORD_CONSENT_CHOICE")[0], {
+      message: { type: "RECORD_CONSENT_CHOICE", kind: "reject_all", via: "unveily" },
+      options: { documentId: "document-7" }
+    });
+    assert.equal(tabMessages(popup, "APPLY_CONSENT_CHOICE").length, 0, "the platform wins over banner buttons");
+    await waitUntil(() => /모두 거절을 적용했어요/.test(behaviorText(popup)), "the applied status");
+    assert.equal(popup.state.timers.filter((timer) => timer.delay === 4_000).length, 1);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// Ruling R-P1: the pointer to the ad-cookie block arrives with that action (Task 5).
+test("a site with no choice screen says so, with ad companies seen, and offers no consent buttons", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      contentMessage: (message) => (message.type === "GET_CONSENT_OPTIONS" ? consentOptions({ source: "none", options: [] }) : { ok: true }),
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => /이 사이트에는 쿠키 선택 화면이 없어요/.test(behaviorText(popup)), "the no-choice text");
+    assert.match(behaviorText(popup), /광고 회사/, "ad companies were seen");
+    assert.equal(consentButtons(popup).length, 0);
+    assert.doesNotMatch(areaHtml(popup, "behavior"), /data-consent-(?:option|platform)|data-cookie-settings/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a failed press shows a short error, reads the choices again, and leaves the verdict alone", async () => {
+  try {
+    let reads = 0;
+    const popup = await startPopup({
+      locale: "en",
+      manualTimers: true,
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") {
+          reads += 1;
+          return consentOptions();
+        }
+        if (message.type === "APPLY_CONSENT_CHOICE") return { ok: false, code: "STALE" };
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 3, "the cookie choices");
+    const level = () => /data-level="([a-z]+)"/.exec(popup.element("verdict").innerHTML)?.[1];
+    const levelBefore = level();
+    assert.ok(["low", "medium", "high"].includes(levelBefore), levelBefore);
+    await popup.element("areas").dispatch("click", { target: control({ action: "consent-choice", consentOption: "opt-2" }) });
+    await waitUntil(() => /couldn(?:'|&#039;)t apply/i.test(areaHtml(popup, "behavior")) && reads === 2, "the error and a fresh read");
+    assert.match(areaHtml(popup, "behavior"), /consent-notice is-error/);
+    assert.equal(areaState(popup, "behavior"), "ready");
+    assert.equal(level(), levelBefore);
+    assert.equal(popup.state.timers.filter((timer) => timer.delay === 4_000).length, 0, "nothing applied, nothing to check");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("a page whose consent read and platform probe both fail keeps its verdict and shows no block", async () => {
+  try {
+    const hostile = new Proxy({}, { get() { throw new Error("hostile"); } });
+    const popup = await startPopup({
+      locale: "en",
+      pageWorld: { OneTrust: hostile, Cookiebot: hostile },
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") throw new Error("Could not establish connection. Receiving end does not exist.");
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => areaState(popup, "behavior") === "ready" && popup.state.pageWorldCalls.length === 1, "the verdict and the probe");
+    for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    assert.doesNotMatch(areaHtml(popup, "behavior"), /consent-choices/);
+    assert.match(popup.element("verdict").innerHTML, /data-level="(?:low|medium|high)"/);
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+test("opening the site's cookie settings reads the choices again 800 ms later", async () => {
+  try {
+    let opened = false;
+    const popup = await startPopup({
+      locale: "ko",
+      manualTimers: true,
+      contentMessage: (message) => {
+        if (message.type === "GET_CONSENT_OPTIONS") {
+          return opened
+            ? consentOptions()
+            : consentOptions({ source: "settings_link", options: [], settingsLink: { id: "link-1", label: "쿠키 설정" } });
+        }
+        if (message.type === "OPEN_COOKIE_SETTINGS") {
+          opened = true;
+          return { ok: true };
+        }
+        return { ok: true };
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => consentButtons(popup).length === 1, "the settings button");
+    assert.match(consentButtons(popup)[0], /data-cookie-settings="link-1"/);
+    assert.match(consentButtons(popup)[0], /사이트의 쿠키 설정 열기/);
+    await popup.element("areas").dispatch("click", { target: control({ action: "open-cookie-settings", cookieSettings: "link-1" }) });
+    await waitUntil(() => popup.state.timers.some((timer) => timer.delay === 800), "the re-read to be queued");
+    assert.deepEqual(tabMessages(popup, "OPEN_COOKIE_SETTINGS")[0].message, { type: "OPEN_COOKIE_SETTINGS", linkId: "link-1" });
+    popup.runTimers(800);
+    await waitUntil(() => consentButtons(popup).length === 3, "the banner's choices");
+  } finally {
+    await setLocalePreference("auto");
+  }
+});
+
+// Spec §5: in Korea a banner without a refusal is information, not a finding.
+test("a Korean banner without a refusal option shows the plain note and keeps the level", async () => {
+  try {
+    const popup = await startPopup({
+      locale: "ko",
+      page: {
+        lang: "ko",
+        consent: { detected: true, containers: [{ text: "쿠키를 사용해요", buttons: ["모두 동의"], toggles: [] }], cmpFrames: [] }
+      },
+      fetchSiteDocument: async () => ({ ok: false, code: "FETCH_FAILED" })
+    });
+    await waitUntil(() => areaState(popup, "behavior") === "ready", "the behavior area");
+    assert.match(behaviorText(popup), /쿠키 배너에 거절 버튼이 없어요\. 이 사이트의 지역 기준으로는 위반은 아니에요/);
+    assert.match(areaHtml(popup, "behavior"), /class="level-pill level-medium"/, "ad companies alone set the level");
   } finally {
     await setLocalePreference("auto");
   }

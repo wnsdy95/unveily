@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { rankDocumentLinks } from "../src/documentLinks.js";
 import { buildVerdict, levelScore } from "../src/verdict.js";
+import { applyConsentPlatformChoice, probeConsentPlatforms } from "../src/consentPlatforms.js";
 import {
   renderActions,
   renderArea,
@@ -166,7 +167,8 @@ test("popup fails closed before local reads while keeping value-free analysis av
     customRuleLoads: 0,
     customRulesPassed: null,
     runtimeMessages: [],
-    pageMessageOptions: []
+    pageMessageOptions: [],
+    pageMessageTypes: []
   };
   let finishAnalysis;
   const analysisFinished = new Promise((resolve) => {
@@ -240,6 +242,7 @@ test("popup fails closed before local reads while keeping value-free analysis av
         },
         sendMessage(_tabId, message, options, callback) {
           state.pageMessageOptions.push(structuredClone(options));
+          state.pageMessageTypes.push(message.type);
           if (message.type === "GET_PAGE_TEXT") callback(pageResponse);
           else callback?.({ ok: true });
         }
@@ -306,6 +309,8 @@ test("popup fails closed before local reads while keeping value-free analysis av
     renderVerdict,
     safeDocumentUrl,
     verdictMascotState,
+    applyConsentPlatformChoice,
+    probeConsentPlatforms,
     buildReportPayload: () => ({}),
     buildJsonReport: () => "",
     buildMarkdownReport: () => "",
@@ -326,7 +331,9 @@ test("popup fails closed before local reads while keeping value-free analysis av
   assert.equal(state.noStorageI18nCalls, 1);
   assert.equal(state.customRuleLoads, 0);
   assert.deepEqual(state.customRulesPassed, []);
-  assert.deepEqual(state.pageMessageOptions, [{ documentId: "document-7" }]);
+  // The page read and the cookie-choices read, both bound to the captured document.
+  assert.deepEqual(state.pageMessageTypes, ["GET_PAGE_TEXT", "GET_CONSENT_OPTIONS"]);
+  assert.deepEqual(state.pageMessageOptions, [{ documentId: "document-7" }, { documentId: "document-7" }]);
   assert.equal(elements.get("storageIsolationWarning").hidden, false);
   assert.match(elements.get("verdict").innerHTML, /data-level="low"/, "the value-free verdict still renders");
 
